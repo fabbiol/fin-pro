@@ -166,6 +166,73 @@ def test_le_a_nota_fiscal_nova_da_compra_de_diesel():
     assert lido["posto"] == "AUTO POSTO EXEMPLO LTDA" and lido["data"] == date(2026, 11, 19)
 
 
+# Nota fiscal da compra com o transportador ("PLACA DO VEÍCULO") e o pedido, como todo DANFE traz. Dados fictícios.
+DANFE_COMPRA = """RECEBEMOS DE DISTRIBUIDORA DE COMBUSTIVEIS EXEMPLO LTDA OS PRODUTOS/SERVIÇOS CONSTANTES DA NOTA FISCAL ELETRÔNICA INDICADA AO LADO NF-e
+DANFE
+DOCUMENTO AUXILIAR DA NOTA FISCAL ELETRÔNICA
+DESTINATÁRIO / REMETENTE
+NOME / RAZÃO SOCIAL
+PROSPERA INDUSTRIA COMERCIO E SERVICOS LTDA
+DATA DE EMISSÃO
+22/09/2026
+VALOR TOTAL DA NOTA
+5.990,00
+TRANSPORTADOR / VOLUMES TRANSPORTADOS
+CÓDIGO ANTT PLACA DO VEÍCULO UF CNPJ / CPF
+DADOS DOS PRODUTOS / SERVIÇOS
+DESCRIÇÃO DO PRODUTO / SERVIÇO CST / CFOP QTD / UN VLR UNIT VLR TOTAL
+000123 - OLEO DIESEL B S10 ADITIVADO
+[NCM 27101921]
+CST . . . . . . . . . . . .
+CFOP . . . . . . . . . . . .
+1.000,0000
+[L]
+5,9900 5.990,00 ICMS . . . . . . . . . . . .
+DADOS ADICIONAIS
+Pedido: 5555
+"""
+
+DANFE_COMPRA_ANTIGO = """DISTRIBUIDORA DE COMBUSTIVEIS EXEMPLO LTDA
+DANFE
+DOCUMENTO AUXILIAR DA NOTA FISCAL ELETRONICA
+DESTINATARIO/REMETENTE
+PROSPERA INDUSTRIA COMERCIO E SERVICOS LTDA
+DATA DA EMISSAO
+22/09/2026
+DADOS DO PRODUTO / SERVICOS
+123 OLEO DIESEL B S10 27101921 060 5656 L 1.000,0000 5,9900 5.990,00
+VALOR TOTAL DA NOTA
+5.990,00
+TRANSPORTADOR
+PLACA ABC1D23
+DADOS ADICIONAIS
+Pedido 5555
+"""
+
+
+def test_nota_fiscal_da_compra_e_reconhecida_sem_legenda():
+    """O "PLACA DO VEÍCULO" e o "Pedido" do DANFE não fazem dele um canhoto: na nota fiscal, valem os litros."""
+    for danfe in (DANFE_COMPRA, DANFE_COMPRA_ANTIGO):
+        lido = leitura.analisar_texto(danfe, hoje=date(2026, 9, 30))
+        assert (lido["tipo"], lido["litros"], lido["preco_litro"], lido["valor"]) == ("compra", 1000.0, 5.99, 5990.0)
+        assert lido["combustivel"] == "Diesel S10" and lido["posto"] == "DISTRIBUIDORA DE COMBUSTIVEIS EXEMPLO LTDA"
+    # nota de poucos litros: é o abastecimento de uma máquina
+    pouco = DANFE_COMPRA.replace("1.000,0000", "150,0000").replace("5.990,00", "898,50")
+    assert leitura.analisar_texto(pouco, hoje=date(2026, 9, 30))["tipo"] == "canhoto"
+
+
+@pytest.mark.parametrize("comprovante", [
+    "Comprovante de Pagamento\nBoleto de Cobrança\nBeneficiário\nDISTRIBUIDORA DE COMBUSTIVEIS EXEMPLO LTDA\n"
+    "Data do pagamento 22/09/2026\nValor pago R$ 5.990,00\nAutenticação\nA1B2C3D4E5F6",
+    "Comprovante de TED\nTransferência realizada\nValor R$ 5.990,00\nData 22/09/2026\nFavorecido\n"
+    "DISTRIBUIDORA DE COMBUSTIVEIS EXEMPLO LTDA\nBanco 001 Agência 1234 Conta 56789-0",
+])
+def test_comprovante_da_compra_traz_quem_recebeu_o_pagamento(comprovante):
+    lido = leitura.analisar_texto(comprovante, hoje=date(2026, 9, 30))
+    assert lido["tipo"] == "compra" and lido["valor"] == 5990.0 and lido["data"] == date(2026, 9, 22)
+    assert lido["posto"] == "DISTRIBUIDORA DE COMBUSTIVEIS EXEMPLO LTDA"  # e não "Comprovante de Pagamento"
+
+
 # --------------------------------------------------------------------------- bot
 
 
