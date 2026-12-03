@@ -534,6 +534,19 @@ def test_comprovante_do_banco_tira_o_posto_de_quem_recebeu():
     assert lido["posto"] == "PEREIRA DA SILVA & FERREIRA DA SILVA LTDA EM RECUPERACAO"  # não "Demais telefones"
 
 
+def test_compra_de_menos_de_600_litros_pelo_comprovante_do_banco():
+    """A transferência do Bradesco de 500 L é a compra: menos de 600 L só indica canhoto quando não é comprovante."""
+    comprovante = COMPROVANTE_BRADESCO.replace("1000 litros de diesel", "500 litros de diesel").replace("R$ 7.000,00", "R$ 3.425,00")
+    lido = leitura.analisar_texto(comprovante, hoje=date(2026, 9, 29))
+    assert (lido["tipo"], lido["litros"], lido["valor"], lido["data"]) == ("compra", 500, 3425, date(2026, 9, 28))
+    assert lido["posto"] == "PEREIRA DA SILVA & FERREIRA DA SILVA LTDA EM RECUPERACAO"
+    # o cupom do posto pago no débito ("valor pago") não é comprovante do banco: não vira compra
+    cupom = ("AUTO POSTO EXEMPLO LTDA\nDANFE NFC-e - Documento Auxiliar da Nota Fiscal de Consumidor Eletrônica\n"
+             "001 OLEO DIESEL S10 150,000 L 6,190 928,50\nValor total R$ 928,50\nFORMA PAGAMENTO VALOR PAGO\n"
+             "Cartão de Débito 928,50\nConsulte pela Chave de Acesso em www.sefaz.mt.gov.br/nfce")
+    assert leitura.analisar_texto(cupom, hoje=date(2026, 9, 29))["tipo"] != "compra"
+
+
 def test_saldo_em_reais_com_s10_e_comum_no_mesmo_canhoto(frota):
     """A semana: 1.000 L pagos no preço do S10 (R$ 7.450) e o canhoto do Posto City com 200 L de cada combustível."""
     servico.lancar_compra({"data": SEGUNDA, "litros": 1000, "valor": 7450, "combustivel": "Diesel S10"}, "Fábio")

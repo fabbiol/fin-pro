@@ -231,6 +231,12 @@ def classificar(texto: str, legenda: str = "", litros: float | None = None) -> s
         return "compra" if litros >= LIMITE_CANHOTO else "canhoto"
     compra = sum(1 for s in SINAIS_COMPRA if s in normal)
     canhoto = sum(1 for s in SINAIS_CANHOTO if re.search(rf"\b{re.escape(s)}\b", normal))
+    from ..comprovante import eh_comprovante
+
+    if not canhoto and eh_comprovante(texto):
+        # Comprovante do banco (Pix, TED, boleto) sem nada de canhoto: é o pagamento da compra, com quantos litros for
+        # (a compra de 500 L pela transferência do Bradesco virava canhoto por ter menos de 600 L)
+        return "compra"
     if litros:
         if litros >= LIMITE_CANHOTO:
             compra += 2
