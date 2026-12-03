@@ -212,6 +212,11 @@ def litros_do_texto(texto: str) -> float | None:
     return None
 
 
+def eh_danfe(normal: str) -> bool:
+    """Nota fiscal eletrônica (DANFE) — não a NFC-e, o cupom "de consumidor" do posto. ``normal``: texto normalizado."""
+    return ("danfe" in normal or "documento auxiliar da nota fiscal" in normal) and "consumidor" not in normal
+
+
 def classificar(texto: str, legenda: str = "", litros: float | None = None) -> str:
     """``compra``, ``canhoto`` ou "" (não deu para saber: o bot pergunta)."""
     pedido = normalizar(legenda)
@@ -220,6 +225,10 @@ def classificar(texto: str, legenda: str = "", litros: float | None = None) -> s
     if re.search(r"\bcanhoto|\babasteci|\babastecimento", pedido):
         return "canhoto"
     normal = normalizar(texto)
+    if litros and eh_danfe(normal):
+        # Nota fiscal: decide pelos litros. Todo DANFE traz "PLACA DO VEÍCULO" (do transportador) e quase sempre o
+        # "Pedido", que não fazem dela um canhoto.
+        return "compra" if litros >= LIMITE_CANHOTO else "canhoto"
     compra = sum(1 for s in SINAIS_COMPRA if s in normal)
     canhoto = sum(1 for s in SINAIS_CANHOTO if re.search(rf"\b{re.escape(s)}\b", normal))
     if litros:
@@ -248,8 +257,9 @@ def _nossa_empresa() -> str:
         return ""
 
 
-def _posto(texto: str, tipo: str) -> str:
-    """Nome do posto: a linha com "posto"; no comprovante, quem recebeu o pagamento; senão, o nome do cupom.
+def _posto(texto: str, tipo: str, recebedor: str = "") -> str:
+    """Nome do posto: na nota fiscal, quem emitiu; no comprovante da compra, quem recebeu o pagamento (``recebedor``,
+    lido pelo leitor de comprovantes); senão, a linha com "posto" ou o nome do cupom.
 
     Nunca uma linha de telefone/SAC do banco, nem a própria empresa (que aparece como quem pagou).
     """
@@ -264,6 +274,8 @@ def _posto(texto: str, tipo: str) -> str:
     emitente = emitente_do_canhoto(texto)  # DANFE: o canhoto diz quem emitiu
     if emitente and aceitavel(emitente):
         return emitente
+    if tipo == "compra" and recebedor and aceitavel(recebedor):  # "Beneficiário", "Favorecido", "Recebedor"...
+        return re.sub(r"\s+", " ", recebedor).strip(" .")[:80]
     for linha in linhas[:12]:
         if re.search(r"\bposto\b", normalizar(linha)) and aceitavel(linha):
             return re.sub(r"\s+", " ", linha).strip()[:80]
@@ -312,6 +324,7 @@ def analisar_texto(texto: str, legenda: str = "", hoje: date | None = None) -> d
     if m:
         documento = m.group(1)
     tipo = classificar(texto, legenda, litros)
+    recebedor = ""
     if tipo == "compra":  # comprovante de Pix/TED/boleto: o valor é o "valor pago" (no cupom, é o troco que se ignora)
         from ..comprovante import extrair as extrair_pagamento
 
@@ -319,11 +332,13 @@ def analisar_texto(texto: str, legenda: str = "", hoje: date | None = None) -> d
         valor = pagamento.get("valor_pago") or valor
         if pagamento.get("data_pagamento"):
             datas = [pagamento["data_pagamento"]]
+        if not eh_danfe(normalizar(texto or "")):  # na nota fiscal, o "destinatário" é a própria empresa
+            recebedor = pagamento.get("beneficiario") or ""
     combustivel = combustivel_do_texto(conjunto) if not itens else (itens[0]["combustivel"] if len(itens) == 1 else "")
     if not itens and (litros or valor):  # canhoto simples, sem a linha do produto legível
         itens = [{"combustivel": combustivel, "descricao": "", "litros": litros, "preco_litro": preco, "valor": valor,
                   "conferido": bool(litros and preco and valor)}]
-    posto = _posto(texto, tipo)
+    posto = _posto(texto, tipo, recebedor)
     return {
         "tipo": tipo,
         "litros": litros,
