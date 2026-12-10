@@ -86,6 +86,7 @@ def test_login_do_celular_bloqueio_sair_e_permissoes(monkeypatch):
     ("192.168.0.20", "200.1.1.1", "192.168.0.20"),     # quem conectou não é o proxy: o cabeçalho não vale
     ("10.0.0.5", "200.1.1.1", "200.1.1.1"),            # pelo proxy: vale o endereço do aparelho
     ("10.0.0.5", "1.2.3.4, 200.1.1.1", "200.1.1.1"),   # o que o próprio aparelho escreveu (à esquerda) não vale
+    ("10.0.0.5", ["1.2.3.4", "200.1.1.1"], "200.1.1.1"),  # nem quando o proxy põe o dele numa linha separada
     ("10.0.0.5", "200.1.1.1, 10.0.0.9", "200.1.1.1"),  # passou por dois proxies
     ("10.0.0.5", "10.0.0.7, 10.0.0.9", "10.0.0.7"),    # só proxies: o primeiro da lista
     ("10.0.0.5", "lixo", "10.0.0.5"),                   # cabeçalho estranho: fica o do proxy
@@ -93,7 +94,8 @@ def test_login_do_celular_bloqueio_sair_e_permissoes(monkeypatch):
 ])
 def test_endereco_do_aparelho_atras_do_proxy(monkeypatch, direto, encaminhado, esperado):
     monkeypatch.setattr(config, "PROXIES_CONFIAVEIS", config._redes("10.0.0.0/8"))
-    cabecalhos = [(b"x-forwarded-for", encaminhado.encode())] if encaminhado is not None else []
+    linhas = [encaminhado] if isinstance(encaminhado, str) else encaminhado or []
+    cabecalhos = [(b"x-forwarded-for", linha.encode()) for linha in linhas]
     assert acesso.endereco_cliente(Request({"type": "http", "client": (direto, 50000), "headers": cabecalhos})) == esperado
 
 

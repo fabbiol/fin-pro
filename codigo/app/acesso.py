@@ -96,7 +96,9 @@ def endereco_cliente(request: Request) -> str:
     direto = request.client.host if request.client else "desconhecido"
     if not _do_proxy(direto):
         return direto
-    cadeia = [parte.strip() for parte in request.headers.get("x-forwarded-for", "").split(",") if parte.strip()]
+    # Cabeçalho repetido vale como uma lista só, na ordem (assim o último é sempre o que o proxy escreveu)
+    cadeia = [parte.strip() for linha in request.headers.getlist("x-forwarded-for")
+              for parte in linha.split(",") if parte.strip()]
     for endereco in reversed(cadeia):
         try:
             ipaddress.ip_address(endereco)
