@@ -1662,6 +1662,23 @@ body.arrastando .soltar-overlay { display: grid; }
 .caixa-barra { height: 8px; border-radius: 99px; background: var(--superficie-3); margin-top: 4px; overflow: hidden; }
 .caixa-barra i { display: block; height: 100%; border-radius: 99px; background: var(--marca); }
 .caixa-acoes { display: flex; gap: 6px; flex-wrap: wrap; }
+/* Caixa · tipo do lançamento e contagem das cédulas e moedas */
+.rotulo-campo { font-size: 12.5px; font-weight: 600; color: var(--texto-2); }
+.caixa-tipos { flex-wrap: wrap; }
+.caixa-contagem { padding: 14px 16px; margin-bottom: 14px; }
+.caixa-contagem-topo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.caixa-contagem-icone { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--marca-suave); color: var(--marca-tinta); }
+.caixa-contagem-texto { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 3px; font-size: 13.5px; }
+.caixa-contagem-texto .chip { margin-right: 6px; }
+.caixa-contagens { margin-top: 10px; }
+.caixa-contagens summary { cursor: pointer; color: var(--marca); font-weight: 600; font-size: 13px; padding: 4px 0; }
+.caixa-cedulas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 12px 0 14px; }
+.caixa-cedulas fieldset { border: 1px solid var(--borda); border-radius: var(--raio-sm); padding: 10px 12px; margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.caixa-cedulas legend { font-weight: 650; font-size: 13px; display: flex; align-items: center; gap: 6px; padding: 0 4px; }
+.caixa-cedula { display: grid; grid-template-columns: 64px minmax(0, 1fr) 92px; align-items: center; gap: 8px; font-size: 13.5px; }
+.caixa-cedula > span { font-weight: 650; font-variant-numeric: tabular-nums; }
+.caixa-cedula small { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { .caixa-cedulas { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 900px) {
   .caixa-kpis, .caixa-indicadores { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .caixa-graficos, .caixa-rankings { grid-template-columns: minmax(0, 1fr); }

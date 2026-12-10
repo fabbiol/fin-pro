@@ -3,10 +3,11 @@ import { api } from "../../api.js";
 import { icone } from "../../icons.js";
 import { esc, hojeISO, mensagemErro } from "../../ui.js";
 import { carregarConferencia, descartarItem, htmlConferencia, lancarItem, revisarItem } from "./conferencia.js";
-import { htmlBotCaixa, salvarBotCaixa, verificarBotCaixa } from "./configbot.js";
+import { htmlBotCaixa, mandarResumoAgora, salvarBotCaixa, salvarResumoCaixa, verificarBotCaixa } from "./configbot.js";
 import { ABAS, PERIODOS, tela } from "./estado.js";
 import {
-  cancelarLancamento, editarLancamento, formularioLancamento, historicoLancamento, htmlMovimento,
+  cancelarContagem, cancelarLancamento, editarLancamento, formularioContagem, formularioLancamento, historicoLancamento,
+  htmlMovimento,
 } from "./movimento.js";
 import { desenharGraficos, htmlRelatorios } from "./relatorios.js";
 
@@ -110,6 +111,9 @@ async function aoClicar(e) {
   if (acao === "editar-caixa") return editarLancamento(botao.dataset.id);
   if (acao === "cancelar-caixa") return cancelarLancamento(botao.dataset.id);
   if (acao === "historico-caixa") return historicoLancamento(botao.dataset.id);
+  if (acao === "contar-caixa") return formularioContagem();
+  if (acao === "cancelar-contagem") return cancelarContagem(botao.dataset.id);
+  if (acao === "resumo-caixa-agora") return mandarResumoAgora(botao);
   if (acao === "revisar-caixa") return revisarItem(botao.dataset.id);
   if (acao === "lancar-caixa") return lancarItem(botao.dataset.id);
   if (acao === "descartar-caixa") return descartarItem(botao.dataset.id);
@@ -121,5 +125,8 @@ async function aoEnviar(e) {
   if (e.target.matches("[data-form-bot-caixa]")) {
     e.preventDefault();
     await salvarBotCaixa(e.target);
+  } else if (e.target.matches("[data-form-resumo-caixa]")) {
+    e.preventDefault();
+    await salvarResumoCaixa(e.target);
   }
 }

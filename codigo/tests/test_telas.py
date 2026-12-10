@@ -250,3 +250,28 @@ def test_transferencias_junta_a_nota_que_chegou_depois(pagina, tmp_path_factory)
     tabela = _texto(pagina, "#t-tabela")
     assert "Junto com a nota 7400" in tabela and "Aguardando pagamento" not in tabela
     assert not pagina.erros, pagina.erros
+
+
+def test_caixa_mostra_os_tipos_e_conta_as_cedulas_e_moedas(pagina):
+    """Venda e depósito aparecem separados nos cartões; a contagem compara com o saldo e mostra a falta."""
+    pagina.evaluate("""async (hoje) => {
+      for (const corpo of [{ movimento: "Entrada", tipo: "Venda", valor: 640, descricao: "Pedido 7522", data: hoje },
+                           { movimento: "Saída", tipo: "Depósito", valor: 100, descricao: "Bradesco", data: hoje }])
+        await fetch("/api/caixa", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+    }""", date.today().isoformat())
+    _ir(pagina, "painel")
+    _ir(pagina, "caixa?aba=movimento")
+    pagina.click('[data-periodo="dia"]')
+    pagina.wait_for_selector(".caixa-contagem", timeout=20_000)
+    cartoes = _texto(pagina, ".caixa-kpis")
+    assert "vendas R$ 640,00" in cartoes and "depósitos R$ 100,00" in cartoes
+    pagina.click('[data-acao="contar-caixa"]')
+    pagina.fill('.modal [name="c100"]', "5")
+    pagina.fill('.modal [name="m50"]', "4")  # R$ 502,00 contados; o sistema espera R$ 540,00
+    pagina.wait_for_function("() => /espera/.test(document.querySelector('.modal [data-ct-conta]').textContent)")
+    assert "faltam R$ 38,00" in _texto(pagina, ".modal [data-ct-conta]")
+    pagina.click(".modal [data-salvar]")
+    pagina.wait_for_selector("text=Contagem salva", timeout=20_000)
+    pagina.wait_for_selector(".caixa-contagem .chip.erro", timeout=20_000)
+    assert "faltaram R$ 38,00" in _texto(pagina, ".caixa-contagem")
+    assert not pagina.erros, pagina.erros

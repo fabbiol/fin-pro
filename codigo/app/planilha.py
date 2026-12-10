@@ -37,6 +37,7 @@ ABA_RESUMO = "Resumo"
 ABA_CENTROS = "Centros de Custo"
 ABA_HISTORICO = "Histórico"
 ABA_CAIXA = "Caixa"
+ABA_CONTAGEM = "Contagem do Caixa"
 COLUNAS_HISTORICO = [("Data/Hora", 18), ("Ação", 18), ("ID", 7), ("Beneficiário / Recebedor", 40), ("Vencimento", 13),
                      ("Valor (R$)", 14), ("Detalhes", 60), ("Usuário", 22)]
 STATUS_VALIDOS = ("Pendente", "Pago", "Cancelado")
@@ -126,13 +127,19 @@ COLUNAS_PIX: list[Coluna] = [
 
 CAMPOS_DATA = {"vencimento", "data_pagamento", "data", "data_deposito", "data_recebimento", "data_fechamento"}
 CAMPOS_DATA_HORA = {"data_lancamento", "atualizado_em", "data_hora"}
-CAMPOS_NUMERO = {"quantidade", "litros", "medidor", "preco_litro"}  # números soltos (quantidade, litros, horímetro…)
-# Caixa: dinheiro que entra (o que foi pedido) e que sai (onde foi gasto e em qual centro de custo)
+# Contagem do caixa: quantas cédulas e moedas de cada valor havia na gaveta (chave, rótulo, valor em reais)
+DENOMINACOES_CAIXA = (("c200", "R$ 200", 200), ("c100", "R$ 100", 100), ("c50", "R$ 50", 50), ("c20", "R$ 20", 20),
+                      ("c10", "R$ 10", 10), ("c5", "R$ 5", 5), ("c2", "R$ 2", 2), ("m100", "R$ 1", 1),
+                      ("m50", "R$ 0,50", 0.5), ("m25", "R$ 0,25", 0.25), ("m10", "R$ 0,10", 0.1), ("m5", "R$ 0,05", 0.05))
+# números soltos (quantidade, litros, horímetro, cédulas e moedas da contagem, a ordem na Operações…)
+CAMPOS_NUMERO = {"quantidade", "litros", "medidor", "preco_litro", "origem_id"} | {d[0] for d in DENOMINACOES_CAIXA}
+# Caixa: dinheiro que entra (venda ou reforço) e que sai (gasto, depósito ou retirada)
 COLUNAS_CAIXA: list[Coluna] = [
     Coluna("id", "ID", 7, "0"),
     Coluna("data", "Data", 12, "dd/mm/yyyy"),
     Coluna("hora", "Hora", 8, "@"),
     Coluna("movimento", "Entrada/Saída", 13),
+    Coluna("tipo", "Tipo", 18),  # Venda, Reforço de caixa, Gasto, Depósito ou Retirada
     Coluna("valor", "Valor (R$)", 15, '"R$" #,##0.00'),
     Coluna("descricao", "O que foi pedido / comprado", 40),
     Coluna("local", "Onde foi gasto", 30),
@@ -142,17 +149,34 @@ COLUNAS_CAIXA: list[Coluna] = [
     Coluna("observacoes", "Observações", 30),
     Coluna("arquivo", "Comprovante", 28),
     Coluna("arquivo_nome", "Nome do Comprovante", 30),
+    Coluna("origem_id", "Nº na Operações", 14, "0"),  # venda em dinheiro que veio da Operações (reenvio não duplica)
     Coluna("lancado_por", "Lançado por", 20),
     Coluna("data_lancamento", "Data de Lançamento", 19, "dd/mm/yyyy hh:mm"),
     Coluna("atualizado_em", "Atualizado em", 19, "dd/mm/yyyy hh:mm"),
 ]
 MOVIMENTOS_CAIXA = ("Entrada", "Saída")
+COLUNAS_CONTAGEM: list[Coluna] = [
+    Coluna("id", "ID", 7, "0"),
+    Coluna("data", "Data", 12, "dd/mm/yyyy"),
+    Coluna("hora", "Hora", 8, "@"),
+    Coluna("valor", "Total Contado (R$)", 16, '"R$" #,##0.00'),
+    Coluna("esperado", "Saldo do Sistema (R$)", 16, '"R$" #,##0.00'),  # o que o caixa devia ter na hora da contagem
+    Coluna("diferenca", "Diferença (R$)", 14, '"R$" #,##0.00'),  # contado − esperado: positivo sobrou, negativo faltou
+    *[Coluna(chave, f"{'Cédulas' if chave.startswith('c') else 'Moedas'} de {rotulo}", 12, "0")
+      for chave, rotulo, _ in DENOMINACOES_CAIXA],
+    Coluna("pessoa", "Quem Contou", 20),
+    Coluna("status", "Situação", 12),
+    Coluna("observacoes", "Observações", 30),
+    Coluna("lancado_por", "Lançado por", 20),
+    Coluna("data_lancamento", "Data de Lançamento", 19, "dd/mm/yyyy hh:mm"),
+    Coluna("atualizado_em", "Atualizado em", 19, "dd/mm/yyyy hh:mm"),
+]
 
 CAMPOS_AUTORIA = frozenset({"lancado_por", "pago_por"})  # preenchidos pelo sistema, nunca pela tela
 CAMPOS_COMPROVANTE = frozenset({"comprovante", "comprovante_nome"})
 TEXTOS_COMUNS = CAMPOS_AUTORIA | CAMPOS_COMPROVANTE
 CAMPOS_PAGAMENTO = frozenset({"valor_pago", "juros_multa", "desconto"})  # preenchidos pelo comprovante ou à mão
-CAMPOS_MOEDA = {"valor", "valor_unitario", "valor_total", "valor_recebido"} | CAMPOS_PAGAMENTO
+CAMPOS_MOEDA = {"valor", "valor_unitario", "valor_total", "valor_recebido", "esperado", "diferenca"} | CAMPOS_PAGAMENTO
 
 
 @dataclass(frozen=True)
@@ -203,11 +227,18 @@ ABAS: dict[str, DefinicaoAba] = {
 
 ABAS["caixa"] = DefinicaoAba(
     "caixa", ABA_CAIXA, tuple(COLUNAS_CAIXA),
-    frozenset({"data", "hora", "movimento", "valor", "descricao", "local", "centro_custo", "pessoa", "status",
-               "observacoes", "arquivo", "arquivo_nome"}),
-    "descricao", frozenset({"descricao", "local", "centro_custo", "pessoa", "observacoes", "hora", "movimento",
+    frozenset({"data", "hora", "movimento", "tipo", "valor", "descricao", "local", "centro_custo", "pessoa", "status",
+               "observacoes", "arquivo", "arquivo_nome", "origem_id"}),
+    "descricao", frozenset({"descricao", "local", "centro_custo", "pessoa", "observacoes", "hora", "movimento", "tipo",
                             "arquivo", "arquivo_nome", "lancado_por"}),
     "8A5200", " (Caixa)", ("Confirmado", "Cancelado"), "data", "", "Cancelado",
+)
+ABAS["contagens"] = DefinicaoAba(
+    "contagens", ABA_CONTAGEM, tuple(COLUNAS_CONTAGEM),
+    frozenset({"data", "hora", "valor", "esperado", "diferenca", "pessoa", "status", "observacoes"}
+              | {d[0] for d in DENOMINACOES_CAIXA}),
+    "pessoa", frozenset({"pessoa", "observacoes", "hora", "lancado_por"}),
+    "8A5200", " (Contagem do caixa)", ("Confirmada", "Cancelada"), "data", "", "Cancelada",
 )
 
 # Compatibilidade com o restante da aplicação (aba de boletos)

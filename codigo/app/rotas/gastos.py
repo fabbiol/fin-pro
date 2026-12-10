@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from .. import cost_center, fechamento, servicos
 from ..arquivos import RepositorioArquivos
+from ..caixa.servico import eh_gasto
 from .. import contexto as ctx
 from .comum import XLSX, anexo, autor, erro
 
@@ -31,7 +32,7 @@ def listar_centros():
     uso: dict[str, dict] = {}
     for origem, repo in (("boletos", ctx.repositorio), ("pix", ctx.repositorio_pix), ("dinheiro", ctx.repositorio_caixa)):
         for r in repo.listar():
-            if r.get("status") == "Cancelado" or (origem == "dinheiro" and r.get("movimento") != "Saída"):
+            if r.get("status") == "Cancelado" or (origem == "dinheiro" and not eh_gasto(r)):
                 continue
             for nome, parte in cost_center.allocate(r.get("centro_custo"), float(r.get("valor") or 0)):
                 if not nome:

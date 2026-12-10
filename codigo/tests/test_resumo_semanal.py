@@ -86,12 +86,16 @@ def test_resumo_de_sexta_soma_o_que_foi_pago(bancos):
     caixa.lancar({"movimento": "Saída", "valor": 179.70, "data": date(2026, 9, 24), "local": "Posto",
                   "centro_custo": "Combustível"})
     caixa.lancar({"movimento": "Entrada", "valor": 300, "data": date(2026, 9, 24), "descricao": "Pedido 7100"})
+    # depósito no banco e reforço do caixa mexem no saldo, mas não são pagamento nem recebimento
+    caixa.lancar({"movimento": "Saída", "tipo": "Depósito", "valor": 500, "data": date(2026, 9, 24), "descricao": "Bradesco"})
+    caixa.lancar({"movimento": "Entrada", "tipo": "Reforço de caixa", "valor": 400, "data": date(2026, 9, 23),
+                  "descricao": "Saque no banco"})
     empresas.registrar_recebimento({"empresa": "Imapal", "valor": 1500, "forma": "Pix", "data": date(2026, 9, 23)})
 
     dados = resumo_semanal.coletar("sexta", SEXTA)
     assert dados["boletos"] == {"quantidade": 2, "total": 3067.45}
     assert dados["pix"] == {"quantidade": 1, "total": 1978.31}
-    assert dados["caixa"]["saidas"]["total"] == 179.70
+    assert dados["caixa"]["saidas"]["total"] == 179.70 and dados["caixa"]["saldo"] == round(300 + 400 - 179.70 - 500, 2)
     assert dados["total_saiu"] == round(3067.45 + 1978.31 + 179.70, 2)
     assert dados["total_recebido"] == 1800
     assert dados["centros"][0] == ("Energia", 2054.95)
@@ -99,7 +103,7 @@ def test_resumo_de_sexta_soma_o_que_foi_pago(bancos):
     m = resumo_semanal.mensagem(dados, "http://x")
     assert dados["juros"]["boletos"] == 12.50 and dados["juros"]["lista"][0]["nome"] == "MAXIMA"
     for trecho in ("Boletos: 2 pagos — R$ 3.067,45 (juros/multa R$ 12,50)", "Juros e multas pagos — R$ 12,50",
-                   "MAXIMA — juros/multa R$ 12,50", "Pix: 1 pago — R$ 1.978,31", "Saídas do caixa (dinheiro): 1 lançamento",
+                   "MAXIMA — juros/multa R$ 12,50", "Pix: 1 pago — R$ 1.978,31", "Gastos em dinheiro (caixa): 1 lançamento",
                    "Recebido das empresas (Pix): R$ 1.500,00", "Ainda nesta semana (até 27/09): 1 pagamento — R$ 120,00",
                    "Semana que vem (28/09 a 04/10): 1 pagamento — R$ 800,00"):
         assert trecho in m.texto, trecho
