@@ -17,6 +17,8 @@
 * Nota mandada por engano pode ser excluída enquanto aguarda pagamento (fica no Histórico). Se a Operações mandar a
   mesma ordem de novo, ela volta como nota nova.
 * A conciliação com o Bradesco só **sugere**: nada vira Pago sem alguém confirmar.
+* Nota paga em **dinheiro** (a nota toda ou uma parte): o que foi em dinheiro vira uma **Venda no caixa**; só o que veio
+  por Pix ou TED/DOC espera o comprovante aqui. A nota só em dinheiro não aparece nas transferências.
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from .modelos import (AGUARDANDO, ATIVO, DESFEITO, FORMAS, FORMAS_OPERACOES, MAX
                       PAGO)
 
 MAX_PDF = 10 * 1024 * 1024
+DINHEIRO = "dinheiro"  # venda (ou parte dela) paga em dinheiro: vai para o caixa
 USUARIO = "Operações"  # quem aparece como "Enviada por" e no Histórico
 _lock = threading.Lock()  # a mesma ordem chegando duas vezes, ou dois cliques em "Ligar", não viram duas linhas
 
@@ -79,8 +82,8 @@ def validar(campos) -> dict:
     if not re.fullmatch(r"\d{1,15}", origem) or int(origem) <= 0:
         raise ErroTransferencia("origem_id deve ser um número inteiro positivo.")
     forma = str(campos.get("forma") or "").strip()
-    if forma not in FORMAS:
-        raise ErroTransferencia("forma deve ser pix ou transferencia.")
+    if forma not in FORMAS and forma != DINHEIRO:
+        raise ErroTransferencia("forma deve ser pix, transferencia ou dinheiro.")
     valor = str(campos.get("valor") or "").strip()
     if valor and not re.fullmatch(r"\d{1,12}(\.\d{1,4})?", valor):
         raise ErroTransferencia("valor deve ser um número com ponto decimal, ex.: 1234.56.")
@@ -105,7 +108,14 @@ def validar(campos) -> dict:
         except ValueError:
             raise ErroTransferencia("previsto deve ser AAAA-MM-DD.") from None
     partes = _partes(campos.get("pagamentos"), float(valor) if valor else None)
-    return {**_formas(partes), "previsto": previsto, "origem_id": int(origem), "nota": _texto(campos, "nota", 30, True), "pedido": _texto(campos, "pedido", 30),
+    if forma == DINHEIRO and not partes and not valor:
+        raise ErroTransferencia("valor é obrigatório na venda em dinheiro.")
+    # O que foi em dinheiro vai para o caixa; a nota só fica nas transferências se alguma parte veio por Pix ou TED/DOC.
+    em_dinheiro = round(sum(q for f, q in partes if f == DINHEIRO), 2) if partes else (float(valor) if forma == DINHEIRO else 0.0)
+    por_transferencia = any(f in FORMAS for f, _ in partes) if partes else forma in FORMAS
+    if forma not in FORMAS and por_transferencia:  # forma "dinheiro" com uma parte em Pix/TED: vale a forma dessa parte
+        forma = next(f for f, _ in partes if f in FORMAS)
+    return {**_formas(partes), "previsto": previsto, "valor_dinheiro": em_dinheiro, "por_transferencia": por_transferencia, "origem_id": int(origem), "nota": _texto(campos, "nota", 30, True), "pedido": _texto(campos, "pedido", 30),
             "empresa": _texto(campos, "empresa", 120, True), "documento": documento(campos.get("documento")),
             "valor": float(valor) if valor else None, "material": _texto(campos, "material", 120), "emitida_em": emitida,
             "forma": forma, "chave": chave}
@@ -134,8 +144,8 @@ def _partes(bruto, valor: float | None) -> list[tuple[str, float]]:
         partes.append((forma, float(quanto)))
     if len({forma for forma, _ in partes}) != len(partes):
         raise ErroTransferencia("A mesma forma de pagamento aparece duas vezes.")
-    if not any(forma in FORMAS for forma, _ in partes):
-        raise ErroTransferencia("A nota precisa de alguma parte em Pix ou TED/DOC.")
+    if not any(forma in FORMAS or forma == DINHEIRO for forma, _ in partes):
+        raise ErroTransferencia("A nota precisa de alguma parte em Pix, TED/DOC ou dinheiro.")
     if valor is not None and round(sum(quanto for _, quanto in partes), 2) != round(valor, 2):
         raise ErroTransferencia("A soma das formas de pagamento não bate com o valor da nota.")
     return partes

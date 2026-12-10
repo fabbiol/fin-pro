@@ -9,6 +9,9 @@ A cada foto, o bot conversa:
 2. pergunta **onde foi gasto** (ex.: "gasolina da caminhonete");
 3. mostra os **centros de custo** da aba Gastos como botões — e um botão para **cadastrar um novo**;
 4. deixa tudo preenchido no Fin Pro (Caixa → Conferência) para alguém revisar e lançar.
+
+Todo dia, no horário escolhido, o bot manda o **resumo do caixa** (vendas, gastos, depósitos, retiradas, o saldo e a
+contagem das cédulas e moedas) para as pessoas escolhidas na tela do bot.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ import os
 import re
 import threading
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from html import escape
 from pathlib import Path
 from typing import Callable
@@ -36,9 +39,11 @@ TAMANHO_MAXIMO = 20 * 1024 * 1024
 EXTENSOES = (".pdf", ".jpg", ".jpeg", ".png", ".webp", ".heic", ".xml")
 MAX_ITENS = 300
 DIAS_MANTER_CONCLUIDOS = 30
-COMANDOS = [("ajuda", "Como mandar um gasto do caixa"), ("resumo", "Entradas e saídas de hoje e do mês"),
+COMANDOS = [("ajuda", "Como mandar um gasto do caixa"), ("resumo", "Resumo do caixa de hoje e do mês"),
             ("cancelar", "Desistir do gasto que está sendo informado")]
-PADRAO = {"config": {"ativo": False, "token": "", "offset": 0, "ultima_verificacao": None, "ultimo_erro": None},
+PADRAO = {"config": {"ativo": False, "token": "", "offset": 0, "ultima_verificacao": None, "ultimo_erro": None,
+                     # resumo diário: ligado, a hora, quem recebe (chats) e o último dia enviado
+                     "resumo_diario": False, "hora_resumo": "18:00", "destinos": [], "resumo_enviado": None},
           "itens": [], "conversas": {}}
 
 
@@ -80,6 +85,7 @@ class BotCaixa:
         self._parar = threading.Event()
         self._thread: threading.Thread | None = None
         self._comandos_registrados: str | None = None
+        self._proximo_resumo: datetime | None = None  # o Telegram recusou: só tenta de novo depois desta hora
         self._estado = self._ler()
 
     # ------------------------------------------------------------------ persistência
@@ -126,8 +132,22 @@ class BotCaixa:
                 cfg["ultimo_erro"] = None
             if novo.get("ativo") is not None:
                 cfg["ativo"] = bool(novo["ativo"])
+            if novo.get("resumo_diario") is not None:
+                cfg["resumo_diario"] = bool(novo["resumo_diario"])
+            if novo.get("hora_resumo"):
+                try:
+                    h, m = (int(x) for x in str(novo["hora_resumo"]).split(":")[:2])
+                    cfg["hora_resumo"] = time(h, m).strftime("%H:%M")
+                except (TypeError, ValueError):
+                    raise ValueError("Hora do resumo inválida: use HH:MM (ex.: 18:00).") from None
+            if isinstance(novo.get("destinos"), list):
+                cfg["destinos"] = list(dict.fromkeys(str(c) for c in novo["destinos"] if re.fullmatch(r"-?\d{1,20}", str(c))))
             if cfg["ativo"] and not cfg["token"]:
                 raise ValueError("Informe o token do bot do caixa (crie um bot no @BotFather).")
+            if cfg["resumo_diario"] and not cfg["destinos"]:
+                raise ValueError("Escolha quem recebe o resumo diário do caixa.")
+            if cfg["resumo_diario"] and not cfg["token"]:
+                raise ValueError("Informe o token do bot do caixa para mandar o resumo diário.")
             self._gravar()
         return self.config_publica()
 
@@ -138,7 +158,8 @@ class BotCaixa:
         """O lançamento já montado, do jeito que vai para o caixa (a tela só revisa e lança)."""
         lido = item.get("lido") or {}
         respostas = item.get("respostas") or {}
-        return {"movimento": "Saída", "valor": lido.get("valor"), "data": lido.get("data") or item["recebido_em"][:10],
+        return {"movimento": "Saída", "tipo": "Gasto", "valor": lido.get("valor"),
+                "data": lido.get("data") or item["recebido_em"][:10],
                 "hora": lido.get("hora") or item["recebido_em"][11:16], "descricao": respostas.get("onde") or "",
                 "local": lido.get("local") or "", "centro_custo": respostas.get("centro") or "",
                 "pessoa": item.get("remetente") or ""}
@@ -215,14 +236,17 @@ class BotCaixa:
 
     # ------------------------------------------------------------------ Telegram: envio
 
-    def _enviar(self, chat_id: str, texto: str, botoes: list[list[dict]] | None = None) -> None:
+    def _enviar(self, chat_id: str, texto: str, botoes: list[list[dict]] | None = None) -> bool:
+        """Manda a mensagem; devolve se o Telegram aceitou (o resumo diário só conta como enviado se aceitou)."""
         dados = {"chat_id": chat_id, "text": texto, "parse_mode": "HTML", "disable_web_page_preview": True}
         if botoes:
             dados["reply_markup"] = {"inline_keyboard": botoes}
         try:
             canais._telegram(self.token(), "sendMessage", dados)
+            return True
         except canais.ErroCanal as exc:
-            log.warning("Bot do caixa: não foi possível responder: %s", exc)
+            log.warning("Bot do caixa: não foi possível enviar para %s: %s", chat_id, exc)
+            return False
 
     def _responder_botao(self, callback_id: str, chat_id: str, message_id, texto: str = "") -> None:
         try:
@@ -415,7 +439,8 @@ class BotCaixa:
             self._enviar(chat_id, f"Olá{', ' + escape(nome) if nome else ''}! Eu sou o <b>bot do caixa</b>.\n\n"
                                   "Pagou algo em dinheiro? Mande a <b>foto do cupom ou da nota</b>. Eu leio o valor, "
                                   "pergunto onde foi gasto e o centro de custo, e deixo pronto no Fin Pro.\n\n"
-                                  "/resumo — entradas e saídas de hoje e do mês\n/cancelar — desistir do gasto atual")
+                                  "/resumo — o caixa de hoje (vendas, gastos, saldo e contagem)\n"
+                                  "/cancelar — desistir do gasto atual")
         elif comando == "cancelar":
             with self._lock:
                 conversa = self._estado["conversas"].pop(chat_id, None)
@@ -427,13 +452,10 @@ class BotCaixa:
         elif comando == "resumo":
             from . import servico
 
-            dia, mes = servico.resumo("dia"), servico.resumo("mes")
-            self._enviar(chat_id, "\n".join([
-                "<b>Caixa</b>",
-                f"Hoje: entradas {_moeda(dia['entradas']['total'])} · saídas {_moeda(dia['saidas']['total'])}",
-                f"{mes['periodo']['rotulo'].capitalize()}: entradas {_moeda(mes['entradas']['total'])} · "
-                f"saídas {_moeda(mes['saidas']['total'])}",
-                f"Saldo em caixa: <b>{_moeda(mes['saldo_caixa'])}</b>"]))
+            mes = servico.resumo("mes")
+            self._enviar(chat_id, servico.texto_resumo_dia() + "\n\n" +
+                         f"{mes['periodo']['rotulo'].capitalize()}: vendas {_moeda(mes['vendas']['total'])} · "
+                         f"gastos {_moeda(mes['gastos']['total'])}")
         else:
             self._enviar(chat_id, "Não conheço esse comando. Use /ajuda.")
 
@@ -523,6 +545,48 @@ class BotCaixa:
             self._texto(chat_id, texto)
         return 0
 
+    # ------------------------------------------------------------------ resumo diário
+
+    def resumo_devido(self, agora: datetime | None = None) -> date | None:
+        """O dia cujo resumo já devia ter saído (passou da hora) e ainda não saiu; ``None`` se não há nada a mandar."""
+        agora = agora or datetime.now()
+        with self._lock:
+            cfg = self._estado["config"]
+            if not cfg.get("resumo_diario") or not cfg.get("destinos"):
+                return None
+            h, m = (int(x) for x in (cfg.get("hora_resumo") or "18:00").split(":")[:2])
+            enviado = cfg.get("resumo_enviado")
+        if agora.time() < time(h, m) or enviado == agora.date().isoformat():
+            return None
+        return agora.date()
+
+    def enviar_resumo(self, agora: datetime | None = None, dia: date | None = None) -> int:
+        """Manda o resumo do caixa para quem foi escolhido; devolve para quantos o Telegram aceitou.
+
+        Sem ``dia``: o do dia, depois da hora marcada e uma vez só (se o Telegram recusar para todos, fica devido e o
+        agendador tenta de novo). Com ``dia`` (botão "Mandar agora"): manda já, sem marcar como enviado."""
+        from . import servico
+
+        manual = dia is not None
+        agora = agora or datetime.now()
+        if not manual and self._proximo_resumo and agora < self._proximo_resumo:
+            return 0
+        dia = dia or self.resumo_devido(agora)
+        with self._lock:
+            destinos = list(self._estado["config"].get("destinos") or [])
+        if not dia or not destinos or not self.token():
+            return 0
+        texto = servico.texto_resumo_dia(dia)
+        aceitos = sum(1 for chat_id in destinos if self._enviar(chat_id, texto))
+        if not manual:
+            # recusado por todos: tenta de novo daqui a 10 minutos (e não a cada volta do agendador)
+            self._proximo_resumo = None if aceitos else agora + timedelta(minutes=10)
+        if aceitos and not manual:
+            with self._lock:
+                self._estado["config"]["resumo_enviado"] = dia.isoformat()
+                self._gravar()
+        return aceitos
+
     # ------------------------------------------------------------------ agendador
 
     def verificar_agora(self) -> dict:
@@ -547,6 +611,8 @@ class BotCaixa:
                         ativo = self._estado["config"].get("ativo")
                     if ativo and self.token():
                         self.verificar_agora()
+                    if self.token():
+                        self.enviar_resumo()
                 except ValueError as exc:
                     log.warning("Bot do caixa: %s", exc)
                 except Exception:

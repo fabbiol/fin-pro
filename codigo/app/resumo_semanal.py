@@ -136,8 +136,9 @@ def _caixa(inicio: date, fim: date) -> dict:
 
     try:
         lancamentos = caixa.listar(inicio, fim)
-        entradas = [r for r in lancamentos if r.get("movimento") == "Entrada"]
-        saidas = [r for r in lancamentos if r.get("movimento") == "Saída"]
+        # só a venda entrou e só o gasto foi pago: reforço, depósito e retirada só mudam o saldo do caixa
+        entradas = [r for r in lancamentos if r.get("movimento") == "Entrada" and caixa.tipo_de(r) == caixa.VENDA]
+        saidas = [r for r in lancamentos if caixa.eh_gasto(r)]
         return {"entradas": _bloco(entradas), "saidas": _bloco(saidas), "saldo": caixa.saldo_ate(fim),
                 "lista_saidas": [{"nome": r.get("local") or r.get("descricao") or "", "valor": _num(r.get("valor")),
                                   "centro": (r.get("centro_custo") or "").strip()} for r in saidas]}
@@ -309,7 +310,7 @@ def _mensagem_sexta(d: dict, link: str) -> Mensagem:
     t.secao("💸 O que foi pago", [
         f"Boletos: {_qtd(d['boletos']['quantidade'], 'pago', 'pagos')} — {brl(d['boletos']['total'])}{com_juros(juros['boletos'])}",
         f"Pix: {_qtd(d['pix']['quantidade'], 'pago', 'pagos')} — {brl(d['pix']['total'])}{com_juros(juros['pix'])}",
-        f"Saídas do caixa (dinheiro): {_qtd(caixa['saidas']['quantidade'], 'lançamento', 'lançamentos')} — "
+        f"Gastos em dinheiro (caixa): {_qtd(caixa['saidas']['quantidade'], 'lançamento', 'lançamentos')} — "
         f"{brl(caixa['saidas']['total'])}",
     ], brl(d["total_saiu"]))
     total_juros = round(juros["boletos"] + juros["pix"], 2)
@@ -325,7 +326,7 @@ def _mensagem_sexta(d: dict, link: str) -> Mensagem:
     if d["centros"]:
         t.secao("📊 Onde mais se gastou (centro de custo)", [f"• {nome} — {brl(valor)}" for nome, valor in d["centros"]])
     emp = d["empresas"]
-    entradas = [f"Entradas no caixa: {_qtd(caixa['entradas']['quantidade'], 'lançamento', 'lançamentos')} — "
+    entradas = [f"Vendas em dinheiro (caixa): {_qtd(caixa['entradas']['quantidade'], 'lançamento', 'lançamentos')} — "
                 f"{brl(caixa['entradas']['total'])}"]
     formas: dict[str, float] = {}
     for r in emp["recebido"]:

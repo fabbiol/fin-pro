@@ -17,17 +17,18 @@ function barras(titulo, iconeNome, itens, vazio) {
 }
 
 export function htmlRelatorios(d) {
-  const variacao = d.saidas_periodo_anterior
-    ? Math.round(((d.saidas.total - d.saidas_periodo_anterior) / d.saidas_periodo_anterior) * 100) : null;
+  // gastos: as saídas que são gasto (depósito e retirada tiram dinheiro do caixa, mas não são gasto)
+  const variacao = d.gastos_periodo_anterior
+    ? Math.round(((d.gastos.total - d.gastos_periodo_anterior) / d.gastos_periodo_anterior) * 100) : null;
   return `${htmlKpis(d)}
     <section class="caixa-indicadores">
-      <article class="card"><span class="sutil">Gasto médio por saída</span><strong>${brl(d.saidas.media)}</strong></article>
-      <article class="card"><span class="sutil">Maior saída</span><strong>${d.saidas.maior ? brl(d.saidas.maior.valor) : "—"}</strong>
-        <small class="sutil">${d.saidas.maior ? `${esc(d.saidas.maior.descricao || "")} · ${dataBR(d.saidas.maior.data)}` : ""}</small></article>
-      <article class="card"><span class="sutil">Entrada média</span><strong>${brl(d.entradas.media)}</strong></article>
-      <article class="card"><span class="sutil">Saídas x período anterior</span>
+      <article class="card"><span class="sutil">Gasto médio</span><strong>${brl(d.gastos.media)}</strong></article>
+      <article class="card"><span class="sutil">Maior gasto</span><strong>${d.gastos.maior ? brl(d.gastos.maior.valor) : "—"}</strong>
+        <small class="sutil">${d.gastos.maior ? `${esc(d.gastos.maior.descricao || "")} · ${dataBR(d.gastos.maior.data)}` : ""}</small></article>
+      <article class="card"><span class="sutil">Venda média</span><strong>${brl(d.vendas.media)}</strong></article>
+      <article class="card"><span class="sutil">Gastos x período anterior</span>
         <strong class="${variacao > 0 ? "erro" : "ok"}">${variacao === null ? "—" : `${variacao > 0 ? "+" : ""}${variacao}%`}</strong>
-        <small class="sutil">antes: ${brl(d.saidas_periodo_anterior)}</small></article>
+        <small class="sutil">antes: ${brl(d.gastos_periodo_anterior)}</small></article>
     </section>
 
     <section class="caixa-graficos">
@@ -36,10 +37,11 @@ export function htmlRelatorios(d) {
     </section>
 
     <section class="caixa-rankings">
-      ${barras("Onde mais se gastou", "carteira", d.por_local, "Nenhuma saída no período.")}
-      ${barras("Por centro de custo", "etiqueta", d.por_centro, "Nenhuma saída no período.")}
-      ${barras("Quem mais gastou", "pessoa", d.por_pessoa, "Nenhuma saída no período.")}
-      ${barras("Entradas por pedido", "lista", d.entradas_por_pedido, "Nenhuma entrada no período.")}
+      ${barras("Onde mais se gastou", "carteira", d.por_local, "Nenhum gasto no período.")}
+      ${barras("Por centro de custo", "etiqueta", d.por_centro, "Nenhum gasto no período.")}
+      ${barras("Quem mais gastou", "pessoa", d.por_pessoa, "Nenhum gasto no período.")}
+      ${barras("Vendas por pedido", "lista", d.entradas_por_pedido, "Nenhuma venda no período.")}
+      ${d.retiradas_por_pessoa.length ? barras("Retiradas", "usuarios", d.retiradas_por_pessoa, "") : ""}
     </section>`;
 }
 

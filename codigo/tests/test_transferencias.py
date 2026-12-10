@@ -914,9 +914,67 @@ def test_nota_com_pix_e_cartao_espera_so_o_pix(operacoes):
     assert registro["formas"] == "" and not registro["valor_receber"]
 
 
+@pytest.fixture
+def caixa_vazio(tmp_path, monkeypatch):
+    """Um caixa só do teste: as vendas em dinheiro que a Operações manda entram nele."""
+    from app.fila_gravacao import FilaGravacao
+    from app.repositorio import RepositorioBoletos
+
+    planilha = BancoBoletos(tmp_path / "boletos.db", tmp_path / "boletos.xlsx", tmp_path / "backups-caixa")
+    planilha.garantir()
+    monkeypatch.setattr(contexto, "repositorio_caixa",
+                        RepositorioBoletos(planilha, FilaGravacao(planilha, tmp_path / "fila.json"), "caixa"))
+    yield contexto.repositorio_caixa
+    planilha.parar()
+
+
+def test_venda_em_dinheiro_vira_venda_no_caixa_sem_duplicar(operacoes, caixa_vazio):
+    from app.caixa import servico as caixa
+
+    resposta = _enviar(operacoes, forma="dinheiro")
+    assert resposta.status_code == 201, resposta.text
+    assert set(resposta.json()) == {"ok", "situacao", "caixa_id"} and resposta.json()["situacao"] == "criada"
+    assert contexto.transferencias.listar() == []  # só em dinheiro: nada a esperar do banco
+    [venda] = caixa_vazio.listar()
+    assert (venda["movimento"], venda["tipo"], venda["valor"], venda["origem_id"]) == ("Entrada", "Venda", 1905.6, 321)
+    assert venda["descricao"] == "Venda NF 6859 · pedido 7043 · Brita 01" and venda["pessoa"] == "Imapal"
+    assert (venda["data"], venda["hora"], venda["lancado_por"]) == (date(2026, 10, 23), "14:05", "Operações")
+    pdf_antigo = RepositorioArquivos.id_de_caminho(venda["arquivo"])
+    assert contexto.arquivos.meta(pdf_antigo)  # o PDF da nota fica junto da venda
+
+    # a mesma ordem chegando de novo (nota corrigida, outro PDF): atualiza, não duplica, e o PDF antigo sai
+    reenvio = _enviar(operacoes, forma="dinheiro", valor="2000.00", pdf=PDF + b"%corrigida")
+    assert reenvio.status_code == 200 and reenvio.json()["situacao"] == "atualizada"
+    [venda] = caixa_vazio.listar()
+    assert venda["valor"] == 2000.0 and not contexto.arquivos.meta(pdf_antigo)
+
+    # passou a ser Pix + dinheiro: a parte em Pix espera o comprovante; o caixa fica só com o dinheiro
+    misto = _enviar(operacoes, forma="pix", valor="2000.00",
+                    pagamentos='[{"forma": "pix", "valor": "1500.00"}, {"forma": "dinheiro", "valor": "500.00"}]')
+    assert misto.status_code == 201 and {"id", "caixa_id"} <= set(misto.json())
+    [nota] = contexto.transferencias.listar()
+    assert nota["valor_receber"] == 1500 and nota["formas"] == "Pix R$ 1.500,00 + Dinheiro R$ 500,00"
+    [venda] = caixa_vazio.listar()
+    assert venda["valor"] == 500 and venda["status"] == "Confirmado"
+
+    # chegou de novo só em Pix: a venda em dinheiro é cancelada (continua no histórico)
+    assert _enviar(operacoes, forma="pix", valor="2000.00").status_code == 200
+    [venda] = caixa_vazio.listar()
+    assert venda["status"] == "Cancelado" and caixa.resumo("dia", date(2026, 10, 23))["vendas"]["total"] == 0
+
+
+def test_dinheiro_e_cartao_so_vai_para_o_caixa_e_dinheiro_sem_valor_e_recusado(operacoes, caixa_vazio):
+    resposta = _enviar(operacoes, forma="dinheiro", pdf=None,
+                       pagamentos='[{"forma": "dinheiro", "valor": "1000.00"}, {"forma": "cartao", "valor": "905.60"}]')
+    assert resposta.status_code == 201 and "id" not in resposta.json()
+    assert contexto.transferencias.listar() == [] and [v["valor"] for v in caixa_vazio.listar()] == [1000.0]
+    sem_valor = _enviar(operacoes, origem_id="999", forma="dinheiro", valor="")
+    assert sem_valor.status_code == 422 and "valor" in sem_valor.json()["erro"]
+
+
 @pytest.mark.parametrize("pagamentos, trecho", [
     ('[{"forma": "pix", "valor": "1000.00"}, {"forma": "cartao", "valor": "900.00"}]', "não bate"),
-    ('[{"forma": "dinheiro", "valor": "1000.00"}, {"forma": "cartao", "valor": "905.60"}]', "Pix ou TED"),
+    ('[{"forma": "boleto", "valor": "1000.00"}, {"forma": "cartao", "valor": "905.60"}]', "Pix, TED/DOC ou dinheiro"),
     ('[{"forma": "pix", "valor": "1000.00"}, {"forma": "pix", "valor": "905.60"}]', "duas vezes"),
     ('[{"forma": "pix", "valor": "1905.60"}]', "de 2 a 4"),
     ('[{"forma": "vale", "valor": "1000.00"}, {"forma": "pix", "valor": "905.60"}]', "desconhecida"),

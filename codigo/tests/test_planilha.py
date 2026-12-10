@@ -33,7 +33,7 @@ def test_ciclo_completo(tmp_path):
         raise AssertionError("esperava RegistroNaoEncontrado")
 
     wb = load_workbook(tmp_path / "boletos.xlsx")
-    assert wb.sheetnames == ["Boletos", "Pix", "Caixa", "Resumo", "Centros de Custo", "Histórico"]
+    assert wb.sheetnames == ["Boletos", "Pix", "Caixa", "Contagem do Caixa", "Resumo", "Centros de Custo", "Histórico"]
     cabecalho = [c.value for c in wb["Boletos"][1]]
     assert "Data de Lançamento" in cabecalho and "Linha Digitável" in cabecalho
     assert (tmp_path / "backups").exists()

@@ -408,18 +408,39 @@ Abas: **Movimento**, **Relatórios**, **Conferência**, **Bot do caixa**. Permis
 
 ### 9.1 Movimento
 
-- **+ Entrada**: valor, data e o campo **O que foi pedido**.
-- **Saída**: valor, data, o que foi comprado, **onde foi gasto**, **centro de custo** e **quem gastou**, com foto do cupom.
+Todo lançamento tem um **tipo**. Todos mexem no saldo do caixa, mas só a venda é venda e só o gasto é gasto:
+
+| Movimento | Tipo | Para quê |
+|---|---|---|
+| Entrada | **Venda** | dinheiro de uma venda (digitada aqui ou vinda da Operações) |
+| Entrada | **Reforço de caixa** | dinheiro sacado no banco e posto no caixa (não é venda) |
+| Saída | **Gasto** | compra paga em dinheiro: onde foi gasto, **centro de custo**, quem gastou e a foto do cupom |
+| Saída | **Depósito** | dinheiro do caixa depositado no banco (não é gasto) |
+| Saída | **Retirada** | dinheiro tirado do caixa, com **quem retirou** ou **para quê** (obrigatório; não é gasto) |
+
+- **+ Entrada** e **Saída** abrem o formulário; os campos mudam com o tipo (só o gasto tem *onde foi gasto* e *centro de
+  custo*). Lançamentos antigos, de antes dos tipos, valem como Venda (entrada) ou Gasto (saída).
 - Períodos **Dia · Semana · Mês · Ano**, setas ‹ › e botão **Hoje**.
-- Cartões: **Entradas**, **Saídas**, **Saldo do período** e **Saldo em caixa** (o que deveria ter no caixa no fim do período).
+- Cartões: **Entradas** (com vendas e reforço), **Saídas** (com gastos, depósitos e retiradas), **Saldo do período** e
+  **Saldo em caixa** (o que deveria ter no caixa no fim do período).
 - Editar, cancelar e ver o histórico de cada lançamento.
+
+### 9.1.1 Contagem do caixa (cédulas e moedas)
+
+No cartão **Contagem do caixa**, o botão **Contar o caixa** abre a janela para digitar **quantas cédulas e moedas de
+cada valor** há na gaveta (cédulas de R$ 200 a R$ 2; moedas de R$ 1 a R$ 0,05). O total aparece na hora e é comparado
+com o **saldo que o sistema espera** para o dia (entradas − saídas): **bateu**, **sobrou** ou **faltou**, com a diferença.
+Ao salvar, fica guardado quem contou, o dia e a hora, o total, o saldo esperado e a diferença (aba **Contagem do Caixa**
+da planilha, com o histórico). Contar de novo é uma nova contagem; a mais recente do dia é a que vale no resumo. Uma
+contagem feita errado pode ser cancelada (continua na planilha). Contar não muda o saldo do caixa.
 
 ### 9.2 Relatórios do caixa
 
-- Onde mais se gastou (por loja/fornecedor), por **centro de custo**, **quem mais gastou**, **entradas por pedido**.
-- Gasto médio por saída, maior saída, entrada média, comparação das saídas com o período anterior.
+- Onde mais se gastou (por loja/fornecedor), por **centro de custo**, **quem mais gastou**, **vendas por pedido** e as
+  **retiradas** por pessoa (só os gastos entram nos rankings de gasto).
+- Gasto médio, maior gasto, venda média, comparação dos gastos com o período anterior.
 - Gráficos de entradas e de saídas por dia (ou por mês, na visão do ano).
-- **Excel** do período com o resumo e todos os lançamentos.
+- **Excel** do período com o resumo (também por tipo), todos os lançamentos (com o tipo) e as contagens.
 
 ### 9.3 Bot do caixa
 
@@ -429,12 +450,28 @@ Abas: **Movimento**, **Relatórios**, **Conferência**, **Bot do caixa**. Permis
 4. Mostra os **centros de custo como botões**, com **➕ Cadastrar um novo centro de custo**.
 5. O gasto aparece em **Caixa → Conferência** já preenchido: **Lançar** com um clique ou **Revisar**.
 
-Comandos: `/resumo` (entradas e saídas de hoje e do mês), `/cancelar`, `/ajuda`.
+Comandos: `/resumo` (o caixa de hoje e as vendas e gastos do mês), `/cancelar`, `/ajuda`.
+
+**Resumo diário:** em **Bot do caixa → Resumo diário do caixa**, ligue **Mandar o resumo todo dia**, escolha o **horário**
+(ex.: 18:00) e **quem recebe** (as mesmas pessoas dos outros bots). Todo dia, a partir do horário, o bot manda uma vez:
+vendas, reforço, gastos, depósitos, retiradas (com quem retirou), o **saldo em caixa**, a **contagem** (bateu, sobrou ou
+faltou, ou que ninguém contou), os maiores gastos e as notas por Pix/TED do dia (que não passam pelo caixa). Se o Telegram
+recusar, ele tenta de novo. O botão **Mandar o resumo de hoje agora** serve para conferir como fica.
 
 ### 9.4 Integração com Gastos
 
-As saídas em dinheiro entram na **Análise de gastos** (cartão *Dinheiro (caixa)*, coluna *Dinheiro*, filtro *Só dinheiro*),
-no **Fechamento do mês para o contador** (com a foto do cupom no ZIP) e no **resumo de sexta-feira**.
+Os **gastos** em dinheiro (saídas do tipo Gasto) entram na **Análise de gastos** (cartão *Dinheiro (caixa)*, coluna
+*Dinheiro*, filtro *Só dinheiro*), nos **centros de custo**, no **Fechamento do mês para o contador** (com a foto do cupom
+no ZIP) e no **resumo de sexta-feira** (que mostra as vendas e os gastos em dinheiro da semana). Depósito, retirada e
+reforço de caixa só mudam o saldo do caixa.
+
+### 9.5 Vendas em dinheiro vindas da Operações
+
+Quando a Operações manda uma nota paga em **dinheiro** (ou uma nota de várias formas com uma parte em dinheiro), o valor
+em dinheiro entra sozinho no caixa como **Venda**, com a NF, o pedido, o material, o cliente e o PDF da nota. Se a mesma
+ordem chegar de novo, a venda é atualizada (nunca duplica); se chegar sem a parte em dinheiro, a venda é cancelada. A
+parte em Pix ou TED/DOC continua em **Transferências de clientes**. Na planilha, a coluna **Nº na Operações** mostra de
+qual ordem veio a venda.
 
 ---
 
@@ -663,7 +700,8 @@ Dados em `dados\empresas.db`, com a planilha `fechamentos.xlsx` (abas Empresas, 
 ### 13.6 Transferências de clientes (notas que a Operações manda)
 
 Quando a nota de um cliente vai ser paga por **Pix** ou **TED/DOC**, a Operações (o sistema da pedreira) manda a nota
-sozinha para o Fin Pro. Ela aparece no menu **Transferências de clientes**, separada de Empresas:
+sozinha para o Fin Pro. Ela aparece no menu **Transferências de clientes**, separada de Empresas. A nota paga em
+**dinheiro** (ou a parte em dinheiro) vai para o **Caixa** como venda (seção 9.5) e não aparece aqui:
 
 - Tabela com **Nota, Pedido, Cliente (com o CNPJ/CPF da nota), Valor e Material**, a data de emissão, a forma (Pix ou
   TED/DOC), a situação (**Aguardando pagamento** ou **Pago**) e o PDF da nota (toque no número da nota).
@@ -747,15 +785,22 @@ na variável `OPERACOES_TOKEN` (no `.env` ou no Easypanel); sem ela, a entrada f
 Para quem programa: `POST /api/integracao/operacoes/notas`, `multipart/form-data`, cabeçalho
 `Authorization: Bearer <token>`. Campos: `origem_id` (obrigatório, inteiro), `nota` e `empresa` (obrigatórios),
 `pedido`, `valor` (ponto decimal, pode vir vazio), `material`, `emitida_em` (`AAAA-MM-DD` ou `AAAA-MM-DD HH:MM:SS`),
-`forma` (`pix` ou `transferencia`), `chave` (44 dígitos, pode vir vazia), `documento` (CNPJ/CPF do cliente: 11 ou 14
-dígitos, a pontuação é tirada; pode vir vazio) e `arquivo` (PDF, até 10 MB). Respostas: 201 criada, 200 atualizada,
-401 token errado, 422 dado inválido (`{"ok": false, "erro": "..."}`), 503 sem o token.
+`forma` (`pix`, `transferencia` ou `dinheiro`; em `dinheiro` o `valor` é obrigatório), `pagamentos` (nota paga em mais de
+uma forma: lista JSON `[{"forma": "pix", "valor": "1000.00"}, {"forma": "dinheiro", "valor": "905.60"}]`, de 2 a 4
+formas, somando o `valor`; precisa de alguma parte em Pix, TED/DOC ou dinheiro), `previsto` (`AAAA-MM-DD`, venda paga
+depois), `chave` (44 dígitos, pode vir vazia), `documento` (CNPJ/CPF do cliente: 11 ou 14 dígitos, a pontuação é tirada;
+pode vir vazio) e `arquivo` (PDF, até 10 MB). O que foi em dinheiro vira uma venda no caixa (`caixa_id` na resposta); a
+nota só fica nas transferências (`id` na resposta) se alguma parte veio por Pix ou TED/DOC. Respostas: 201 criada, 200
+atualizada, 401 token errado, 422 dado inválido (`{"ok": false, "erro": "..."}`), 503 sem o token.
 
 Rotas da tela (com login e a permissão `transferencias`): `POST /api/transferencias/pagamentos/ler` (comprovante em
 `arquivo`; devolve o que leu, o `arquivo` guardado e `ja_usado`), `POST /api/transferencias/pagamentos` (JSON com `ids`
 das notas, `arquivo`, `valor`, `data`, `pagador`, `documento_pagador`, `id_transacao`, `observacao`; recusa com 409
 `nota_ja_paga` ou `comprovante_repetido` e 404 `nota_nao_encontrada`), `GET /api/transferencias/pagamentos/{id}/comprovante`
-e `POST /api/transferencias/pagamentos/{id}/desfazer`. Excluir: `DELETE /api/transferencias/{id}` (204; 409
+e `POST /api/transferencias/pagamentos/{id}/desfazer`. Juntar a nota que chegou depois a um pagamento já ligado:
+`GET /api/transferencias/pagamentos` (pagamentos ativos com `soma_notas` e `sobra`) e
+`POST /api/transferencias/pagamentos/{id}/juntar` (JSON com `ids`; 409 `pagamento_desfeito` ou `nota_ja_paga`, 404
+`pagamento_nao_encontrado` ou `nota_nao_encontrada`). Excluir: `DELETE /api/transferencias/{id}` (204; 409
 `nota_paga`, 404 `nota_nao_encontrada`). Bradesco: `GET /api/transferencias/bradesco` (ligada ou o
 `motivo`, período padrão e a última consulta conciliada: `sugestoes`, `conferir`, `sem_nota`, `ligados`),
 `POST /api/transferencias/bradesco/consultar` (JSON `inicio` e `fim`, `AAAA-MM-DD`; 503 `bradesco_desligado`, 502

@@ -1,6 +1,6 @@
 """Caixa: entradas e saídas em dinheiro, períodos, relatórios, leitura do cupom, bot do caixa e aba Gastos."""
 
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
@@ -9,6 +9,7 @@ from app.banco import BancoBoletos
 from app.caixa import leitura, servico
 from app.caixa.bot import BotCaixa
 from app.fila_gravacao import FilaGravacao
+from app.notificacoes import canais
 from app.repositorio import RepositorioBoletos
 
 CUPOM = """POSTO SAO JORGE LTDA
@@ -234,7 +235,7 @@ def test_foto_do_cupom_vira_conversa_e_fica_pronta_para_revisar(bot):
     assert "Anotado" in bot.telegram.ultima()["text"]
     item = bot.listar()[0]
     assert item["estado"] == "pendente" and bot.contagem() == 1
-    assert item["dados"] == {"movimento": "Saída", "valor": 179.7, "data": "2026-09-21", "hora": "14:35",
+    assert item["dados"] == {"movimento": "Saída", "tipo": "Gasto", "valor": 179.7, "data": "2026-09-21", "hora": "14:35",
                              "descricao": "gasolina da caminhonete", "local": "POSTO SAO JORGE LTDA",
                              "centro_custo": "Combustível e Veículos", "pessoa": "Almir"}
 
@@ -372,3 +373,176 @@ def test_dois_cliques_em_lancar_lancam_uma_vez_so(bot, monkeypatch):
     with pytest.raises(servico.ErroCaixa):  # e depois de lançado também não lança de novo
         bot.confirmar(item["id"], {}, "Fábio")
     assert len(contexto.repositorio_caixa.listar()) == 1
+
+
+# --------------------------------------------------------------------------- tipos: venda, reforço, gasto, depósito e retirada
+
+
+def _lancar(movimento, tipo, valor, dia=date(2026, 9, 21), **extra):
+    return servico.lancar({"movimento": movimento, "tipo": tipo, "valor": valor, "data": dia, **extra}, "Fábio")
+
+
+def test_tipos_mexem_no_saldo_mas_so_venda_e_venda_e_so_gasto_e_gasto():
+    _entrada(1850, date(2026, 9, 21))  # sem tipo: venda
+    _lancar("Entrada", "reforço", 500, descricao="Saque no Bradesco")  # sem acento e abreviado também vale
+    _saida(180.5, date(2026, 9, 21))  # sem tipo: gasto
+    deposito = _lancar("Saída", "Depósito", 1000, descricao="Depósito no Bradesco", centro_custo="Administrativo")
+    _lancar("Saída", "Retirada", 200, pessoa="Fábio", descricao="retirada do sócio")
+    _lancar("Saída", "Retirada", 100, pessoa="Almir")
+
+    assert deposito["tipo"] == "Depósito" and deposito["centro_custo"] == ""  # só o gasto tem centro de custo
+    r = servico.resumo("dia", date(2026, 9, 21))
+    t = {tipo: bloco["total"] for tipo, bloco in r["por_tipo"].items()}
+    assert t == {"Venda": 1850, "Reforço de caixa": 500, "Gasto": 180.5, "Depósito": 1000, "Retirada": 300}
+    assert r["vendas"]["total"] == 1850 and r["gastos"]["total"] == 180.5
+    assert r["entradas"]["total"] == 2350 and r["saidas"]["total"] == 1480.5
+    assert r["saldo_caixa"] == round(2350 - 1480.5, 2)
+    assert [c["nome"] for c in r["por_centro"]] == ["Combustível e Veículos"]  # depósito não é gasto
+    assert {x["tipo"] for x in r["lancamentos"]} == {"Venda", "Reforço de caixa", "Gasto", "Depósito", "Retirada"}
+    # na análise de Gastos e no fechamento do mês, só o gasto
+    assert [g["valor"] for g in servico.saidas_para_gastos()] == [180.5]
+
+
+def test_tipo_tem_de_combinar_com_o_movimento_e_retirada_diz_quem():
+    with pytest.raises(servico.ErroCaixa, match="Tipo inválido para uma entrada"):
+        _lancar("Entrada", "Gasto", 10)
+    with pytest.raises(servico.ErroCaixa, match="quem retirou ou para quê"):
+        _lancar("Saída", "Retirada", 10)
+    venda = _entrada(300, date(2026, 9, 21))
+    assert venda["tipo"] == "Venda"
+    # virou saída sem dizer o tipo: passa a ser gasto; depois, depósito
+    assert servico.atualizar(venda["id"], {"movimento": "Saída"})["tipo"] == "Gasto"
+    assert servico.atualizar(venda["id"], {"tipo": "depósito"})["tipo"] == "Depósito"
+    with pytest.raises(servico.ErroCaixa, match="Tipo inválido para uma saída"):
+        servico.atualizar(venda["id"], {"tipo": "Venda"})
+    retirada = _lancar("Saída", "Retirada", 30, pessoa="Almir")
+    with pytest.raises(servico.ErroCaixa, match="quem retirou"):  # apagar o nome na edição também não pode
+        servico.atualizar(retirada["id"], {"pessoa": ""})
+
+
+def test_lancamento_antigo_sem_tipo_vale_venda_ou_gasto(banco):
+    banco.adicionar_lote([{"movimento": "Entrada", "valor": 100, "data": date(2026, 9, 21)},
+                          {"movimento": "Saída", "valor": 40, "data": date(2026, 9, 21)}], "caixa")
+    r = servico.resumo("dia", date(2026, 9, 21))
+    assert r["vendas"]["total"] == 100 and r["gastos"]["total"] == 40
+
+
+# --------------------------------------------------------------------------- contagem das cédulas e moedas
+
+
+def test_contagem_soma_cedulas_e_moedas_e_compara_com_o_saldo():
+    hoje = date.today()
+    _entrada(500, hoje)
+    _saida(42.25, hoje)  # o caixa devia ter R$ 457,75
+    contagem = servico.contar({"c200": 2, "c50": 1, "c10": 1, "m50": 1, "m25": 1, "m5": 0, "pessoa": "Almir"}, "Fábio")
+    assert contagem["valor"] == 460.75 and contagem["esperado"] == 457.75
+    assert contagem["diferenca"] == 3.0 and contagem["situacao"] == "sobrou" and contagem["hora"]
+    falta = servico.contar({"c200": 2, "c50": 1, "c5": 1, "m50": 1, "m25": 1})
+    assert falta["valor"] == 455.75 and falta["diferenca"] == -2.0 and falta["situacao"] == "faltou"
+    bateu = servico.contar({"c200": 2, "c50": 1, "c5": 1, "c2": 1, "m50": 1, "m25": 1})
+    assert bateu["situacao"] == "bateu"
+
+    r = servico.resumo("dia", hoje)
+    assert [c["id"] for c in r["contagens"]][0] == bateu["id"] and len(r["contagens"]) == 3
+    assert servico.cancelar_contagem(bateu["id"])["status"] == "Cancelada"
+    assert [c["id"] for c in servico.contagens(hoje, hoje)] == [falta["id"], contagem["id"]]
+    assert servico.saldo_ate(hoje) == 457.75  # contar não mexe no saldo
+
+
+@pytest.mark.parametrize("dados, trecho", [
+    ({"c100": -1}, "Quantidade fora do normal"), ({"m50": "dois"}, "Quantidade inválida"),
+    ({"c10": 1, "data": "2999-01-01"}, "ainda não chegou"), ({"c10": 1, "hora": "25:00"}, "Hora inválida"),
+])
+def test_contagem_errada_e_recusada(dados, trecho):
+    with pytest.raises(servico.ErroCaixa, match=trecho):
+        servico.contar(dados)
+
+
+# --------------------------------------------------------------------------- resumo do dia no Telegram
+
+
+def test_texto_do_resumo_do_dia():
+    dia = date(2026, 9, 21)
+    _entrada(1850, dia)
+    _lancar("Entrada", "Reforço de caixa", 500, dia, descricao="saque")
+    _saida(180.5, dia, local="Restaurante")
+    _lancar("Saída", "Depósito", 1000, dia, descricao="Bradesco")
+    _lancar("Saída", "Retirada", 200, dia, pessoa="Fábio")
+    texto = servico.texto_resumo_dia(dia)
+    for trecho in ("Caixa de 21/09/2026 (seg)", "Vendas: <b>R$ 1.850,00</b> (1)", "Reforço de caixa: <b>R$ 500,00</b>",
+                   "Gastos: <b>R$ 180,50</b> (1)", "Depósitos: <b>R$ 1.000,00</b>", "Retiradas: <b>R$ 200,00</b> (1) — Fábio",
+                   "Saldo em caixa: R$ 969,50", "Ninguém contou o caixa", "Maiores gastos: Restaurante R$ 180,50"):
+        assert trecho in texto, trecho
+    servico.contar({"c200": 4, "c100": 1, "c50": 1, "c10": 1, "c5": 1, "m25": 1, "data": dia, "hora": "17:40"})
+    assert "Contagem das 17:40: R$ 965,25 — ⚠️ faltaram R$ 4,25 (o sistema esperava R$ 969,50)" in servico.texto_resumo_dia(dia)
+
+
+def test_resumo_diario_sai_uma_vez_depois_da_hora_e_tenta_de_novo_se_o_telegram_recusar(bot):
+    with pytest.raises(ValueError, match="quem recebe"):
+        bot.configurar({"resumo_diario": True})
+    with pytest.raises(ValueError, match="Hora do resumo"):
+        bot.configurar({"hora_resumo": "18h"})
+    bot.configurar({"resumo_diario": True, "hora_resumo": "18:00", "destinos": ["111", "x", "222", "111"]})
+    assert bot.config_publica()["destinos"] == ["111", "222"]
+    _entrada(300, date(2026, 9, 21))
+
+    assert bot.resumo_devido(datetime(2026, 9, 21, 17, 59)) is None
+    assert bot.resumo_devido(datetime(2026, 9, 21, 18, 0)) == date(2026, 9, 21)
+    assert bot.enviar_resumo(datetime(2026, 9, 21, 18, 0)) == 2
+    assert {m["chat_id"] for m in bot.telegram.enviadas} == {"111", "222"}
+    assert "Vendas: <b>R$ 300,00</b>" in bot.telegram.ultima()["text"]
+    assert bot.enviar_resumo(datetime(2026, 9, 21, 22, 0)) == 0  # já foi hoje
+    assert bot.resumo_devido(datetime(2026, 9, 22, 18, 30)) == date(2026, 9, 22)
+
+    def recusar(token, metodo, dados=None):
+        raise canais.ErroCanal("bot bloqueado")
+
+    bot_telegram = canais._telegram
+    canais._telegram = recusar
+    try:
+        assert bot.enviar_resumo(datetime(2026, 9, 22, 18, 30)) == 0
+    finally:
+        canais._telegram = bot_telegram
+    assert bot.resumo_devido(datetime(2026, 9, 22, 18, 31)) == date(2026, 9, 22)  # continua devido
+    assert bot.enviar_resumo(datetime(2026, 9, 22, 18, 31)) == 0  # mas espera 10 minutos para tentar de novo
+    assert bot.enviar_resumo(datetime(2026, 9, 22, 18, 41)) == 2
+
+
+def test_comando_resumo_mostra_o_dia(bot):
+    _entrada(250, date.today())
+    _receber(bot, _texto("/resumo"))
+    texto = bot.telegram.ultima()["text"]
+    assert "Vendas: <b>R$ 250,00</b>" in texto and "Saldo em caixa" in texto and "vendas R$ 250,00" in texto
+
+
+def test_api_dos_tipos_da_contagem_e_do_resumo(bot, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    monkeypatch.setattr(contexto, "caixa_bot", bot)
+    with TestClient(app) as cliente:
+        deposito = cliente.post("/api/caixa", json={"movimento": "Saída", "tipo": "Depósito", "valor": 100,
+                                                    "data": date.today().isoformat(), "descricao": "Bradesco"})
+        assert deposito.status_code == 201 and deposito.json()["tipo"] == "Depósito"
+        assert cliente.post("/api/caixa", json={"movimento": "Entrada", "tipo": "Gasto", "valor": 5}).status_code == 422
+        cliente.post("/api/caixa", json={"movimento": "Entrada", "valor": 400, "data": date.today().isoformat()})
+
+        contagem = cliente.post("/api/caixa/contagens", json={"c100": 3, "m50": 2, "pessoa": "Almir"})
+        assert contagem.status_code == 201, contagem.text
+        assert contagem.json()["valor"] == 301 and contagem.json()["diferenca"] == 1 and contagem.json()["situacao"] == "sobrou"
+        assert cliente.post("/api/caixa/contagens", json={"c100": -2}).status_code == 422
+        hoje = cliente.get("/api/caixa", params={"periodo": "dia"}).json()
+        assert hoje["por_tipo"]["Depósito"]["total"] == 100 and hoje["contagens"][0]["valor"] == 301
+        assert len(hoje["denominacoes"]) == 12 and hoje["denominacoes"][0] == {"chave": "c200", "rotulo": "R$ 200",
+                                                                                "valor": 200, "moeda": False}
+        assert cliente.get("/api/caixa/contagens").json()["contagens"][0]["pessoa"] == "Almir"
+        cancelada = cliente.post(f"/api/caixa/contagens/{contagem.json()['id']}/cancelar")
+        assert cancelada.json()["status"] == "Cancelada" and cliente.get("/api/caixa/contagens").json()["contagens"] == []
+
+        assert cliente.post("/api/caixa/bot/resumo").status_code == 422  # ninguém escolhido para receber
+        bot.configurar({"destinos": ["222"]})
+        assert cliente.post("/api/caixa/bot/resumo").json() == {"enviados": 1}
+        assert "Depósitos: <b>R$ 100,00</b>" in bot.telegram.ultima()["text"]
+        excel = cliente.get("/api/caixa/relatorio/arquivo", params={"periodo": "dia"})
+        assert excel.status_code == 200 and excel.content[:2] == b"PK"

@@ -120,6 +120,8 @@ def _pix() -> list[dict]:
 
 
 def _caixa() -> list[dict]:
+    from .caixa.servico import tipo_de
+
     saida = []
     for r in ctx.repositorio_caixa.listar():
         if r.get("id") is None or r["id"] < 0:
@@ -127,7 +129,7 @@ def _caixa() -> list[dict]:
         saida.append(_item(
             "caixa", r, nome=r.get("local") or r.get("descricao") or r.get("movimento") or "",
             valor=_num(r.get("valor")), data=_data(r.get("data")), movimento=r.get("movimento") or "",
-            detalhe=f"{r.get('movimento') or ''} · {r.get('descricao') or ''}".strip(" ·"),
+            detalhe=f"{tipo_de(r)} · {r.get('descricao') or ''}".strip(" ·"),  # Venda, Gasto, Depósito…
             pessoa=r.get("pessoa") or r.get("lancado_por") or "",
             comprovante_id=_id(r.get("arquivo")), comprovante_nome=r.get("arquivo_nome") or "",
             busca=str(r.get("observacoes") or ""),
