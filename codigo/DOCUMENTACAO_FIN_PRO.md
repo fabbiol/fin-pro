@@ -1027,7 +1027,10 @@ O **programa** (código-fonte) fica guardado em versões, como "fotografias" num
 ## 20. Segurança
 
 - Senhas (usuários, administrador, acesso pela rede) guardadas **somente em hash** (PBKDF2-SHA256).
-- **5 senhas erradas = 5 minutos de bloqueio** do aparelho.
+- **5 senhas erradas = 5 minutos de bloqueio** do aparelho. Na VPS, onde todos chegam pelo proxy do EasyPanel, o
+  aparelho é reconhecido pelo endereço que o proxy informa (`LEITOR_PROXIES_CONFIAVEIS`, já preenchida no
+  `docker-compose.yml`): as senhas erradas de uma pessoa não bloqueiam as outras. O "computador principal" (sem
+  login) continua sendo só quem conecta direto, no próprio computador; o cabeçalho do proxy não muda isso.
 - Área de administrador fecha sozinha após 20 minutos sem uso.
 - Permissões conferidas **no servidor**, não só na tela.
 - Tokens dos bots aparecem mascarados nas telas.

@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import ipaddress
 import threading
 import time
 
@@ -73,7 +74,37 @@ def login_necessario(request: Request) -> bool:
 
 
 def requisicao_local(request: Request) -> bool:
+    """O próprio computador do Fin Pro: decidido só pela conexão direta, nunca por um cabeçalho (que dá para falsificar)."""
     return request.client is None or request.client.host in ENDERECOS_LOCAIS
+
+
+def _do_proxy(endereco: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(endereco)
+    except ValueError:
+        return False
+    return any(ip in rede for rede in config.PROXIES_CONFIAVEIS)
+
+
+def endereco_cliente(request: Request) -> str:
+    """Endereço do aparelho de quem está usando: é por ele que se contam as senhas erradas e se listam os aparelhos.
+
+    Atrás de um proxy confiável (o do EasyPanel: ``LEITOR_PROXIES_CONFIAVEIS``), todo mundo chega com o endereço do
+    proxy, e 5 senhas erradas de uma pessoa bloqueariam todas. O do aparelho vem no X-Forwarded-For, lido da direita para
+    a esquerda até o primeiro endereço que não é de um proxy (o que vem antes pode ter sido escrito por quem fez o pedido).
+    """
+    direto = request.client.host if request.client else "desconhecido"
+    if not _do_proxy(direto):
+        return direto
+    cadeia = [parte.strip() for parte in request.headers.get("x-forwarded-for", "").split(",") if parte.strip()]
+    for endereco in reversed(cadeia):
+        try:
+            ipaddress.ip_address(endereco)
+        except ValueError:
+            return direto  # cabeçalho estranho: fica o endereço do proxy (mais seguro que adivinhar)
+        if not _do_proxy(endereco):
+            return endereco
+    return cadeia[0] if cadeia else direto
 
 
 def permissao_da_rota(metodo: str, caminho: str) -> str | None:
@@ -222,5 +253,5 @@ async def middleware(request: Request, call_next):
         elif not autorizado(request):
             return JSONResponse(status_code=401, content={"detail": {"codigo": "nao_autorizado", "mensagem": "Informe a senha de acesso."}})
         if not requisicao_local(request) and _gerenciador is not None:
-            _gerenciador.registrar_acesso(request.client.host, request.headers.get("user-agent"))
+            _gerenciador.registrar_acesso(endereco_cliente(request), request.headers.get("user-agent"))
     return await call_next(request)

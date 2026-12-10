@@ -6,6 +6,7 @@ import urllib.request
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 from app import acesso, config
 from app.main import app, rede
@@ -78,6 +79,48 @@ def test_login_do_celular_bloqueio_sair_e_permissoes(monkeypatch):
         assert celular.post("/api/rede/ativar", json={"ativo": True}).status_code == 403  # só no computador
         celular.post("/api/acesso/sair")
         assert celular.get("/api/boletos").status_code == 401
+    acesso._falhas.clear()
+
+
+@pytest.mark.parametrize("direto, encaminhado, esperado", [
+    ("192.168.0.20", "200.1.1.1", "192.168.0.20"),     # quem conectou não é o proxy: o cabeçalho não vale
+    ("10.0.0.5", "200.1.1.1", "200.1.1.1"),            # pelo proxy: vale o endereço do aparelho
+    ("10.0.0.5", "1.2.3.4, 200.1.1.1", "200.1.1.1"),   # o que o próprio aparelho escreveu (à esquerda) não vale
+    ("10.0.0.5", "200.1.1.1, 10.0.0.9", "200.1.1.1"),  # passou por dois proxies
+    ("10.0.0.5", "10.0.0.7, 10.0.0.9", "10.0.0.7"),    # só proxies: o primeiro da lista
+    ("10.0.0.5", "lixo", "10.0.0.5"),                   # cabeçalho estranho: fica o do proxy
+    ("10.0.0.5", None, "10.0.0.5"),
+])
+def test_endereco_do_aparelho_atras_do_proxy(monkeypatch, direto, encaminhado, esperado):
+    monkeypatch.setattr(config, "PROXIES_CONFIAVEIS", config._redes("10.0.0.0/8"))
+    cabecalhos = [(b"x-forwarded-for", encaminhado.encode())] if encaminhado is not None else []
+    assert acesso.endereco_cliente(Request({"type": "http", "client": (direto, 50000), "headers": cabecalhos})) == esperado
+
+
+def test_atras_do_proxy_cada_aparelho_tem_o_proprio_bloqueio(monkeypatch):
+    """Na VPS todos chegam pelo proxy do EasyPanel: as senhas erradas de um aparelho não bloqueiam os outros."""
+    monkeypatch.setattr(config, "SENHA_ACESSO", "")
+    monkeypatch.setattr(config, "PROXIES_CONFIAVEIS", config._redes("10.0.0.0/8"))
+    monkeypatch.setattr(rede, "_estado", dict(rede._estado))
+    acesso._falhas.clear()
+    with TestClient(app, client=("127.0.0.1", 50000)) as computador:
+        computador.post("/api/rede/senha", json={"senha": "celular123", "confirmacao": "celular123"})
+
+    def pelo_proxy(aparelho):
+        return TestClient(app, client=("10.0.0.5", 50000), headers={"X-Forwarded-For": aparelho})
+
+    with pelo_proxy("200.1.1.1") as errou:
+        for _ in range(5):
+            errou.post("/api/acesso", json={"senha": "errada"})
+        assert errou.post("/api/acesso", json={"senha": "celular123"}).status_code == 429
+    with pelo_proxy("200.2.2.2") as celular:
+        assert celular.post("/api/acesso", json={"senha": "celular123"}).status_code == 200
+        acessos = [a["ip"] for a in celular.get("/api/rede").json()["acessos"]]
+        assert "200.2.2.2" in acessos and "10.0.0.5" not in acessos
+    # Escrever 127.0.0.1 no cabeçalho não transforma ninguém no computador principal
+    with pelo_proxy("127.0.0.1") as falso:
+        assert falso.get("/api/boletos").status_code == 401
+        assert falso.post("/api/rede/senha", json={"senha": "hackeado1", "confirmacao": "hackeado1"}).status_code == 401
     acesso._falhas.clear()
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 from pathlib import Path
 
@@ -9,6 +10,17 @@ from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
+
+
+def _redes(texto: str) -> tuple:
+    """Endereços ou faixas (ex.: ``10.0.0.0/8``) separados por vírgula; o que não for endereço é ignorado."""
+    redes = []
+    for parte in (texto or "").replace(";", ",").split(","):
+        try:
+            redes.append(ipaddress.ip_network(parte.strip(), strict=False))
+        except ValueError:
+            continue
+    return tuple(redes)
 
 
 def _bool(nome: str, padrao: bool = False) -> bool:
@@ -42,6 +54,10 @@ BACKUP_AUTOMATICO = _bool("LEITOR_BACKUP_AUTOMATICO", True)
 # Pasta do backup total quando a configurada não existe (na VPS: o volume /backup do docker-compose)
 BACKUP_PASTA = (os.getenv("LEITOR_BACKUP_PASTA") or "").strip()
 SENHA_ACESSO = (os.getenv("LEITOR_SENHA_ACESSO") or "").strip()
+# Proxy na frente do Fin Pro (o do EasyPanel, na VPS). Só de quem conecta por estes endereços o sistema aceita o endereço
+# real do aparelho (cabeçalho X-Forwarded-For), para contar as senhas erradas de cada pessoa. Vazio (o padrão, no
+# computador da empresa) = não aceita: vale o endereço de quem conectou.
+PROXIES_CONFIAVEIS = _redes(os.getenv("LEITOR_PROXIES_CONFIAVEIS") or "")
 
 IA_MODELO = os.getenv("LEITOR_IA_MODELO", "claude-opus-5")
 IA_AUTOMATICA = _bool("LEITOR_IA_AUTOMATICA", False)
