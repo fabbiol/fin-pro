@@ -367,7 +367,7 @@ def test_analisar_reconhece_o_xml_sem_precisar_de_ocr():
 # --------------------------------------------------------------------------- cheque
 
 
-def test_le_o_cheque_pela_linha_cmc7_e_pelos_rotulos():
+def test_le_o_cheque_pela_linha_cmc7_e_pelos_rotulos(hoje_dos_cheques):
     assert leitura.classificar(CHEQUE) == "cheque"
     cheque = leitura.extrair_cheque(CHEQUE, legenda="Cheque da Imapal, pedido 7043")
     assert cheque["banco"] == "Sicredi" and cheque["agencia"] == "0710"
@@ -377,7 +377,7 @@ def test_le_o_cheque_pela_linha_cmc7_e_pelos_rotulos():
     assert cheque["pedidos"] == ["7043"]
 
 
-def test_le_a_foto_de_um_cheque_de_verdade():
+def test_le_a_foto_de_um_cheque_de_verdade(hoje_dos_cheques):
     """Frente e verso fotografados: valor, "bom para" à mão, dados da conta e os pedidos do verso."""
     assert leitura.classificar(CHEQUE_FOTO) == "cheque"
     cheque = leitura.extrair_cheque(CHEQUE_FOTO)
