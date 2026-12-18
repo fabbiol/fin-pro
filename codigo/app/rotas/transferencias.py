@@ -18,6 +18,7 @@ from .. import config
 from .. import contexto as ctx
 from ..arquivos import RepositorioArquivos
 from ..caixa import servico as caixa
+from ..empresas import servico as empresas
 from ..planilha import RegistroNaoEncontrado
 from ..transferencias import servico
 from .comprovantes import _validar as validar_comprovante
@@ -64,10 +65,10 @@ def _falha(status: int, mensagem: str, **extra) -> JSONResponse:
 
 @router.post("/api/integracao/operacoes/notas")
 async def receber_nota_da_operacoes(request: Request):
-    """A Operações manda a nota paga por Pix, TED/DOC ou dinheiro. Sem login: vale só o token (``OPERACOES_TOKEN``).
+    """A Operações manda a nota paga por Pix, TED/DOC, dinheiro ou a prazo. Sem login: vale só o token (``OPERACOES_TOKEN``).
 
     O que foi pago em dinheiro (a nota toda ou uma parte) vira uma Venda no caixa; o que veio por Pix ou TED/DOC espera
-    o comprovante nas transferências. O token é conferido antes de ler o corpo, e nunca vai para o log.
+    o comprovante nas transferências; o que é a prazo entra no fechamento da empresa (aba Empresas). O token é conferido antes de ler o corpo, e nunca vai para o log.
     """
     esperado = config.operacoes_token()
     if not esperado:
@@ -90,17 +91,23 @@ async def receber_nota_da_operacoes(request: Request):
     except Exception:  # corpo que não é um formulário válido
         return _falha(422, "Envie os dados como multipart/form-data.")
     em_dinheiro, por_transferencia = dados.pop("valor_dinheiro"), dados.pop("por_transferencia")
+    a_prazo, quantidade, unidade = dados.pop("valor_prazo"), dados.pop("quantidade"), dados.pop("unidade")
     registro, criada = servico.receber(dados, pdf, nome) if por_transferencia else (None, False)
     arquivo_da_venda = None
-    if pdf is not None and not por_transferencia:  # nota só em dinheiro: o PDF fica junto da venda no caixa
+    if pdf is not None and not por_transferencia and em_dinheiro:  # nota só em dinheiro: o PDF fica junto da venda no caixa
         meta = ctx.arquivos.salvar(pdf, nome or f"NF {dados['nota']}.pdf")
         arquivo_da_venda = {"caminho": ctx.arquivos.caminho_relativo(meta["id"]), "nome": meta["nome"]}
     venda, no_caixa = caixa.registrar_venda_da_operacoes(
         dados["origem_id"], em_dinheiro, nota=dados["nota"], pedido=dados["pedido"], empresa=dados["empresa"],
         material=dados["material"], emitida_em=dados["emitida_em"], arquivo=arquivo_da_venda)
-    criada = criada or no_caixa == "criada"
-    log.info("Nota %s (ordem %s da Operações) %s%s", dados["nota"], dados["origem_id"],
-             "criada" if criada else "atualizada", f"; venda em dinheiro no caixa {no_caixa}" if no_caixa else "")
+    no_fechamento = empresas.registrar_da_operacoes(
+        a_prazo, nota=dados["nota"], pedido=dados["pedido"], empresa=dados["empresa"], documento=dados["documento"],
+        material=dados["material"], unidade=unidade, quantidade=quantidade, emitida_em=dados["emitida_em"],
+        pdf=pdf, nome_pdf=nome)
+    criada = criada or no_caixa == "criada" or no_fechamento == "criada"
+    log.info("Nota %s (ordem %s da Operações) %s%s%s", dados["nota"], dados["origem_id"],
+             "criada" if criada else "atualizada", f"; venda em dinheiro no caixa {no_caixa}" if no_caixa else "",
+             f"; a prazo no fechamento {no_fechamento}" if no_fechamento else "")
     conteudo = {"ok": True, "situacao": "criada" if criada else "atualizada"}
     if registro:
         conteudo["id"] = registro["id"]

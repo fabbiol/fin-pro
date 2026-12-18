@@ -963,6 +963,60 @@ def test_venda_em_dinheiro_vira_venda_no_caixa_sem_duplicar(operacoes, caixa_vaz
     assert venda["status"] == "Cancelado" and caixa.resumo("dia", date(2026, 10, 23))["vendas"]["total"] == 0
 
 
+@pytest.fixture
+def empresas_vazio(tmp_path, monkeypatch):
+    """Um módulo Empresas só do teste: as notas a prazo que a Operações manda entram no fechamento."""
+    from app.empresas.configuracao import ConfigEmpresas
+    from app.empresas.modelos import ABAS_EMPRESAS
+
+    banco = BancoBoletos(tmp_path / "empresas.db", tmp_path / "fechamentos.xlsx", tmp_path / "backups-empresas",
+                         abas=ABAS_EMPRESAS, centros=False, nome_backup="empresas")
+    monkeypatch.setattr(contexto, "empresas", banco)
+    monkeypatch.setattr(contexto, "empresas_config", ConfigEmpresas(tmp_path / "empresas.json"))
+    yield banco
+    banco.parar()
+
+
+def test_nota_a_prazo_entra_no_fechamento_da_empresa_sem_duplicar(operacoes, caixa_vazio, empresas_vazio):
+    from app.empresas import servico as empresas
+
+    resposta = _enviar(operacoes, forma="prazo", quantidade="12", unidade="m3", documento="12345678000195")
+    assert resposta.status_code == 201, resposta.text
+    assert contexto.transferencias.listar() == [] and caixa_vazio.listar() == []  # nada a esperar do banco nem do caixa
+    [linha] = empresas.listar("notas")
+    assert (linha["empresa"], linha["numero_nf"], linha["pedido"], linha["material"]) == ("Imapal", "6859", "7043", "Brita 01")
+    assert (linha["unidade"], linha["quantidade"], linha["valor_total"], linha["valor_unitario"]) == ("M³", 12, 1905.6, 158.8)
+    # emitida em 23/10, depois do dia 20: entra no fechamento de novembro
+    assert (linha["competencia"], linha["status"], linha["lancado_por"]) == ("2026-11", "Em aberto", "Operações")
+    [empresa] = empresas.empresas()
+    assert empresa["nome"] == "Imapal" and empresas.digitos(empresa["cnpj"]) == "12345678000195"
+    pdf_antigo = RepositorioArquivos.id_de_caminho(linha["arquivo"])
+    assert contexto.arquivos.meta(pdf_antigo)  # o PDF da nota fica junto da linha
+
+    # a mesma nota chegando de novo (corrigida, outro PDF): atualiza a linha, não duplica, e o PDF antigo sai
+    reenvio = _enviar(operacoes, forma="prazo", valor="2000.00", pdf=PDF + b"%corrigida")
+    assert reenvio.status_code == 200 and reenvio.json()["situacao"] == "atualizada"
+    [linha] = empresas.listar("notas")
+    assert linha["valor_total"] == 2000 and not contexto.arquivos.meta(pdf_antigo)
+
+    # passou a ser Pix: a linha a prazo, ainda em aberto, é cancelada (continua no histórico)
+    assert _enviar(operacoes, forma="pix", valor="2000.00").status_code == 201
+    [linha] = empresas.listar("notas")
+    assert linha["status"] == "Cancelado" and len(contexto.transferencias.listar()) == 1
+
+
+def test_nota_a_prazo_ja_lancada_pelo_bot_fica_como_esta_e_sem_valor_e_recusada(operacoes, caixa_vazio, empresas_vazio):
+    from app.empresas import servico as empresas
+
+    empresas.lancar_notas("Imapal", [{"data": date(2026, 10, 23), "material": "Brita 01", "unidade": "M³", "quantidade": 12,
+                                      "valor_unitario": 158.80, "numero_nf": "6859", "pedido": "7043"}], "Fábio")
+    assert _enviar(operacoes, forma="prazo", valor="9999.00").status_code == 200
+    [linha] = empresas.listar("notas")
+    assert linha["valor_total"] == 1905.6 and linha["lancado_por"] == "Fábio"
+    sem_valor = _enviar(operacoes, origem_id="999", nota="7000", forma="prazo", valor="")
+    assert sem_valor.status_code == 422 and "valor" in sem_valor.json()["erro"]
+
+
 def test_dinheiro_e_cartao_so_vai_para_o_caixa_e_dinheiro_sem_valor_e_recusado(operacoes, caixa_vazio):
     resposta = _enviar(operacoes, forma="dinheiro", pdf=None,
                        pagamentos='[{"forma": "dinheiro", "valor": "1000.00"}, {"forma": "cartao", "valor": "905.60"}]')
@@ -974,7 +1028,7 @@ def test_dinheiro_e_cartao_so_vai_para_o_caixa_e_dinheiro_sem_valor_e_recusado(o
 
 @pytest.mark.parametrize("pagamentos, trecho", [
     ('[{"forma": "pix", "valor": "1000.00"}, {"forma": "cartao", "valor": "900.00"}]', "não bate"),
-    ('[{"forma": "boleto", "valor": "1000.00"}, {"forma": "cartao", "valor": "905.60"}]', "Pix, TED/DOC ou dinheiro"),
+    ('[{"forma": "boleto", "valor": "1000.00"}, {"forma": "cartao", "valor": "905.60"}]', "Pix, TED/DOC, dinheiro ou a prazo"),
     ('[{"forma": "pix", "valor": "1000.00"}, {"forma": "pix", "valor": "905.60"}]', "duas vezes"),
     ('[{"forma": "pix", "valor": "1905.60"}]', "de 2 a 4"),
     ('[{"forma": "vale", "valor": "1000.00"}, {"forma": "pix", "valor": "905.60"}]', "desconhecida"),

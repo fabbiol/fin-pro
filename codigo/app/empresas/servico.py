@@ -16,16 +16,20 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import unicodedata
 from datetime import date, datetime, timedelta
 
 from .. import contexto as ctx
+from ..arquivos import RepositorioArquivos
 from ..planilha import RegistroNaoEncontrado
 from .modelos import DIA_FECHAMENTO_PADRAO, STATUS_CHEQUE, STATUS_NOTA
 
 log = logging.getLogger("leitor_boletos.empresas")
 
 TOLERANCIA = 0.01
+OPERACOES = "Operações"  # "Lançada por" das notas a prazo que chegam da Operações
+_lock_operacoes = threading.Lock()  # a mesma nota chegando duas vezes não vira duas linhas
 ABERTAS = ("Em aberto", "Em cheque", "Parcial")
 
 
@@ -341,6 +345,50 @@ def lancar_notas(empresa: str, itens: list[dict], usuario: str = "", arquivo: di
         aplicar_creditos(cadastro["nome"], usuario)
         criadas = [banco().obter(n["id"], "notas") for n in criadas]
     return criadas
+
+
+def registrar_da_operacoes(valor: float | None, *, nota: str, pedido: str = "", empresa: str = "", documento: str = "",
+                           material: str = "", unidade: str = "", quantidade: float | None = None, emitida_em: str = "",
+                           pdf: bytes | None = None, nome_pdf: str = "") -> str:
+    """A nota a prazo que a Operações mandou entra no fechamento da empresa: uma linha com o valor da nota.
+
+    A mesma NF chegando de novo atualiza a linha enquanto nada foi recebido. Já recebida (mesmo em parte), ou lançada
+    antes pelo bot ou à mão, fica como está. Chegando sem a parte a prazo, a linha em aberto que veio da Operações é
+    cancelada. Devolve a situação: "criada", "atualizada", "cancelada" ou "" (nada mudou).
+    """
+    with _lock_operacoes:
+        existentes = notas_por_numero(nota)
+        if not valor or valor <= 0:
+            canceladas = [n for n in existentes if n.get("lancado_por") == OPERACOES and n.get("status") == "Em aberto"
+                          and not n.get("valor_recebido")]
+            for linha in canceladas:
+                banco().atualizar(linha["id"], {"status": "Cancelado",
+                                                "observacoes": "A Operações mandou a nota de novo sem a parte a prazo."},
+                                  "notas", OPERACOES)
+            return "cancelada" if canceladas else ""
+        if existentes and not (len(existentes) == 1 and existentes[0].get("lancado_por") == OPERACOES
+                               and existentes[0].get("status") == "Em aberto" and not existentes[0].get("valor_recebido")):
+            return ""
+        cadastro = garantir_empresa(empresa, documento if len(digitos(documento)) == 14 else "", OPERACOES)
+        dia = _data(str(emitida_em or "")[:10]) or date.today()
+        valor = round(float(valor), 2)
+        dados = {"data": dia, "empresa": cadastro["nome"], "material": (material or "").strip()[:80], "unidade": unidade,
+                 "quantidade": quantidade or None, "valor_unitario": round(valor / quantidade, 4) if quantidade else None,
+                 "valor_total": valor, "numero_nf": numero(nota), "pedido": numero(pedido),
+                 "competencia": competencia_de(dia, dia_fechamento(cadastro))}
+        arquivo = None
+        if pdf:
+            meta = ctx.arquivos.salvar(pdf, nome_pdf or f"NF {nota}.pdf")
+            arquivo = {"caminho": ctx.arquivos.caminho_relativo(meta["id"]), "nome": meta["nome"]}
+            dados.update(arquivo=arquivo["caminho"], arquivo_nome=arquivo["nome"])
+        if not existentes:
+            lancar_notas(cadastro["nome"], [dados], OPERACOES, arquivo, dados["competencia"])
+            return "criada"
+        anterior = RepositorioArquivos.id_de_caminho(existentes[0].get("arquivo")) if arquivo else None
+        banco().atualizar(existentes[0]["id"], dados, "notas", OPERACOES)
+        if anterior:
+            ctx.arquivos.remover(anterior)  # o PDF trocado não fica perdido na pasta de arquivos
+        return "atualizada"
 
 
 def atualizar_nota(id_: int, dados: dict, usuario: str = "") -> dict:
