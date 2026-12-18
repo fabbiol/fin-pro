@@ -785,12 +785,17 @@ na variável `OPERACOES_TOKEN` (no `.env` ou no Easypanel); sem ela, a entrada f
 Para quem programa: `POST /api/integracao/operacoes/notas`, `multipart/form-data`, cabeçalho
 `Authorization: Bearer <token>`. Campos: `origem_id` (obrigatório, inteiro), `nota` e `empresa` (obrigatórios),
 `pedido`, `valor` (ponto decimal, pode vir vazio), `material`, `emitida_em` (`AAAA-MM-DD` ou `AAAA-MM-DD HH:MM:SS`),
-`forma` (`pix`, `transferencia` ou `dinheiro`; em `dinheiro` o `valor` é obrigatório), `pagamentos` (nota paga em mais de
-uma forma: lista JSON `[{"forma": "pix", "valor": "1000.00"}, {"forma": "dinheiro", "valor": "905.60"}]`, de 2 a 4
-formas, somando o `valor`; precisa de alguma parte em Pix, TED/DOC ou dinheiro), `previsto` (`AAAA-MM-DD`, venda paga
+`forma` (`pix`, `transferencia`, `dinheiro` ou `prazo`; em `dinheiro` e `prazo` o `valor` é obrigatório), `pagamentos`
+(nota paga em mais de uma forma: lista JSON `[{"forma": "pix", "valor": "1000.00"}, {"forma": "dinheiro", "valor": "905.60"}]`,
+de 2 a 4 formas, somando o `valor`; precisa de alguma parte em Pix, TED/DOC, dinheiro ou a prazo), `quantidade` (ponto
+decimal, pode vir vazia) e `unidade` (`t`, `m3` ou `un`), usadas na nota a prazo, `previsto` (`AAAA-MM-DD`, venda paga
 depois), `chave` (44 dígitos, pode vir vazia), `documento` (CNPJ/CPF do cliente: 11 ou 14 dígitos, a pontuação é tirada;
 pode vir vazio) e `arquivo` (PDF, até 10 MB). O que foi em dinheiro vira uma venda no caixa (`caixa_id` na resposta); a
-nota só fica nas transferências (`id` na resposta) se alguma parte veio por Pix ou TED/DOC. Respostas: 201 criada, 200
+nota só fica nas transferências (`id` na resposta) se alguma parte veio por Pix ou TED/DOC. O que é a prazo entra no
+fechamento da empresa (aba Empresas): uma linha por NF, "Lançada por" Operações, no fechamento do mês da emissão; a
+empresa é achada pelo CNPJ ou pelo nome (ou cadastrada). A mesma NF chegando de novo atualiza a linha enquanto ela está em
+aberto e sem recebimento; NF já lançada pelo bot ou à mão fica como está; chegando sem a parte a prazo, a linha em aberto
+da Operações é cancelada. Respostas: 201 criada, 200
 atualizada, 401 token errado, 422 dado inválido (`{"ok": false, "erro": "..."}`), 503 sem o token.
 
 Rotas da tela (com login e a permissão `transferencias`): `POST /api/transferencias/pagamentos/ler` (comprovante em
