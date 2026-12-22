@@ -29,7 +29,8 @@ def anexo(conteudo: bytes, tipo: str, nome: str) -> Response:
 
 
 def ip(request: Request) -> str:
-    return request.client.host if request.client else "desconhecido"
+    """Endereço do aparelho (atrás do proxy do EasyPanel, o real, não o do proxy): conta as senhas erradas de cada um."""
+    return acesso.endereco_cliente(request)
 
 
 def autor(request: Request) -> str:

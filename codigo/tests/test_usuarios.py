@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
-from app import acesso, admin, contexto, main, usuarios
+from app import acesso, admin, config, contexto, main, usuarios
 from app.arquivos import RepositorioArquivos
 from app.banco import BancoBoletos
 from app.fila_gravacao import FilaGravacao
@@ -131,6 +131,23 @@ def test_bloqueio_apos_senhas_erradas(tmp_path):
     token, usuario, _ = usuarios.GerenciadorUsuarios(tmp_path / "usuarios.json").entrar("ana", "senha-ana", "10.0.0.9")
     assert token and usuario["nome"] == "Ana"
     assert "senha-ana" not in (tmp_path / "usuarios.json").read_text(encoding="utf-8")
+
+
+def test_atras_do_proxy_a_senha_errada_de_uma_pessoa_nao_bloqueia_as_outras(sistema, monkeypatch):
+    _, gerenciador = sistema
+    monkeypatch.setattr(config, "PROXIES_CONFIAVEIS", config._redes("10.0.0.0/8"))
+    gerenciador.criar("Ana", "ana", "senha-ana")
+    gerenciador.criar("Bruno", "bruno", "senha-bruno")
+
+    def pelo_proxy(aparelho):
+        return TestClient(main.app, client=("10.0.0.5", 50000), headers={"X-Forwarded-For": aparelho})
+
+    with pelo_proxy("200.1.1.1") as celular_da_ana:
+        for _ in range(usuarios.MAX_TENTATIVAS):
+            celular_da_ana.post("/api/usuarios/entrar", json={"login": "ana", "senha": "errada"})
+        assert celular_da_ana.post("/api/usuarios/entrar", json={"login": "ana", "senha": "senha-ana"}).status_code == 429
+    with pelo_proxy("200.2.2.2") as celular_do_bruno:
+        assert celular_do_bruno.post("/api/usuarios/entrar", json={"login": "bruno", "senha": "senha-bruno"}).status_code == 200
 
 
 def test_edicao_recusada_nao_muda_o_perfil(tmp_path):

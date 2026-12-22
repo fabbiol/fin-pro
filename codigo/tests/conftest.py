@@ -41,3 +41,18 @@ def boleto_foto(boleto_pdf, pasta_exemplos):
     caminho = pasta_exemplos / "boleto.jpg"
     gerar_imagem_do_pdf(boleto_pdf[0], caminho, rotacao=90)
     return caminho, boleto_pdf[1]
+
+
+@pytest.fixture
+def hoje_dos_cheques(monkeypatch):
+    """Os cheques de exemplo são "bom para" setembro de 2026, e a leitura só aceita um "bom para" de 3 meses atrás a 18
+    meses à frente de hoje (filtra o ruído do OCR). Estes testes leem os cheques como se hoje fosse 01/09/2026, para
+    não quebrarem quando o calendário avança."""
+    from app.empresas import leitura
+
+    class Hoje(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 9, 1)
+
+    monkeypatch.setattr(leitura, "date", Hoje)

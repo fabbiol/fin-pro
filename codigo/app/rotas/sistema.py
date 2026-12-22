@@ -65,7 +65,7 @@ def estado_acesso(request: Request):
 async def entrar(entrada: SenhaEntrada, request: Request):
     if acesso.requisicao_local(request) or not acesso.protegido():
         return {"autorizado": True}
-    ok, token, bloqueio = await acesso.entrar(entrada.senha, request.client.host)
+    ok, token, bloqueio = await acesso.entrar(entrada.senha, acesso.endereco_cliente(request))
     if not ok:
         if bloqueio:
             minutos = max(1, round(bloqueio / 60))
