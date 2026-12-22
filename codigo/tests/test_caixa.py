@@ -82,6 +82,18 @@ def test_lanca_entrada_e_saida_e_valida():
         servico.lancar({"movimento": "Talvez", "valor": 10})
 
 
+def test_gasto_sem_o_nome_do_centro_e_recusado(banco):
+    """Uma tela antiga aberta podia mandar o texto do item "+ Novo centro de custo…" no lugar do nome do centro."""
+    with pytest.raises(servico.ErroCaixa, match="F5"):
+        _saida(50, date(2026, 9, 21), centro="__novo__")
+    certo = _saida(50, date(2026, 9, 21), centro="Obra Nova")
+    with pytest.raises(servico.ErroCaixa, match="F5"):
+        servico.atualizar(certo["id"], {"centro_custo": "__novo__"}, "Fábio")
+    assert [r["centro_custo"] for r in servico.listar()] == ["Obra Nova"]
+    nomes = {c["nome"] for c in banco.listar_centros()}
+    assert "Obra Nova" in nomes and "__novo__" not in nomes
+
+
 def test_resumo_do_periodo_com_saldo_e_onde_mais_se_gastou():
     _entrada(1000, date(2026, 8, 30))  # mês anterior: vira saldo inicial
     _entrada(500, date(2026, 9, 10))

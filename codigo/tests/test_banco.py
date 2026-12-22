@@ -155,3 +155,54 @@ def test_historico_formata_a_linha_certa(tmp_path, planilha_antiga):
     for linha in range(2, ws.max_row + 1):
         assert ws.cell(row=linha, column=1).number_format == "dd/mm/yyyy hh:mm"
         assert ws.cell(row=linha, column=6).number_format == '"R$" #,##0.00'
+
+
+def test_lancamento_que_ficou_sem_o_nome_do_centro_passa_para_a_classificar(tmp_path):
+    """Até dez/2026, criar um centro pelo formulário do Caixa gravava "__novo__" no lançamento: ao abrir, o sistema arruma."""
+    caminhos = (tmp_path / "boletos.db", tmp_path / "boletos.xlsx", tmp_path / "backups")
+    banco = BancoBoletos(*caminhos)
+    banco.garantir()
+    gasto = {"movimento": "Saída", "tipo": "Gasto", "valor": 50, "data": date(2026, 12, 10)}
+    banco.salvar_centro("Obra Nova", usuario="Fábio")
+    errado = banco.adicionar({**gasto, "centro_custo": "__novo__"}, "caixa", "Fábio")
+    certo = banco.adicionar({**gasto, "centro_custo": "Obra Nova"}, "caixa", "Fábio")
+    assert "__novo__" in {c["nome"] for c in banco.listar_centros()}  # como ficou nos dados de quem usou o Caixa
+
+    reaberto = BancoBoletos(*caminhos)
+    reaberto.garantir()
+    centros = {c["nome"]: c for c in reaberto.listar_centros()}
+    assert "__novo__" not in centros and "abra e escolha o certo" in centros["A classificar"]["descricao"]
+    assert reaberto.obter(errado["id"], "caixa")["centro_custo"] == "A classificar"
+    assert reaberto.obter(certo["id"], "caixa")["centro_custo"] == "Obra Nova"  # os certos não mudam
+    evento = reaberto.historico_do_registro(errado["id"], "caixa")[0]
+    assert (evento["acao"], evento["usuario"]) == ("Edição", "Fin Pro") and "__novo__ → A classificar" in evento["detalhes"]
+
+    historico = reaberto.contagens()["historico"]
+    reaberto.garantir()  # só acontece uma vez
+    assert reaberto.contagens()["historico"] == historico
+
+
+def test_falha_no_conserto_do_centro_nao_impede_o_sistema_de_abrir(tmp_path, monkeypatch):
+    banco = BancoBoletos(tmp_path / "boletos.db", tmp_path / "boletos.xlsx", tmp_path / "backups")
+    banco.garantir()
+    registro = banco.adicionar({"movimento": "Saída", "valor": 50, "centro_custo": "__novo__"}, "caixa", "Fábio")
+
+    def falhar(_operacoes):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    with monkeypatch.context() as falha:
+        falha.setattr(banco, "aplicar_lote", falhar)
+        banco.garantir()
+    assert banco.obter(registro["id"], "caixa")["centro_custo"] == "__novo__"  # nada pela metade: fica para a próxima vez
+    banco.garantir()
+    assert banco.obter(registro["id"], "caixa")["centro_custo"] == "A classificar"
+
+
+def test_centro_sem_nome_que_nenhum_lancamento_usa_so_sai_da_lista(tmp_path):
+    banco = BancoBoletos(tmp_path / "boletos.db", tmp_path / "boletos.xlsx", tmp_path / "backups")
+    banco.garantir()
+    registro = banco.adicionar({"movimento": "Saída", "valor": 50, "centro_custo": "__novo__"}, "caixa", "Fábio")
+    banco.atualizar(registro["id"], {"centro_custo": "Obras"}, "caixa", "Fábio")  # a pessoa já tinha escolhido o certo
+    banco.garantir()
+    assert not {c["nome"] for c in banco.listar_centros()} & {"__novo__", "A classificar"}
+    assert banco.obter(registro["id"], "caixa")["centro_custo"] == "Obras"

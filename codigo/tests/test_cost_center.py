@@ -55,6 +55,19 @@ def _boleto(cliente, valor, centro):
                                               "vencimento": vencimento.isoformat(), "centro_custo": centro})
 
 
+def test_texto_interno_da_tela_nunca_vira_centro(cliente):
+    """O item "+ Novo centro de custo…" das telas vale "__novo__": se ele chegar no lugar do nome, nada é gravado."""
+    pix = {"tipo_chave": "email", "chave": "a@b.com", "valor": 50}
+    recusados = [_boleto(cliente, 100.0, "__novo__"), cliente.post("/api/pix", json={**pix, "centro_custo": "__dividir__"}),
+                 _boleto(cliente, 100.0, "__novo__ R$ 60,00 + Frota R$ 40,00")]
+    for resposta in recusados:
+        assert resposta.status_code == 422 and "F5" in resposta.json()["detail"]["mensagem"], resposta.text
+    assert cliente.post("/api/centros", json={"nome": " __NOVO__ "}).status_code == 422
+    nomes = {c["nome"] for c in cliente.get("/api/centros").json()["centros"]}
+    assert not nomes & {"__novo__", "__NOVO__", "__dividir__", "Frota"}
+    assert cliente.post("/api/pix", json={**pix, "centro_custo": "Novo"}).status_code == 201  # um nome parecido vale
+
+
 def test_boleto_e_pix_divididos_entre_centros(cliente):
     boleto = _boleto(cliente, 1000.0, "Energia  R$ 600,00 + Frota R$ 400,00")
     assert boleto.status_code == 201, boleto.text
