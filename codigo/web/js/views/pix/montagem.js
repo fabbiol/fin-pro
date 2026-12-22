@@ -40,7 +40,7 @@ export async function montar(el, params) {
       <div class="filtros-linha">
         <label class="busca">${icone("busca", 16)}
           <input id="p-busca" class="input" type="search" value="${esc(filtros.q)}" placeholder="Buscar recebedor, chave, descrição ou centro de custo"></label>
-        <select id="p-centro" class="input input-sm filtro-centro" aria-label="Centro de custo">
+        <select id="p-centro" class="input input-sm filtro-centro" aria-label="Centro de custo" data-centro-filtro>
           <option value="">Todos os centros de custo</option>${filtros.centro ? `<option value="${esc(filtros.centro)}" selected>${esc(filtros.centro)}</option>` : ""}</select>
         <a class="btn" href="#/comprovantes?tipo=pix" title="Buscar os comprovantes dos Pix">${icone("clipe", 16)} Comprovantes</a>
         <div class="menu-ancora">

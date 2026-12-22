@@ -10,22 +10,43 @@ export const SEM_CENTRO = "__sem__";
 export const SPLIT_OPTION = "__dividir__";
 const MAX_PARTS = 10;
 
-let cache = null;
-let pendente = null;
+const centers = []; // a mesma lista para todas as telas: quem guardou a referência vê cada atualização
+let started = 0; // buscas começadas
+let applied = 0; // a busca que deu a lista atual (0 = ainda não há lista)
 
-export function carregarCentros(forcar = false) {
-  if (cache && !forcar) return Promise.resolve(cache);
-  if (!pendente || forcar) {
-    pendente = api.get("/api/centros")
-      .then((dados) => { cache = dados.centros; return cache; })
-      .finally(() => { pendente = null; });
+const signature = () => JSON.stringify(centers.map((c) => [c.nome, c.ativo]));
+
+async function fetchCenters() {
+  const turn = ++started;
+  const dados = await api.get("/api/centros");
+  if (turn < applied) return centers; // resposta atrasada: a lista já veio de uma busca mais nova
+  applied = turn;
+  const before = signature();
+  centers.splice(0, centers.length, ...dados.centros);
+  if (signature() !== before) {
+    refreshSelects();
+    window.dispatchEvent(new Event("centros:atualizar"));
   }
-  return pendente;
+  return centers;
 }
 
-export function invalidarCentros() {
-  cache = null;
+/**
+ * A lista de centros de custo. Depois da primeira vez, responde na hora e confere no servidor em segundo plano: um centro
+ * criado em outro aparelho, por outra pessoa ou pelo bot do caixa aparece nos campos sem atualizar a página.
+ */
+export function carregarCentros(forcar = false) {
+  const request = fetchCenters();
+  if (forcar || !applied) return request;
+  request.catch(() => {}); // sem resposta agora: segue com a lista que já tem
+  return Promise.resolve(centers);
 }
+
+// Voltou para esta janela com uma tela já aberta (ex.: criou o centro no celular e voltou ao computador)
+function refreshOnReturn() {
+  if (applied && document.visibilityState === "visible") carregarCentros();
+}
+window.addEventListener("focus", refreshOnReturn);
+document.addEventListener("visibilitychange", refreshOnReturn);
 
 const igual = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
 
@@ -67,18 +88,25 @@ export function costCenterTags(text) {
   return parts.map((p) => `<span class="tag-centro">${icone("etiqueta", 11)}${esc(p.name)} <small>${brl(p.amount)}</small></span>`).join("");
 }
 
-/** <option>s do filtro das listas: todos, sem centro e cada centro (inclusive inativos). */
-export function opcoesFiltroCentro(centros, selecionado = "") {
-  const opcoes = [["", "Todos os centros de custo"], [SEM_CENTRO, "Sem centro de custo"],
+/** <option>s do filtro das listas: todos, sem centro (se a tela filtra por isso) e cada centro (inclusive inativos). */
+export function opcoesFiltroCentro(centros, selecionado = "", { semCentro = true } = {}) {
+  const opcoes = [["", "Todos os centros de custo"], ...(semCentro ? [[SEM_CENTRO, "Sem centro de custo"]] : []),
     ...centros.map((c) => [c.nome, c.ativo ? c.nome : `${c.nome} (inativo)`])];
   if (selecionado && !opcoes.some(([valor]) => igual(valor, selecionado))) opcoes.push([selecionado, selecionado]);
   return opcoes.map(([valor, rotulo]) => `<option value="${esc(valor)}" ${igual(valor, selecionado) && (valor || !selecionado) ? "selected" : ""}>${esc(rotulo)}</option>`).join("");
 }
 
-function refreshSelects(select, valor, centros) {
+/**
+ * Redesenha todos os campos (`data-centro-select`) e filtros (`data-centro-filtro`) da tela com a lista atual, sem mudar o
+ * que está escolhido em cada um. `select` (opcional) passa a mostrar `valor`.
+ */
+function refreshSelects(select = null, valor = "") {
   document.querySelectorAll("select[data-centro-select]").forEach((s) => {
     const atual = s === select ? valor : ([NOVO_CENTRO, SPLIT_OPTION].includes(s.value) ? "" : s.value);
-    s.innerHTML = opcoesCentro(centros, atual, { vazio: s.dataset.vazio || "Sem centro de custo", dividir: "dividir" in s.dataset });
+    s.innerHTML = opcoesCentro(centers, atual, { vazio: s.dataset.vazio || "Sem centro de custo", dividir: "dividir" in s.dataset });
+  });
+  document.querySelectorAll("select[data-centro-filtro]").forEach((s) => {
+    s.innerHTML = opcoesFiltroCentro(centers, s.value, { semCentro: s.dataset.centroFiltro !== "so-centros" });
   });
 }
 
@@ -90,7 +118,7 @@ export async function tratarNovoCentro(select, anterior = "", getValue = null) {
   if (select.value === SPLIT_OPTION) {
     const text = await splitAmongCenters({ value: getValue ? getValue() : null, current: anterior });
     const chosen = text === null ? anterior : text;
-    refreshSelects(select, chosen, await carregarCentros().catch(() => cache || []));
+    refreshSelects(select, chosen);
     return chosen;
   }
   if (select.value !== NOVO_CENTRO) return select.value;
@@ -117,11 +145,14 @@ export async function tratarNovoCentro(select, anterior = "", getValue = null) {
       }
     }
   }
-  let centros = cache || [];
-  try { centros = await carregarCentros(true); } catch { /* mantém a lista atual */ }
-  const existente = centros.find((c) => igual(c.nome, valor));
+  await carregarCentros(true).catch(() => {}); // sem resposta: mantém a lista atual
+  const existente = centers.find((c) => igual(c.nome, valor));
   if (existente) valor = existente.nome;
-  refreshSelects(select, valor, centros);
+  if (existente && !existente.ativo && igual(nome, valor)) {
+    toast(`O centro "${valor}" já existia, mas está desativado: só aparece neste lançamento. Para voltar às listas, ative em `
+      + "Gastos → Centros de custo.", "aviso", { duracao: 8000 });
+  }
+  refreshSelects(select, valor);
   return valor;
 }
 

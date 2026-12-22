@@ -1,7 +1,7 @@
 // Caixa · movimento do período: totais, lançamentos (com o tipo), a contagem das cédulas e moedas e o formulário de
 // entrada/saída. Entrada: Venda ou Reforço de caixa. Saída: Gasto, Depósito ou Retirada (só o gasto é gasto).
 import { api } from "../../api.js";
-import { NOVO_CENTRO, carregarCentros, invalidarCentros, opcoesCentro, tratarNovoCentro } from "../../centros.js";
+import { NOVO_CENTRO, carregarCentros, opcoesCentro, tratarNovoCentro } from "../../centros.js";
 import { icone } from "../../icons.js";
 import { abrirModal, brl, confirmar, dataBR, dataHoraBR, esc, hojeISO, mensagemErro, numeroBR, parseValor, toast, urlArquivo } from "../../ui.js";
 import { tela } from "./estado.js";
@@ -247,7 +247,7 @@ export async function formularioLancamento(registro = null, movimentoInicial = "
       <div class="campo" data-so-gasto ${tipo === "Gasto" ? "" : "hidden"}><label for="cx-local">Onde foi gasto</label>
         <input id="cx-local" name="local" class="input" value="${esc(r.local || "")}" maxlength="120" placeholder="Loja, posto, fornecedor…"></div>
       <div class="campo" data-so-gasto ${tipo === "Gasto" ? "" : "hidden"}><label for="cx-centro">Centro de custo</label>
-        <select id="cx-centro" name="centro_custo" class="input">${opcoesCentro(centros, r.centro_custo || "")}</select></div>
+        <select id="cx-centro" name="centro_custo" class="input" data-centro-select>${opcoesCentro(centros, r.centro_custo || "")}</select></div>
       <div class="campo"><label for="cx-pessoa" data-rotulo-pessoa>${TEXTOS[tipo].pessoa}</label>
         <input id="cx-pessoa" name="pessoa" class="input" value="${esc(r.pessoa || "")}" maxlength="60"></div>
       <div class="campo"><label for="cx-hora">Hora</label>
@@ -281,19 +281,13 @@ export async function formularioLancamento(registro = null, movimentoInicial = "
   });
   const select = el.querySelector("#cx-centro");
   let anterior = select.value;
-  select.addEventListener("change", async () => {
-    if (select.value === NOVO_CENTRO) {
-      anterior = await tratarNovoCentro(select, anterior);
-      invalidarCentros();
-    } else {
-      anterior = select.value;
-    }
-  });
+  select.addEventListener("change", async () => { anterior = await tratarNovoCentro(select, anterior); });
 
   const salvar = async (evento) => {
     evento?.preventDefault();
     const dados = Object.fromEntries(new FormData(formulario));
     const corpo = { ...dados, movimento, tipo, valor: parseValor(dados.valor) };
+    if (corpo.centro_custo === NOVO_CENTRO) corpo.centro_custo = anterior;
     if (tipo !== "Gasto") Object.assign(corpo, { local: "", centro_custo: "" });
     if (!corpo.valor) {
       toast("Informe o valor.", "aviso");

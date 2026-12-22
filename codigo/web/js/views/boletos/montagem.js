@@ -48,7 +48,7 @@ export async function montar(el, params) {
         <div class="chips-situacao" id="chips-situacao">
           ${CHIPS.map(([valor, rotulo]) => `<button class="chip-filtro" data-situacao="${valor}">${rotulo}</button>`).join("")}
         </div>
-        <select id="f-centro" class="input input-sm filtro-centro" aria-label="Centro de custo">
+        <select id="f-centro" class="input input-sm filtro-centro" aria-label="Centro de custo" data-centro-filtro>
           <option value="">Todos os centros de custo</option>
           ${filtros.centro ? `<option value="${esc(filtros.centro)}" selected>${esc(filtros.centro === "__sem__" ? "Sem centro de custo" : filtros.centro)}</option>` : ""}
         </select>

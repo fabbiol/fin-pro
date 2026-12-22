@@ -1,6 +1,6 @@
 // Tela: Comprovantes — acha o comprovante de boletos, Pix, cheques, recebimentos, caixa e notas fiscais.
 import { api } from "../api.js";
-import { carregarCentros, costCenterTags } from "../centros.js";
+import { carregarCentros, costCenterTags, opcoesFiltroCentro } from "../centros.js";
 import { anexarComprovante } from "../detalhes.js";
 import { pode } from "../estado.js";
 import { icone } from "../icons.js";
@@ -55,7 +55,7 @@ export async function montar(el, params) {
       <div class="filtros-linha comp-campos" id="c-mais" ${maisFiltros ? "" : "hidden"}>
         <label class="comp-campo">Valor de <input id="c-valor-min" class="input input-sm" inputmode="decimal" value="${esc(filtros.valor_min)}" placeholder="mínimo"></label>
         <label class="comp-campo">até <input id="c-valor-max" class="input input-sm" inputmode="decimal" value="${esc(filtros.valor_max)}" placeholder="máximo"></label>
-        <select id="c-centro" class="input input-sm filtro-centro" aria-label="Centro de custo">
+        <select id="c-centro" class="input input-sm filtro-centro" aria-label="Centro de custo" data-centro-filtro="so-centros">
           <option value="">Todos os centros de custo</option></select>
         <label class="comp-campo">Quem <input id="c-pessoa" class="input input-sm" value="${esc(filtros.pessoa)}" placeholder="pagou / lançou"></label>
         <select id="c-ordenar" class="input input-sm" aria-label="Ordenar">
@@ -77,9 +77,7 @@ export async function montar(el, params) {
   document.addEventListener("keydown", atalhoBusca);
   carregarCentros().then((centros) => {
     const select = raiz?.querySelector("#c-centro");
-    if (!select) return;
-    select.innerHTML = `<option value="">Todos os centros de custo</option>`
-      + centros.map((c) => `<option value="${esc(c.nome)}" ${c.nome === filtros.centro ? "selected" : ""}>${esc(c.nome)}</option>`).join("");
+    if (select) select.innerHTML = opcoesFiltroCentro(centros, filtros.centro, { semCentro: false });
   }).catch(() => {});
   await carregar();
 }
