@@ -281,6 +281,15 @@ def test_digitar_o_nome_do_centro_tambem_funciona(bot):
     assert "Cozinha" in bot.lista_centros and bot.contagem() == 2
 
 
+def test_com_muitos_centros_o_bot_avisa_que_da_para_digitar_o_nome(bot):
+    """Só cabem 40 botões e os centros mais novos ficam no fim: a pergunta diz que há mais, em vez de esconder."""
+    bot.lista_centros.extend(f"Obra {i}" for i in range(1, 51))
+    _receber(bot, _foto(), _texto("cimento"))
+    assert len(bot.telegram.botoes()) == 41 and "Há mais 13" in bot.telegram.ultima()["text"]
+    _receber(bot, _texto("obra 50"))
+    assert bot.listar()[0]["dados"]["centro_custo"] == "Obra 50"
+
+
 def test_botao_de_uma_conversa_antiga_nao_responde_pela_atual(bot):
     _receber(bot, _foto(), _texto("gasolina"))
     antigo = next(b["callback_data"] for b in bot.telegram.botoes() if b["text"] == "Obras")

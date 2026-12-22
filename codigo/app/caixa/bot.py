@@ -291,7 +291,9 @@ class BotCaixa:
         if linha:
             botoes.append(linha)
         botoes.append([{"text": "➕ Cadastrar um novo centro de custo", "callback_data": f"cc:novo@{conversa['item_id']}"}])
-        self._enviar(chat_id, "<b>Qual o centro de custo?</b>\nToque em uma opção (são os mesmos da aba Gastos).", botoes)
+        restam = len(centros) - len(conversa["centros"])
+        aviso = f"\nHá mais {restam} na aba Gastos: se o seu não está nos botões, digite o nome dele." if restam > 0 else ""
+        self._enviar(chat_id, f"<b>Qual o centro de custo?</b>\nToque em uma opção (são os mesmos da aba Gastos).{aviso}", botoes)
 
     def _finalizar(self, chat_id: str, item: dict) -> None:
         item["estado"] = "pendente"
