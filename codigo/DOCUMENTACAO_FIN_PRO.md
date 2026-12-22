@@ -447,7 +447,8 @@ contagem feita errado pode ser cancelada (continua na planilha). Contar não mud
 1. A pessoa manda a **foto do cupom ou da nota**.
 2. O bot lê o **valor a pagar** (nunca o dinheiro entregue nem o troco), a data e a loja. Sem valor legível, ele pergunta.
 3. Pergunta **onde foi gasto** (com botão para usar o nome da loja).
-4. Mostra os **centros de custo como botões**, com **➕ Cadastrar um novo centro de custo**.
+4. Mostra os **centros de custo como botões** (até 40; com mais do que isso ele avisa, e dá para digitar o nome), com
+   **➕ Cadastrar um novo centro de custo**.
 5. O gasto aparece em **Caixa → Conferência** já preenchido: **Lançar** com um clique ou **Revisar**.
 
 Comandos: `/resumo` (o caixa de hoje e as vendas e gastos do mês), `/cancelar`, `/ajuda`.
@@ -613,6 +614,11 @@ Abas: **Análise de gastos**, **Fechamento do mês**, **Centros de custo**. Perm
 
 - Criar, **renomear** (os lançamentos antigos acompanham) e desativar.
 - Escolhidos na leitura, na edição, em lote, no caixa e pelo bot do caixa (com cadastro na hora).
+- Um centro criado em **outro aparelho, por outra pessoa ou pelo bot** aparece sozinho nos campos e filtros ao abrir a
+  tela ou ao voltar para a janela do Fin Pro, sem precisar atualizar a página. Centro **desativado** não aparece nas listas.
+- **A classificar**: até dezembro de 2026, um centro criado dentro do formulário do **Caixa** era cadastrado, mas o gasto
+  ficava gravado sem o nome dele. Ao abrir a versão nova, esses gastos passam para o centro **A classificar** (a troca fica
+  no histórico de cada um). Edite cada um no Caixa e escolha o centro certo; depois, desative o **A classificar**.
 
 ---
 
