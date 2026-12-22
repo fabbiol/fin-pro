@@ -159,8 +159,31 @@ class BancoBoletos:
         with self._lock:
             if self.vazio:
                 self.migrar()
+            try:
+                self._replace_marker_center()
+            except Exception:  # este conserto nunca pode impedir o sistema de abrir
+                log.exception("Falha ao arrumar os lançamentos que ficaram sem o nome do centro de custo")
             if not self.caminho.exists():
                 self.exportar()
+
+    def _replace_marker_center(self) -> None:
+        """Até dez/2026, criar um centro de custo pelo formulário do Caixa gravava no lançamento o texto interno da tela
+        ("__novo__") no lugar do nome. Esses lançamentos passam para "A classificar" (a troca fica no histórico de cada um),
+        para a pessoa achar e escolher o centro certo, e o centro falso sai da lista."""
+        centros = {c["nome"].lower() for c in self.listar_centros()} if self.centros else set()
+        if cost_center.NEW_MARKER not in centros:
+            return
+        operacoes = [{"tipo": "atualizar", "aba": aba, "id": r["id"], "usuario": "Fin Pro",
+                      "dados": {"centro_custo": cost_center.TO_CLASSIFY}}
+                     for aba in self.abas for r in self.listar(aba) if cost_center.is_marker(r.get("centro_custo"))]
+        if operacoes and cost_center.TO_CLASSIFY.lower() not in centros:
+            self.salvar_centro(cost_center.TO_CLASSIFY, "Lançamentos que ficaram sem o nome do centro: abra e escolha o certo",
+                               usuario="Fin Pro")
+        self.aplicar_lote(operacoes)
+        with self._lock, self._conexao() as c:
+            c.execute("DELETE FROM centros WHERE nome = ?", (cost_center.NEW_MARKER,))
+            self._mudou()
+        log.info("Centro de custo sem nome: %d lançamento(s) passaram para “%s”", len(operacoes), cost_center.TO_CLASSIFY)
 
     def migrar(self) -> bool:
         """Na primeira vez, importa a planilha existente (boletos, Pix, centros e histórico). Depois, traz edições do Excel."""
@@ -399,7 +422,7 @@ class BancoBoletos:
                       usuario: str = "") -> dict:
         nome = (nome or "").strip()
         descricao = (descricao or "").strip()
-        if not nome or len(nome) > 60:
+        if not nome or len(nome) > 60 or cost_center.is_marker(nome):
             raise ValueError("Informe o nome do centro de custo (até 60 caracteres).")
         agora = datetime.now().replace(second=0, microsecond=0).isoformat()
         with self._lock, self._conexao() as c:

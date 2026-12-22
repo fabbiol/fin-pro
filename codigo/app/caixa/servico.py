@@ -14,6 +14,7 @@ import unicodedata
 from datetime import date, datetime, timedelta
 
 from .. import contexto as ctx
+from .. import cost_center
 from ..arquivos import RepositorioArquivos
 from ..planilha import DENOMINACOES_CAIXA, MOVIMENTOS_CAIXA
 from ..repositorio import RepositorioBoletos
@@ -166,6 +167,8 @@ def _limpar(dados: dict, novo: bool, atual: dict | None = None) -> dict:
                            ("observacoes", 300), ("hora", 5)):
         if campo in limpos:
             limpos[campo] = re.sub(r"\s+", " ", str(limpos[campo] or "")).strip()[:tamanho]
+    if cost_center.is_marker(limpos.get("centro_custo")):
+        raise ErroCaixa(cost_center.NOT_CHOSEN)
     final = {**(atual or {}), **limpos}  # como o lançamento fica depois de gravar (na edição, junto do que já tinha)
     if final.get("movimento") == "Saída" and tipo_de(final) == RETIRADA and not (final.get("pessoa") or final.get("descricao")):
         raise ErroCaixa("Na retirada, informe quem retirou ou para quê (ex.: retirada do sócio).")

@@ -34,12 +34,14 @@ export async function montar(el, params) {
     <div id="gastos-conteudo"></div>`;
   el.addEventListener("click", aoClicar);
   el.addEventListener("change", aoAlterar);
+  window.addEventListener("centros:atualizar", drawCenters);
   await mostrarAba();
 }
 
 export function desmontar() {
   raiz?.removeEventListener("click", aoClicar);
   raiz?.removeEventListener("change", aoAlterar);
+  window.removeEventListener("centros:atualizar", drawCenters);
   raiz = null;
 }
 
@@ -338,14 +340,20 @@ async function carregarAbaCentros(conteudo) {
   }
   if (!raiz || aba !== "centros") return;
   centrosAtuais = lista;
-  conteudo.innerHTML = `<section class="card tabela-card">
+  drawCenters();
+}
+
+/** A tabela dos centros. Também é chamada quando a lista muda em outro aparelho ou pelo bot do caixa (`centros:atualizar`). */
+function drawCenters() {
+  if (!raiz || aba !== "centros") return;
+  raiz.querySelector("#gastos-conteudo").innerHTML = `<section class="card tabela-card">
     <div class="card-cabecalho"><h3>${icone("etiqueta", 17)} Centros de custo</h3>
       <button class="btn btn-primario" data-centro="novo">${icone("mais", 16)} Novo centro de custo</button></div>
     <p class="sutil centros-ajuda">Centros de custo dizem <strong>onde cada boleto ou Pix foi gasto</strong> — uma obra, um setor, um veículo.
       Ficam na aba "Centros de Custo" da planilha. Desativar esconde o centro na hora de lançar, mas mantém o histórico na análise.</p>
     <div class="tabela-wrap"><table class="tabela">
       <thead><tr><th>Nome</th><th>Descrição</th><th class="num">Boletos</th><th class="num">Pix</th><th class="num">Caixa</th><th class="num">Total lançado</th><th>Ativo</th><th class="col-acoes">Ações</th></tr></thead>
-      <tbody>${lista.map((c) => `<tr data-nome="${esc(c.nome)}" class="${c.ativo ? "" : "linha-inativa"}">
+      <tbody>${centrosAtuais.map((c) => `<tr data-nome="${esc(c.nome)}" class="${c.ativo ? "" : "linha-inativa"}">
         <td data-rotulo="Nome"><strong>${esc(c.nome)}</strong></td>
         <td data-rotulo="Descrição"><span class="sutil">${esc(c.descricao || "—")}</span></td>
         <td class="num" data-rotulo="Boletos">${c.boletos}</td>

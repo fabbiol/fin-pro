@@ -82,6 +82,18 @@ def test_lanca_entrada_e_saida_e_valida():
         servico.lancar({"movimento": "Talvez", "valor": 10})
 
 
+def test_gasto_sem_o_nome_do_centro_e_recusado(banco):
+    """Uma tela antiga aberta podia mandar o texto do item "+ Novo centro de custo…" no lugar do nome do centro."""
+    with pytest.raises(servico.ErroCaixa, match="F5"):
+        _saida(50, date(2026, 9, 21), centro="__novo__")
+    certo = _saida(50, date(2026, 9, 21), centro="Obra Nova")
+    with pytest.raises(servico.ErroCaixa, match="F5"):
+        servico.atualizar(certo["id"], {"centro_custo": "__novo__"}, "Fábio")
+    assert [r["centro_custo"] for r in servico.listar()] == ["Obra Nova"]
+    nomes = {c["nome"] for c in banco.listar_centros()}
+    assert "Obra Nova" in nomes and "__novo__" not in nomes
+
+
 def test_resumo_do_periodo_com_saldo_e_onde_mais_se_gastou():
     _entrada(1000, date(2026, 8, 30))  # mês anterior: vira saldo inicial
     _entrada(500, date(2026, 9, 10))
@@ -267,6 +279,15 @@ def test_digitar_o_nome_do_centro_tambem_funciona(bot):
     assert "Não achei" in bot.telegram.ultima()["text"]
     _receber(bot, _clique("cc:criar"))
     assert "Cozinha" in bot.lista_centros and bot.contagem() == 2
+
+
+def test_com_muitos_centros_o_bot_avisa_que_da_para_digitar_o_nome(bot):
+    """Só cabem 40 botões e os centros mais novos ficam no fim: a pergunta diz que há mais, em vez de esconder."""
+    bot.lista_centros.extend(f"Obra {i}" for i in range(1, 51))
+    _receber(bot, _foto(), _texto("cimento"))
+    assert len(bot.telegram.botoes()) == 41 and "Há mais 13" in bot.telegram.ultima()["text"]
+    _receber(bot, _texto("obra 50"))
+    assert bot.listar()[0]["dados"]["centro_custo"] == "Obra 50"
 
 
 def test_botao_de_uma_conversa_antiga_nao_responde_pela_atual(bot):

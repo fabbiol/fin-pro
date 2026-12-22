@@ -275,3 +275,48 @@ def test_caixa_mostra_os_tipos_e_conta_as_cedulas_e_moedas(pagina):
     pagina.wait_for_selector(".caixa-contagem .chip.erro", timeout=20_000)
     assert "faltaram R$ 38,00" in _texto(pagina, ".caixa-contagem")
     assert not pagina.erros, pagina.erros
+
+
+def _opcoes(pagina, seletor: str) -> list[str]:
+    return [texto.strip() for texto in pagina.locator(f"{seletor} option").all_inner_texts()]
+
+
+def test_centro_de_custo_criado_no_caixa_fica_no_lancamento(pagina):
+    """O campo do Caixa ficava em "+ Novo centro de custo…" e o gasto era gravado sem o nome do centro."""
+    _ir(pagina, "painel")
+    _ir(pagina, "caixa?aba=movimento")
+    pagina.click('[data-acao="nova-saida"]')
+    pagina.select_option("#cx-centro", "__novo__")
+    pagina.fill("#pedir-texto", "Britador Novo")
+    pagina.locator(".modal").last.locator("[data-confirmar]").click()
+    pagina.wait_for_function("() => document.querySelector('#cx-centro').value === 'Britador Novo'", timeout=20_000)
+    pagina.fill("#cx-valor", "50,00")
+    pagina.fill("#cx-descricao", "Correia")
+    pagina.click(".modal [data-salvar]")
+    pagina.wait_for_selector("#caixa-conteudo .tag-centro:has-text('Britador Novo')", timeout=20_000)
+    _ir(pagina, "gastos?aba=centros")
+    centros = _texto(pagina, "#gastos-conteudo")
+    assert "Britador Novo" in centros and "__novo__" not in centros
+    assert not pagina.erros, pagina.erros
+
+
+def test_centro_de_custo_criado_em_outro_aparelho_aparece_sem_atualizar_a_pagina(pagina, sistema):
+    """Criado no celular, por outra pessoa ou pelo bot: aparece ao voltar para a janela e ao abrir cada tela."""
+    url, _ = sistema
+    campo = "#pix-formulario select[name=centro_custo]"
+    _ir(pagina, "pix")
+    pagina.select_option(campo, "Obras")
+    pagina.fill("#pix-formulario [name=recebedor]", "João Frete")
+    assert pagina.request.post(f"{url}/api/centros", data={"nome": "Obra do Celular"}).status == 201
+    assert "Obra do Celular" not in _opcoes(pagina, campo)
+    pagina.evaluate("window.dispatchEvent(new Event('focus'))")  # voltou para a janela, com o formulário já aberto
+    pagina.wait_for_function("(c) => [...document.querySelector(c).options].some((o) => o.value === 'Obra do Celular')",
+                             arg=campo, timeout=20_000)
+    assert "Obra do Celular" in _opcoes(pagina, "#p-centro")
+    assert pagina.input_value(campo) == "Obras" and pagina.input_value("#pix-formulario [name=recebedor]") == "João Frete"
+
+    assert pagina.request.post(f"{url}/api/centros", data={"nome": "Obra do Bot"}).status == 201
+    for rota, seletor in (("boletos", "#f-centro"), ("comprovantes", "#c-centro"), ("pix", campo)):
+        _ir(pagina, rota)
+        assert "Obra do Bot" in _opcoes(pagina, seletor), f"não apareceu em {rota}"
+    assert not pagina.erros, pagina.erros

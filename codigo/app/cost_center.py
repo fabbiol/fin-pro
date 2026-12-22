@@ -10,6 +10,10 @@ import re
 
 MAX_NAME = 60
 MAX_PARTS = 10
+NEW_MARKER = "__novo__"  # o item "+ Novo centro de custo…" dos campos das telas (web/js/centros.js)
+_MARKERS = {NEW_MARKER, "__sem__", "__dividir__"}
+NOT_CHOSEN = "O nome do centro de custo não chegou. Atualize a página (F5) e escolha o centro de novo."
+TO_CLASSIFY = "A classificar"  # lançamentos antigos que ficaram com o texto da tela no lugar do nome do centro
 _PART = re.compile(r"(.+?) R\$ ?(\d{1,3}(?:\.\d{3})+,\d{2}|\d+,\d{2})(?: \+ |$)")
 
 
@@ -35,6 +39,11 @@ def split_parts(text) -> list[tuple[str, float]]:
         parts.append((match.group(1).strip(), float(match.group(2).replace(".", "").replace(",", "."))))
         position = match.end()
     return parts if position == len(text) else []
+
+
+def is_marker(text) -> bool:
+    """Texto interno dos campos das telas ("+ Novo centro…", "Sem centro…", "Dividir…"): nunca é o nome de um centro."""
+    return _clean(text).lower() in _MARKERS
 
 
 def names(text) -> list[str]:
@@ -65,6 +74,8 @@ def validate(text, value=None) -> str:
     """O centro de custo pronto para gravar. Numa divisão, cada centro aparece uma vez, com valor, e a soma é o valor do
     lançamento; fora disso levanta ``ValueError`` com a explicação."""
     text = _clean(text)
+    if any(is_marker(name) for name in names(text)):
+        raise ValueError(NOT_CHOSEN)
     parts = split_parts(text)
     if not parts:
         if len(text) > MAX_NAME:
