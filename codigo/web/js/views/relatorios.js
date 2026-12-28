@@ -92,6 +92,7 @@ function htmlGeral(r) {
           ${kpi("Boletos", brl(t.Boleto.valor), `${t.Boleto.quantidade} pago(s)`)}
           ${kpi("Pix", brl(t.Pix.valor), `${t.Pix.quantidade} pago(s)`)}
           ${kpi("Dinheiro (caixa)", brl(t.Dinheiro.valor), `${t.Dinheiro.quantidade} saída(s)`)}
+          ${kpi("Folha de pagamento", brl(t.Folha.valor), "holerites pagos")}
           ${kpi("Juros e multas", brl(c.juros_multa), c.pagos_com_atraso ? `${c.pagos_com_atraso} pago(s) com atraso` : "nenhum atraso", c.juros_multa ? "erro" : "")}
           ${c.desconto ? kpi("Descontos", brl(c.desconto), "", "ok") : ""}
           ${kpi("Ainda em aberto", brl(c.vencimento.em_aberto), `do que vence em ${esc(r.titulo)}`)}
@@ -182,12 +183,12 @@ function htmlHistorico(historico, atual) {
   return `<section class="card fechamento-secao">
     <h3>${icone("grafico", 17)} Últimos 12 meses <small class="sutil">juros e multas no período: ${brl(totalJuros)}</small></h3>
     <div class="tabela-wrap"><table class="tabela rel-historico"><thead><tr>
-      <th>Mês</th><th class="num">Boletos</th><th class="num">Pix</th><th class="num">Dinheiro</th><th class="num">Total pago</th>
+      <th>Mês</th><th class="num">Boletos</th><th class="num">Pix</th><th class="num">Dinheiro</th><th class="num">Folha</th><th class="num">Total pago</th>
       <th class="num">Juros/multa</th><th class="num">Com atraso</th><th class="rel-barra-col"></th></tr></thead>
     <tbody>${historico.slice().reverse().map((h) => `<tr class="${h.mes === atual ? "rel-atual" : ""}">
       <td data-rotulo="Mês"><a href="#/relatorios?mes=${h.mes}" data-mes="${h.mes}">${esc(h.titulo)}</a></td>
       <td data-rotulo="Boletos" class="num">${brl(h.boletos)}</td><td data-rotulo="Pix" class="num">${brl(h.pix)}</td>
-      <td data-rotulo="Dinheiro" class="num">${brl(h.dinheiro)}</td><td data-rotulo="Total pago" class="num"><strong>${brl(h.pago)}</strong></td>
+      <td data-rotulo="Dinheiro" class="num">${brl(h.dinheiro)}</td><td data-rotulo="Folha" class="num">${brl(h.folha)}</td><td data-rotulo="Total pago" class="num"><strong>${brl(h.pago)}</strong></td>
       <td data-rotulo="Juros/multa" class="num ${h.juros_multa ? "juros-linha" : ""}">${h.juros_multa ? brl(h.juros_multa) : "—"}</td>
       <td data-rotulo="Com atraso" class="num">${h.pagos_com_atraso || "—"}</td>
       <td class="rel-barra-col" aria-hidden="true"><span class="rel-barra" style="width:${Math.round((h.pago / maior) * 100)}%"></span></td>
@@ -218,7 +219,7 @@ function htmlCatalogo() {
     },
     pode("gastos") && {
       ic: "grafico", titulo: "Análise de gastos", abrir: "#/gastos",
-      texto: "Quanto foi gasto em cada centro de custo, mês a mês, em boletos, Pix e dinheiro, com os juros do período.",
+      texto: "Quanto foi gasto em cada centro de custo, mês a mês, em boletos, Pix, dinheiro e folha, com os juros do período.",
     },
     {
       ic: "relogio", titulo: "Previsão de saídas", abrir: "#/painel",

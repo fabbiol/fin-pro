@@ -1,6 +1,7 @@
-// Tela: Gastos — quanto foi gasto em cada centro de custo (boletos + Pix) e cadastro dos centros de custo.
+// Tela: Gastos — quanto foi gasto em cada centro de custo (boletos, Pix, caixa e folha) e cadastro dos centros de custo.
 import { api } from "../api.js";
 import { SEM_CENTRO, carregarCentros } from "../centros.js";
+import { pode } from "../estado.js";
 import { montarGraficoSeries } from "../grafico.js";
 import { icone } from "../icons.js";
 import { abrirModal, brl, dataBR, dataHoraBR, esc, isoDeData, mensagemErro, toast } from "../ui.js";
@@ -12,7 +13,8 @@ const PERIODOS = [
   ["mes", "Este mês"], ["mes_passado", "Mês passado"], ["3m", "Últimos 3 meses"], ["12m", "Últimos 12 meses"],
   ["ano", "Este ano"], ["ano_passado", "Ano passado"], ["tudo", "Todo o período"], ["personalizado", "Personalizado"],
 ];
-const TIPOS = [["todos", "Boletos, Pix e dinheiro"], ["boleto", "Só boletos"], ["pix", "Só Pix"], ["dinheiro", "Só dinheiro (caixa)"]];
+const TIPOS = [["todos", "Tudo"], ["boleto", "Só boletos"], ["pix", "Só Pix"], ["dinheiro", "Só dinheiro (caixa)"], ["folha", "Só folha de pagamento"]];
+const FOLHA = "#/funcionarios?aba=holerites"; // a folha entra somada; os holerites só abrem para quem tem a permissão
 const SITUACOES = [["todos", "Pagos e pendentes"], ["pagos", "Pagos"], ["pendentes", "Pendentes"]];
 const filtros = { periodo: "ano", de: "", ate: "", campo_data: "vencimento", situacao: "todos", tipo: "todos" };
 
@@ -89,7 +91,7 @@ function linhasFechamento(itens, pagos) {
         : "<th>Situação</th>"}</tr></thead>
     <tbody>${itens.map((i) => `<tr>
       <td data-rotulo="Vencimento">${dataBR(i.vencimento)}</td>
-      <td data-rotulo="Beneficiário"><strong>${esc(i.nome)}</strong>${i.tipo === "Pix" ? ` <span class="chip">Pix</span>` : ""}<div class="sutil">${esc(i.documento || "")}</div></td>
+      <td data-rotulo="Beneficiário"><strong>${esc(i.nome)}</strong>${["Pix", "Folha"].includes(i.tipo) ? ` <span class="chip">${i.tipo}</span>` : ""}<div class="sutil">${esc(i.documento || "")}</div></td>
       <td data-rotulo="Centro de custo">${esc(i.centro_custo)}</td>
       <td data-rotulo="Valor" class="num">${brl(i.valor)}</td>
       ${pagos
@@ -99,7 +101,7 @@ function linhasFechamento(itens, pagos) {
            <td data-rotulo="Pago em">${dataBR(i.data_pagamento)}${i.dias_atraso ? `<div class="sutil">${i.dias_atraso} dia(s) de atraso</div>` : ""}</td><td data-rotulo="Pago por">${esc(i.pago_por || "—")}</td>
            <td data-rotulo="Comprovante">${i.comprovante
              ? `<a href="/api/${i.tipo === "Pix" ? "pix" : "boletos"}/${i.id}/comprovante" target="_blank" rel="noopener" class="chip ok">${icone("clipe", 12)} Ver</a>`
-             : `<span class="chip">Não anexado</span>`}</td>`
+             : `<span class="chip">${i.tipo === "Folha" ? "Em Funcionários" : "Não anexado"}</span>`}</td>`
         : `<td data-rotulo="Situação">${i.atrasado ? `<span class="chip erro">Atrasado</span>` : `<span class="chip info">A vencer</span>`}</td>`}
     </tr>`).join("")}</tbody></table></div>`;
 }
@@ -241,7 +243,8 @@ function kpi(titulo, valor, detalhe, nomeIcone, classe, link = "") {
 
 const porcentagem = (v) => `${String(v).replace(".", ",")}%`;
 const parteDe = (valor, total) => (total ? `${porcentagem(Math.round((valor / total) * 1000) / 10)} do total` : "—");
-const linkBoletos = (centro) => `#/boletos?centro=${encodeURIComponent(centro === ROTULO_SEM_CENTRO ? SEM_CENTRO : centro)}`;
+const linkCentro = (c) => (c.folha && !c.boletos && pode("funcionarios") ? FOLHA
+  : `#/boletos?centro=${encodeURIComponent(c.centro === ROTULO_SEM_CENTRO ? SEM_CENTRO : c.centro)}`);
 
 function renderizarAnalise(alvo, d) {
   if (!d.quantidade) {
@@ -257,11 +260,12 @@ function renderizarAnalise(alvo, d) {
   const maiorNome = Math.max(...d.maiores.map((m) => m.total), 1);
 
   alvo.innerHTML = `
-    <section class="kpis kpis-6">
+    <section class="kpis kpis-7">
       ${kpi("Total gasto", brl(d.total), `${d.quantidade} lançamento${d.quantidade === 1 ? "" : "s"}`, "carteira", "marca")}
       ${kpi("Boletos", brl(d.total_boletos), parteDe(d.total_boletos, d.total), "boleto", "info")}
       ${kpi("Pix", brl(d.total_pix), parteDe(d.total_pix, d.total), "pix", "ia")}
       ${kpi("Dinheiro (caixa)", brl(d.total_dinheiro || 0), parteDe(d.total_dinheiro || 0, d.total), "caixa", "aviso", "#/caixa")}
+      ${kpi("Folha de pagamento", brl(d.total_folha), parteDe(d.total_folha, d.total), "usuarios", "marca", pode("funcionarios") ? FOLHA : "")}
       ${kpi("Juros e multas", brl(d.juros_multa || 0), d.pagos_com_juros ? `${d.pagos_com_juros} pago(s) com atraso` : "Nenhum pago com juros",
         "alerta", d.juros_multa ? "erro" : "ok")}
       ${kpi("Sem centro de custo", brl(d.sem_centro), d.sem_centro ? "Toque para classificar os boletos" : "Tudo classificado",
@@ -275,12 +279,12 @@ function renderizarAnalise(alvo, d) {
       <div class="card">
         <div class="card-cabecalho"><h3>${icone("etiqueta", 17)} Por centro de custo</h3></div>
         <div class="card-corpo"><ul class="barras-centro">${d.centros.map((c) => `<li>
-          <a class="linha-centro" href="${linkBoletos(c.centro)}" title="Ver os boletos deste centro de custo">
+          <a class="linha-centro" href="${linkCentro(c)}" title="Ver os lançamentos deste centro de custo">
             <span class="cor" style="background:${cor(c.centro)}"></span>
             <div class="info">
               <div class="topo"><strong title="${esc(c.centro)}">${esc(c.centro)}</strong><span class="valor">${brl(c.total)}</span></div>
               <div class="barra-ranking"><div style="width:${Math.max(2, (c.total / maior) * 100)}%;background:${cor(c.centro)}"></div></div>
-              <div class="sutil">${porcentagem(c.percentual)} · ${c.quantidade} lançamento${c.quantidade === 1 ? "" : "s"}${c.pix ? ` · Pix ${brl(c.pix)}` : ""}</div>
+              <div class="sutil">${porcentagem(c.percentual)} · ${c.quantidade} lançamento${c.quantidade === 1 ? "" : "s"}${c.pix ? ` · Pix ${brl(c.pix)}` : ""}${c.folha ? ` · Folha ${brl(c.folha)}` : ""}</div>
             </div></a></li>`).join("")}</ul></div>
       </div>
 
@@ -293,19 +297,20 @@ function renderizarAnalise(alvo, d) {
       <div class="card tabela-card largo">
         <div class="card-cabecalho"><h3>${icone("planilha", 17)} Detalhamento por centro de custo</h3></div>
         <div class="tabela-wrap"><table class="tabela tabela-gastos">
-          <thead><tr><th>Centro de custo</th><th class="num">Boletos</th><th class="num">Pix</th><th class="num">Dinheiro</th><th class="num">Total</th>
+          <thead><tr><th>Centro de custo</th><th class="num">Boletos</th><th class="num">Pix</th><th class="num">Dinheiro</th><th class="num">Folha</th><th class="num">Total</th>
             <th class="num">% do total</th><th class="num">Pagos</th><th class="num">Pendentes</th></tr></thead>
           <tbody>${d.centros.map((c) => `<tr>
-            <td data-rotulo="Centro de custo"><a href="${linkBoletos(c.centro)}"><strong>${esc(c.centro)}</strong></a></td>
+            <td data-rotulo="Centro de custo"><a href="${linkCentro(c)}"><strong>${esc(c.centro)}</strong></a></td>
             <td class="num" data-rotulo="Boletos">${brl(c.boletos)}</td>
             <td class="num" data-rotulo="Pix">${brl(c.pix)}</td>
             <td class="num" data-rotulo="Dinheiro">${brl(c.dinheiro || 0)}</td>
+            <td class="num" data-rotulo="Folha">${brl(c.folha)}</td>
             <td class="num" data-rotulo="Total"><strong>${brl(c.total)}</strong></td>
             <td class="num" data-rotulo="% do total">${porcentagem(c.percentual)}</td>
             <td class="num" data-rotulo="Pagos">${brl(c.pagos)}</td>
             <td class="num" data-rotulo="Pendentes">${brl(c.pendentes)}</td></tr>`).join("")}</tbody>
           <tfoot><tr><td>Total</td><td class="num">${brl(d.total_boletos)}</td><td class="num">${brl(d.total_pix)}</td><td class="num">${brl(d.total_dinheiro || 0)}</td>
-            <td class="num">${brl(d.total)}</td><td class="num">100%</td><td class="num">${brl(soma("pagos"))}</td><td class="num">${brl(soma("pendentes"))}</td></tr></tfoot>
+            <td class="num">${brl(d.total_folha)}</td><td class="num">${brl(d.total)}</td><td class="num">100%</td><td class="num">${brl(soma("pagos"))}</td><td class="num">${brl(soma("pendentes"))}</td></tr></tfoot>
         </table></div>
       </div>
 
@@ -349,16 +354,17 @@ function drawCenters() {
   raiz.querySelector("#gastos-conteudo").innerHTML = `<section class="card tabela-card">
     <div class="card-cabecalho"><h3>${icone("etiqueta", 17)} Centros de custo</h3>
       <button class="btn btn-primario" data-centro="novo">${icone("mais", 16)} Novo centro de custo</button></div>
-    <p class="sutil centros-ajuda">Centros de custo dizem <strong>onde cada boleto ou Pix foi gasto</strong> — uma obra, um setor, um veículo.
+    <p class="sutil centros-ajuda">Centros de custo dizem <strong>onde cada valor foi gasto</strong> — uma obra, um setor, um veículo.
       Ficam na aba "Centros de Custo" da planilha. Desativar esconde o centro na hora de lançar, mas mantém o histórico na análise.</p>
     <div class="tabela-wrap"><table class="tabela">
-      <thead><tr><th>Nome</th><th>Descrição</th><th class="num">Boletos</th><th class="num">Pix</th><th class="num">Caixa</th><th class="num">Total lançado</th><th>Ativo</th><th class="col-acoes">Ações</th></tr></thead>
+      <thead><tr><th>Nome</th><th>Descrição</th><th class="num">Boletos</th><th class="num">Pix</th><th class="num">Caixa</th><th class="num">Folha</th><th class="num">Total lançado</th><th>Ativo</th><th class="col-acoes">Ações</th></tr></thead>
       <tbody>${centrosAtuais.map((c) => `<tr data-nome="${esc(c.nome)}" class="${c.ativo ? "" : "linha-inativa"}">
         <td data-rotulo="Nome"><strong>${esc(c.nome)}</strong></td>
         <td data-rotulo="Descrição"><span class="sutil">${esc(c.descricao || "—")}</span></td>
         <td class="num" data-rotulo="Boletos">${c.boletos}</td>
         <td class="num" data-rotulo="Pix">${c.pix}</td>
         <td class="num" data-rotulo="Caixa">${c.dinheiro || 0}</td>
+        <td class="num" data-rotulo="Folha">${c.folha}</td>
         <td class="num" data-rotulo="Total lançado">${brl(c.total)}</td>
         <td data-rotulo="Ativo"><label class="interruptor" title="${c.ativo ? "Desativar" : "Ativar"}">
           <input type="checkbox" data-centro="ativo" ${c.ativo ? "checked" : ""} aria-label="Centro de custo ativo"><span></span></label></td>
@@ -372,7 +378,7 @@ function drawCenters() {
 }
 
 function editarCentro(centro = null) {
-  const usos = centro ? centro.boletos + centro.pix + (centro.dinheiro || 0) : 0;
+  const usos = centro ? centro.boletos + centro.pix + (centro.dinheiro || 0) + centro.folha : 0;
   const { el, fechar } = abrirModal({
     titulo: centro ? "Editar centro de custo" : "Novo centro de custo",
     corpo: `<form class="grade-campos" id="form-centro" autocomplete="off">
