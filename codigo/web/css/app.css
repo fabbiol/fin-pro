@@ -1903,6 +1903,7 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-arquivos .btn { padding: 0 8px; }
 .rh-mini { width: 24px; height: 24px; }
 .rh-informar { margin-left: -11px; }
+.rh-junto { white-space: nowrap; }
 .rh select.input { text-overflow: ellipsis; }
 .rh-ocupado { opacity: .55; pointer-events: none; }
 .rh-lista-simples { max-height: 220px; margin: 0; padding-left: 18px; overflow: auto; }

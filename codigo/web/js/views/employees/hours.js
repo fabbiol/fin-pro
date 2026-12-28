@@ -213,7 +213,7 @@ function peopleTable() {
     <th class="num">Descanso (DSR)</th><th class="num">Total</th><th>Holerite do mês</th><th class="col-acoes">Ações</th></tr></thead><tbody>${everyone.map((p) => `<tr class="${selected.has(p.funcionario_id) ? "selecionado" : ""}">
     <td class="col-check"><input type="checkbox" value="${p.funcionario_id}" data-mudar="marcar-pessoa-horas" ${selected.has(p.funcionario_id) ? "checked" : ""} aria-label="Marcar ${esc(p.funcionario)}"></td>
     <td data-rotulo="Funcionário">${personCell(p.funcionario_id, p.funcionario)}</td>
-    <td data-rotulo="Horas"><strong>${p.horas}</strong> em ${count(p.dias, "dia", "dias")}<div class="sutil">${p.adicionais.map((a) => `${a.horas} a ${percent(a.adicional)}%`).join(" · ")}</div></td>
+    <td data-rotulo="Horas"><strong>${p.horas}</strong> <span class="rh-junto">em ${count(p.dias, "dia", "dias")}</span><div class="sutil">${p.adicionais.map((a) => `${a.horas} a ${percent(a.adicional)}%`).join(" · ")}</div></td>
     <td class="num" data-rotulo="Valor das horas">${brl(p.valor)}${p.sem_valor ? `<div class="sutil rh-falta">falta o valor da hora</div>` : ""}</td>
     <td class="num" data-rotulo="Descanso (DSR)">${brl(p.descanso)}</td><td class="num" data-rotulo="Total">${brl(p.total)}</td>
     <td data-rotulo="Holerite do mês">${comparisonHtml(p.holerite)}</td>
