@@ -582,6 +582,36 @@ class Empty:
         return []
 
 
+class Entries:
+    def __init__(self, *records):
+        self.records = records
+
+    def listar(self):
+        return [{"id": i, "status": "Pago", **record} for i, record in enumerate(self.records, 1)]
+
+
+def test_avisa_quando_o_mesmo_pagamento_esta_no_pix_ou_no_caixa(client, monkeypatch):
+    """O holerite já conta como gasto: o Pix ou a saída do Caixa com o mesmo valor, para a mesma pessoa, contaria em dobro."""
+    day = date(2026, 12, 4)
+    monkeypatch.setattr(contexto, "repositorio_pix", Entries(
+        {"recebedor": "Maria E. dos Santos", "valor": NET, "data_pagamento": day},
+        {"recebedor": "Pedro dos Santos Fretes", "valor": NET, "data_pagamento": day},  # só o primeiro nome é igual: é outra pessoa
+        {"recebedor": "Maria Exemplo dos Santos", "valor": 80, "data_pagamento": day},
+        {"recebedor": "Maria Exemplo dos Santos", "valor": NET, "data_pagamento": date(2026, 9, 4)}))
+    cash = {"movimento": "Saída", "tipo": "Gasto", "valor": NET, "data": day}
+    monkeypatch.setattr(contexto, "repositorio_caixa", Entries({**cash, "descricao": "Salário do João"}))
+    _save(client, [_line(f, pago=True, data="2026-12-04") for f in _read(client, everyone())])
+
+    def twice() -> list[dict]:
+        return [a for a in client.get(f"{URL}/resumo").json()["avisos"] if "duas vezes" in a["titulo"]]
+    warning = twice()[0]
+    assert (warning["titulo"], warning["link"]) == ("2 pagamentos podem estar duas vezes em Gastos", "#/pix")
+    assert warning["detalhe"].endswith(f"{MARIA['name']} (Pix de 04/12/2026), {JOAO['name']} (Caixa de 04/12/2026)")
+    for name in ("repositorio_pix", "repositorio_caixa"):
+        monkeypatch.setattr(contexto, name, Empty())
+    assert twice() == []
+
+
 def test_centro_de_custo_renomeado_acompanha_o_cadastro_e_os_holerites(client, accounts):
     _read_as_owner(client)
     _save(client, [_line(f, pago=True, data="2026-12-04") for f in _read(client, everyone())])

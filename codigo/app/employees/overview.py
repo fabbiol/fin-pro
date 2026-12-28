@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timedelta
 
+from .. import contexto as ctx
+from ..caixa.servico import saidas_para_gastos
 from . import labor_rules as rules
 from . import overtime, payslips, registry, vacation
 from .base import as_day, get, month_name, rows
 from .models import (ADVANCE, FIXED, INSTALLMENTS, OVERTIME, PAID, PAYMENT, PAYSLIP_TYPES, PENDING, TERMINATION, THIRTEENTH, VACATION)
+from .payslip_reader import plain
 
 FIRST, SECOND, WHOLE = INSTALLMENTS
 SPENDING_NAMES = {PAYMENT: "Folha de pagamento", VACATION: "Férias", THIRTEENTH: "13º salário", OVERTIME: "Horas extras",
                   ADVANCE: "Adiantamento de salário", TERMINATION: "Rescisão"}
 NO_PAYSLIP, WAITING = "Sem holerite", "Aguardando"  # parcela do 13º que ainda não tem holerite: depois e antes do prazo
+PAYROLL_WORDS = re.compile(r"\b(?:salarios?|holerites?|folha|ferias|13|decimo|adiantamento|vale|horas?|rescisao)\b")
 
 
 def _names(people: list[str], limit: int = 4) -> str:
@@ -77,18 +82,56 @@ def _series(today: date) -> list[dict]:
              "tipos": {kind: rules.money(value) for kind, value in values[month].items() if value}} for month in months]
 
 
+def _is_about(name: str, receiver: str, description: str) -> bool:
+    """Se o lançamento fala desta pessoa: o primeiro nome com um sobrenome, sozinho, ou junto de uma palavra como "salário"."""
+    first, *others = plain(name).split() or [""]
+    found = set(re.findall(r"[a-z0-9]+", plain(f"{receiver} {description}")))
+    surnames = {word for word in others if word not in ("de", "da", "do", "das", "dos", "e")}
+    return first in found and bool(surnames & found or plain(receiver) == first or PAYROLL_WORDS.search(plain(description)))
+
+
+def _counted_twice(stored: list[dict]) -> list[tuple[str, str]]:
+    """Holerites que parecem estar também em Pix ou no Caixa: a mesma pessoa, o mesmo valor e datas próximas. Em Gastos, contariam em dobro.
+
+    Devolve ``[(onde está o outro lançamento, texto para o aviso), ...]``."""
+    elsewhere = [("Pix", r.get("recebedor"), r.get("descricao"), r.get("valor"), as_day(r.get("data_pagamento") or r.get("vencimento")))
+                 for r in ctx.repositorio_pix.listar() if r.get("status") != "Cancelado"]
+    elsewhere += [("Caixa", r["pago_por"], f"{r['beneficiario']} {r['descricao']}", r["valor"], as_day(r["data_pagamento"]))
+                  for r in saidas_para_gastos()]
+    by_value: dict[int, list[tuple]] = {}
+    for place, receiver, description, value, when in elsewhere:
+        if value and when:
+            by_value.setdefault(round(value * 100), []).append((place, receiver or "", description or "", when))
+    found = []
+    for payslip in stored:
+        day = as_day(payslip["data_pagamento"] or payslip["vencimento"]) or rules.month_bounds(payslip["competencia"])[1]
+        same_value = by_value.get(round((payslip["valor"] or 0) * 100), [])
+        match = next((e for e in same_value if abs((e[3] - day).days) <= 15 and _is_about(payslip["funcionario"], e[1], e[2])), None)
+        if match:
+            same_value.remove(match)  # cada lançamento explica um holerite só
+            found.append((match[0], f"{payslip['funcionario']} ({match[0]} de {match[3]:%d/%m/%Y})"))
+    return found
+
+
 def _alerts(people: list[dict], today: date) -> list[dict]:
     """O que precisa de atenção, do mais urgente para o menos."""
     alerts: list[dict] = []
 
     def alert(level: str, title: str, detail: str, link: str) -> None:
-        alerts.append({"nivel": level, "titulo": title, "detalhe": detail, "link": f"#/funcionarios?aba={link}"})
+        alerts.append({"nivel": level, "titulo": title, "detalhe": detail,
+                       "link": link if link.startswith("#") else f"#/funcionarios?aba={link}"})
 
     stored = [payslips.public(p) for p in rows(payslips.SHEET)]
     late = [p for p in stored if p["atrasado"]]
     if late:
         alert("erro", f"{len(late)} holerite{'s' if len(late) > 1 else ''} com o pagamento atrasado",
               _names(list(dict.fromkeys(p["funcionario"] for p in late))), "holerites&status=Pendente")
+
+    twice = _counted_twice(stored)
+    if twice:
+        alert("aviso", f"{len(twice)} pagamento{'s podem' if len(twice) > 1 else ' pode'} estar duas vezes em Gastos",
+              "O holerite já conta como gasto. Se for o mesmo pagamento, exclua o lançamento do Pix ou do Caixa: "
+              + _names([name for _, name in twice]), "#/pix" if twice[0][0] == "Pix" else "#/caixa?aba=movimento")
 
     free = vacation.overview()
     near = [(p["funcionario"], x) for p in free["pessoas"] for x in p["periodos"] if x["situacao"] in (vacation.OVERDUE, vacation.NEAR)]
