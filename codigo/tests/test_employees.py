@@ -116,6 +116,8 @@ def test_pdf_da_contabilidade_vira_cadastro_e_holerites(client):
     listed = client.get(f"{URL}/holerites", params={"mes": "2026-11"}).json()
     assert listed["total"] == {"quantidade": 3, "valor": round(3 * NET, 2)} == listed["a_pagar"]
     assert listed["sem_holerite"] == [] and listed["meses"] == ["2026-11"]
+    drivers = client.get(f"{URL}/holerites", params={"q": "motorista"}).json()["holerites"]
+    assert [p["funcionario"] for p in drivers] == [PEDRO["name"]]  # a busca também acha pela função
     first = next(p for p in listed["holerites"] if p["funcionario"] == MARIA["name"])
     assert first["itens"][0] == {"descricao": "SALARIO EMPREGADO", "referencia": "30 Dias", "vencimento": 2310.0, "desconto": None}
     file = client.get(f"{URL}/holerites/{first['id']}/arquivo")
@@ -486,11 +488,12 @@ def test_planilhas_para_o_contador(client):
     answer = client.get(f"{URL}/holerites/exportar", params={"mes": "2026-11", "funcionario_id": maria["id"]})
     rows = list(load_workbook(io.BytesIO(answer.content)).active.iter_rows(values_only=True))
     assert "novembro de 2026" in rows[1][0] and MARIA["name"] in rows[1][0]
-    assert rows[4][:7] == ("novembro de 2026", MARIA["name"], "Pagamento", None, 2502.5, 225.23, NET) and rows[5][6] == NET
+    assert rows[3][:4] == ("Mês", "Funcionário", "Função", "Tipo")
+    assert rows[4][:8] == ("novembro de 2026", MARIA["name"], MARIA["role"], "Pagamento", None, 2502.5, 225.23, NET) and rows[5][7] == NET
     book = load_workbook(io.BytesIO(client.get(f"{URL}/horas/exportar", params={"mes": "2026-11"}).content))
     summary = list(book["Resumo"].iter_rows(values_only=True))
-    assert summary[3][3:6] == ("Total de horas", "Horas a 50%", "Horas a 100%")
-    assert summary[4][:7] == (MARIA["name"], MARIA["cpf"], 2, "2h30", "1h30", "1h", 44.63)
+    assert summary[3][2:7] == ("Função", "Dias", "Total de horas", "Horas a 50%", "Horas a 100%")
+    assert summary[4][:8] == (MARIA["name"], MARIA["cpf"], MARIA["role"], 2, "2h30", "1h30", "1h", 44.63) and summary[5][7] == 44.63
     daily = list(book["Dia a dia"].iter_rows(values_only=True))
     assert [r[1] for r in daily[4:6]] == ["ter", "Feriado: Proclamação da República"]
 

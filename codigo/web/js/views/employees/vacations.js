@@ -2,7 +2,7 @@
 import { api } from "../../api.js";
 import { icone } from "../../icons.js";
 import { brl, confirmar, dataBR, debounce, esc, hojeISO, mensagemErro, toast } from "../../ui.js";
-import { API, busy, cardLink, count, empty, formModal, loadPeople, notice, PAGE, view, weekday } from "./state.js";
+import { API, busy, cardLink, count, empty, formModal, loadPeople, notice, optionLabel, PAGE, personCell, view, weekday } from "./state.js";
 
 const STATUS = { "Vencida": "erro", "Vence logo": "aviso", "A tirar": "info", "Em formação": "apagado", "Marcada": "info", "Tirada": "ok", "A informar": "aviso" };
 const FORMING = "Em formação";
@@ -49,7 +49,7 @@ const unknownHtml = (people) => `<section class="card rh-perguntas"><div class="
     <button class="btn btn-sm">Salvar</button></form>`).join("")}</div></section>`;
 
 const scheduleHtml = () => `<table class="tabela rh-sem-marcar"><thead><tr><th>Funcionário</th><th>Férias</th><th>Período</th><th>Pagar até</th><th class="col-acoes">Ações</th></tr></thead>
-  <tbody>${data.agenda.map((v) => `<tr><td data-rotulo="Funcionário">${cardLink(v.funcionario_id, v.funcionario)}<div><span class="chip ${v.situacao === "Em férias" ? "ok" : "info"}">${esc(v.situacao)}</span></div></td>
+  <tbody>${data.agenda.map((v) => `<tr><td data-rotulo="Funcionário">${personCell(v.funcionario_id, v.funcionario)}<div><span class="chip ${v.situacao === "Em férias" ? "ok" : "info"}">${esc(v.situacao)}</span></div></td>
     <td data-rotulo="Férias"><strong>${dataBR(v.data_inicio)} a ${dataBR(v.data_fim)}</strong><div class="sutil">${count(v.dias, "dia", "dias")}${v.dias_vendidos ? `, mais ${v.dias_vendidos} vendidos` : ""}</div></td>
     <td data-rotulo="Período"><span class="sutil">${dataBR(v.periodo_inicio)} a ${dataBR(v.periodo_fim)}</span></td>
     <td data-rotulo="Pagar até">${v.holerite_id ? `<span class="chip ok">Holerite guardado</span>` : dataBR(v.pagar_ate)}</td>
@@ -62,7 +62,7 @@ const editButtons = (id) => `<button class="btn-icone" data-acao="editar-ferias"
 /** Os períodos de férias. Na ficha de uma pessoa (`card`), sem a coluna do nome; `locked`: quem saiu da empresa não marca mais. */
 export function periodsHtml(people, { card = false, locked = false } = {}) {
   const rows = people.flatMap((person) => person.periodos.map((p, index) => `<tr>
-    ${card ? "" : `<td data-rotulo="Funcionário">${index ? `<span class="sutil">${esc(person.funcionario)}</span>` : `${cardLink(person.funcionario_id, person.funcionario)}${person.cargo ? `<div class="sutil">${esc(person.cargo)}</div>` : ""}`}</td>`}
+    ${card ? "" : `<td data-rotulo="Funcionário">${index ? `<span class="sutil">${esc(person.funcionario)}</span>` : personCell(person.funcionario_id, person.funcionario)}</td>`}
     <td data-rotulo="Período de trabalho">${periodName(p)}${p.marcadas.map((v) => `<div class="sutil">${dataBR(v.data_inicio)} a ${dataBR(v.data_fim)}${v.dias_vendidos ? ` · ${v.dias_vendidos} vendidos` : ""}
       ${card && !locked ? editButtons(v.id) : ""}</div>`).join("")}</td>
     <td data-rotulo="Dias que faltam tirar">${p.situacao === FORMING ? `<strong>${Math.floor(p.direito * p.avos / 12)}</strong> dias até agora <div class="sutil">${p.avos} de 12 meses</div>`
@@ -99,7 +99,7 @@ function schedule({ personId = "", start = "", entry = null } = {}) {
     salvar: entry ? "Salvar" : "Marcar férias",
     corpo: `<div class="grade-campos">
       <div class="campo"><label for="rh-f-pessoa">Funcionário</label><select id="rh-f-pessoa" name="person" class="input" ${entry ? "disabled" : ""}><option value="">Escolha</option>
-        ${(entry ? [{ funcionario_id: entry.funcionario_id, funcionario: entry.funcionario }] : people).map((p) => `<option value="${p.funcionario_id}" ${p.funcionario_id === Number(entry?.funcionario_id || personId) ? "selected" : ""}>${esc(p.funcionario)}</option>`).join("")}</select></div>
+        ${(entry ? [{ funcionario_id: entry.funcionario_id, funcionario: entry.funcionario }] : people).map((p) => `<option value="${p.funcionario_id}" ${p.funcionario_id === Number(entry?.funcionario_id || personId) ? "selected" : ""}>${optionLabel(p.funcionario_id, p.funcionario)}</option>`).join("")}</select></div>
       <div class="campo"><label for="rh-f-periodo">Férias do período</label><select id="rh-f-periodo" name="period" class="input"></select></div>
       <div class="campo"><label for="rh-f-inicio">Primeiro dia das férias</label><input id="rh-f-inicio" name="start" type="date" class="input" value="${values.data_inicio || ""}"></div>
       <div class="campo"><label for="rh-f-dias">Quantos dias de descanso</label><input id="rh-f-dias" name="days" class="input" inputmode="numeric" maxlength="2" value="${values.dias ?? ""}"></div>

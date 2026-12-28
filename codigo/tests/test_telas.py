@@ -340,6 +340,8 @@ def test_funcionarios_le_a_folha_guarda_e_marca_o_pagamento(pagina, tmp_path_fac
     pagina.click("#rh-guardar")
     pagina.wait_for_selector("#rh-lista tbody tr", timeout=20_000)
     assert pagina.locator("#rh-lista tbody tr").count() == 3
+    lista = _texto(pagina, "#rh-lista")
+    assert all(pessoa["role"] in lista for pessoa in (MARIA, JOAO, PEDRO))  # a função, embaixo do nome
 
     pagina.locator("[data-acao=pagar-holerite]").first.click()
     pagina.fill("#rh-dia-pago", hoje.isoformat())
@@ -361,7 +363,8 @@ def test_funcionarios_horas_do_dia_e_ferias(pagina, sistema):
     hoje = date.today()
     dia, outro = hoje - timedelta(days=3), hoje - timedelta(days=2)
     pessoa = pagina.request.post(f"{url}/api/funcionarios", data={
-        "nome": "Tereza Inventada Nunes", "admissao": f"{hoje - timedelta(days=800)}", "tipo_hora": "Valor fixo", "hora_fixa": 20, "salario": 2400,
+        "nome": "Tereza Inventada Nunes", "cargo": "Motorista", "admissao": f"{hoje - timedelta(days=800)}",
+        "tipo_hora": "Valor fixo", "hora_fixa": 20, "salario": 2400,
     }).json()["id"]
     _ir(pagina, "funcionarios?aba=horas&dia=hoje")
     pagina.focus("#rh-data-horas")
@@ -381,6 +384,8 @@ def test_funcionarios_horas_do_dia_e_ferias(pagina, sistema):
     pagina.click("#rh-guardar-dia")
     pagina.wait_for_selector("#rh-mes-horas [data-acao=editar-hora]", timeout=20_000)
     assert f"{dia:%d/%m/%Y}" in _texto(pagina, "#rh-mes-horas") and "Tereza Inventada Nunes" in _texto(pagina, "#rh-mes-horas")
+    assert "Motorista" in _texto(pagina, "#rh-mes-horas") and "1h30 em 1 dia" in _texto(pagina, "#rh-mes-horas")
+    assert "Tereza Inventada Nunes · Motorista" in _texto(pagina, "#rh-h0-person")
 
     _ir(pagina, "funcionarios?aba=ferias")
     pergunta = f"form[data-enviar=informar-ferias][data-id='{pessoa}']"
@@ -393,4 +398,7 @@ def test_funcionarios_horas_do_dia_e_ferias(pagina, sistema):
     assert "Pagar até" in _texto(pagina, "#rh-f-conta") and "1/3 a mais" in _texto(pagina, "#rh-f-conta")
     pagina.click(".modal [data-salvar]")
     pagina.wait_for_selector("text=Férias marcadas. Pague até", timeout=20_000)
+    assert _texto(pagina, "#view").count("Motorista") == 2  # nas férias marcadas e nas férias de cada pessoa
+    _ir(pagina, "funcionarios?aba=decimo")
+    assert "Motorista" in _texto(pagina, "#view")
     assert not pagina.erros, pagina.erros

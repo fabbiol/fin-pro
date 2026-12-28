@@ -38,7 +38,7 @@ def public(entry: dict) -> dict:
 def of_day(day: date) -> dict:
     """O que já foi lançado no dia e quem trabalhava na empresa nele."""
     return {"data": day, "nota": rules.day_note(day), "sugestao": rules.suggested_extra(day),
-            "funcionarios": [{"id": e["id"], "nome": e["nome"], "cargo": e.get("cargo") or "", "valor_hora": registry.hour_on(e, day)}
+            "funcionarios": [{"id": e["id"], "nome": e["nome"], "valor_hora": registry.hour_on(e, day)}
                              for e in registry.employees() if registry.is_active(e, day)],
             "lancamentos": [public(h) for h in rows(SHEET) if as_day(h.get("data")) == day]}
 

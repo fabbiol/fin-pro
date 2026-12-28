@@ -185,7 +185,7 @@ def overview() -> dict:
             continue
         entries = entries_of(employee["id"], everyone)
         mine = periods(employee, entries, today)
-        people.append({"funcionario_id": employee["id"], "funcionario": employee["nome"], "cargo": employee.get("cargo") or "",
+        people.append({"funcionario_id": employee["id"], "funcionario": employee["nome"],
                        "admissao": as_day(employee.get("admissao")), "periodos": mine,
                        "desde_opcoes": [start for start, _, _ in rules.acquisition_periods(as_day(employee["admissao"]), today)]
                        if employee.get("admissao") else [],

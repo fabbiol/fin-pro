@@ -19,14 +19,14 @@ const simple = (text) => String(text || "").normalize("NFD").replace(/[\u0300-\u
 function paint(target) {
   if (!view.people.length) {
     target.innerHTML = `<section class="card">${empty("usuarios", "Ninguém no cadastro ainda",
-      "O jeito mais rápido é enviar os holerites: o Fin Pro cadastra cada pessoa com o nome, o CPF, o cargo, a admissão e o salário que estão nele.",
+      "O jeito mais rápido é enviar os holerites: o Fin Pro cadastra cada pessoa com o nome, o CPF, a função, a admissão e o salário que estão nele.",
       `<div class="linha-botoes">${uploadButton()}<button class="btn" data-acao="novo-funcionario">${icone("mais", 16)} Cadastrar à mão</button></div>`)}</section>`;
     return;
   }
   const left = view.people.filter((p) => p.situacao !== "Ativo").length;
   target.innerHTML = `
     <section class="card barra-filtros"><div class="filtros-linha">
-      <label class="busca">${icone("busca", 16)}<input id="rh-busca-cadastro" class="input" type="search" value="${esc(q)}" autocomplete="off" placeholder="Buscar pelo nome, CPF ou cargo"
+      <label class="busca">${icone("busca", 16)}<input id="rh-busca-cadastro" class="input" type="search" value="${esc(q)}" autocomplete="off" placeholder="Buscar pelo nome, CPF ou função"
         aria-label="Buscar no cadastro" data-digitar="buscar-cadastro"></label>
       ${left ? `<label class="rh-marcar"><input type="checkbox" data-mudar="mostrar-quem-saiu" ${showLeft ? "checked" : ""}> Mostrar quem saiu (${left})</label>` : ""}
       <button class="btn btn-primario" data-acao="novo-funcionario">${icone("mais", 16)} Novo funcionário</button></div></section>
@@ -37,10 +37,11 @@ function listHtml() {
   const wanted = simple(q);
   const found = view.people.filter((p) => (showLeft || p.situacao === "Ativo") && simple(`${p.nome} ${p.cpf} ${p.cargo}`).includes(wanted));
   if (!found.length) return empty("busca", "Ninguém encontrado", q ? `Nada com “${esc(q)}”.` : "Todos os cadastros são de pessoas que saíram.");
-  return `<div class="tabela-wrap"><table class="tabela rh-sem-marcar"><thead><tr><th>Funcionário</th><th>Cargo</th><th>Admissão</th><th class="num">Salário</th><th class="num">Valor da hora</th>
+  return `<div class="tabela-wrap"><table class="tabela rh-sem-marcar"><thead><tr><th>Funcionário</th><th>Função</th><th>Admissão</th><th class="num">Salário</th><th class="num">Valor da hora</th>
     <th>Centro de custo</th><th class="col-acoes">Ações</th></tr></thead><tbody>${found.map((p) => `<tr class="${p.situacao === "Ativo" ? "" : "linha-cancelada"}">
     <td data-rotulo="Funcionário">${cardLink(p.id, p.nome)}<div class="sutil">${esc(p.cpf) || "sem CPF"}</div>${missingHtml(p)}</td>
-    <td data-rotulo="Cargo">${esc(p.cargo) || "—"}${p.departamento ? `<div class="sutil">${esc(p.departamento)}</div>` : ""}</td>
+    <td data-rotulo="Função">${esc(p.cargo)
+      || `<button class="btn btn-sm btn-fantasma rh-informar" data-acao="editar-funcionario" data-id="${p.id}" aria-label="Informar a função de ${esc(p.nome)}">Informar</button>`}${p.departamento ? `<div class="sutil">${esc(p.departamento)}</div>` : ""}</td>
     <td data-rotulo="Admissão">${dataBR(p.admissao)}${p.desligamento ? `<div class="sutil">saída em ${dataBR(p.desligamento)}</div>` : ""}</td>
     <td class="num" data-rotulo="Salário">${brl(p.salario)}</td>
     <td class="num" data-rotulo="Valor da hora">${brl(p.valor_hora)}<div class="sutil">${p.tipo_hora === FIXED ? "valor fixo" : `salário ÷ ${numberText(p.horas_mes)}`}</div></td>
@@ -70,7 +71,7 @@ export async function edit(person = null) {
     tamanho: "lg",
     corpo: `<div class="grade-campos">
       ${text("nome", "Nome completo", { max: 120, wide: true, required: true, extra: person ? "" : "autofocus" })}
-      ${text("cpf", "CPF", { max: 14, extra: `inputmode="numeric"` })}${text("cargo", "Cargo")}
+      ${text("cpf", "CPF", { max: 14, extra: `inputmode="numeric"` })}${text("cargo", "Função")}
       ${date("admissao", "Admissão")}${person ? date("desligamento", "Saída da empresa", "Só quando a pessoa sair.") : ""}
       ${moneyField("salario", "Salário do mês", numeroBR(p.salario))}
       <div class="campo"><label for="rh-c-tipo_hora">Valor da hora extra vem de</label><select id="rh-c-tipo_hora" name="tipo_hora" class="input">

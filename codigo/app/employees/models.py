@@ -25,7 +25,7 @@ EMPLOYEE_COLUMNS: list[Coluna] = [
     Coluna("nome", "Funcionário", 38),
     Coluna("cpf", "CPF", 16, "@"),
     Coluna("codigo", "Código", 10, "@"),
-    Coluna("cargo", "Cargo", 26),
+    Coluna("cargo", "Função", 26),
     Coluna("departamento", "Departamento", 22),
     Coluna("empregador", "Empregador", 34),
     Coluna("empregador_cnpj", "CNPJ do Empregador", 20, "@"),

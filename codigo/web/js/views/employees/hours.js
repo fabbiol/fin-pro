@@ -3,8 +3,8 @@ import { api } from "../../api.js";
 import { icone } from "../../icons.js";
 import { brl, confirmar, dataBR, debounce, esc, hojeISO, mensagemErro, toast } from "../../ui.js";
 import {
-  API, busy, cardLink, count, currentMonth, duration, empty, formModal, goTo, isMonth, keepFocus, loadPeople, monthName, monthNav, notice, PAGE,
-  paymentFields, readPayment, shiftDay, summaryItem, view, weekday,
+  API, busy, count, currentMonth, duration, empty, formModal, goTo, isMonth, keepFocus, loadPeople, monthName, monthNav, notice, optionLabel, PAGE,
+  paymentFields, personCell, readPayment, shiftDay, summaryItem, view, weekday,
 } from "./state.js";
 
 const DAY_MINUTES = 24 * 60;
@@ -133,7 +133,7 @@ function lineHtml(line, index) {
   return `<div class="rh-hora ${line.problem ? "erro" : ""}" data-linha="${index}">
     <div class="campo rh-quem"><label for="${id("person")}">Funcionário</label><select id="${id("person")}" class="input" data-mudar="linha-de-horas" data-campo="person">
       <option value="">Escolha</option>${line.person && !known ? `<option value="${esc(line.person)}" selected>${esc(day.lancamentos.find((h) => h.id === line.id)?.funcionario || "")}</option>` : ""}
-      ${day.funcionarios.map((p) => `<option value="${p.id}" ${String(p.id) === line.person ? "selected" : ""}>${esc(p.nome)}</option>`).join("")}</select></div>
+      ${day.funcionarios.map((p) => `<option value="${p.id}" ${String(p.id) === line.person ? "selected" : ""}>${optionLabel(p.id, p.nome)}</option>`).join("")}</select></div>
     <div class="campo"><label for="${id("hours")}">Horas extras</label><div class="rh-tempo"><input ${field("hours", `inputmode="numeric" maxlength="2" placeholder="0"`)}><span>h</span>
       <input ${field("minutes", `inputmode="numeric" maxlength="2" placeholder="00" aria-label="Minutos"`)}><span>min</span></div></div>
     <div class="campo"><label for="${id("extra")}">Adicional</label><div class="rh-tempo"><input ${field("extra", `inputmode="decimal" maxlength="6"`)}><span>%</span></div></div>
@@ -212,8 +212,8 @@ function peopleTable() {
     ${everyone.every((p) => selected.has(p.funcionario_id)) ? "checked" : ""}></th><th>Funcionário</th><th>Horas</th><th class="num">Valor das horas</th>
     <th class="num">Descanso (DSR)</th><th class="num">Total</th><th>Holerite do mês</th><th class="col-acoes">Ações</th></tr></thead><tbody>${everyone.map((p) => `<tr class="${selected.has(p.funcionario_id) ? "selecionado" : ""}">
     <td class="col-check"><input type="checkbox" value="${p.funcionario_id}" data-mudar="marcar-pessoa-horas" ${selected.has(p.funcionario_id) ? "checked" : ""} aria-label="Marcar ${esc(p.funcionario)}"></td>
-    <td data-rotulo="Funcionário">${cardLink(p.funcionario_id, p.funcionario)}<div class="sutil">${count(p.dias, "dia", "dias")}</div></td>
-    <td data-rotulo="Horas"><strong>${p.horas}</strong><div class="sutil">${p.adicionais.map((a) => `${a.horas} a ${percent(a.adicional)}%`).join(" · ")}</div></td>
+    <td data-rotulo="Funcionário">${personCell(p.funcionario_id, p.funcionario)}</td>
+    <td data-rotulo="Horas"><strong>${p.horas}</strong> <span class="rh-junto">em ${count(p.dias, "dia", "dias")}</span><div class="sutil">${p.adicionais.map((a) => `${a.horas} a ${percent(a.adicional)}%`).join(" · ")}</div></td>
     <td class="num" data-rotulo="Valor das horas">${brl(p.valor)}${p.sem_valor ? `<div class="sutil rh-falta">falta o valor da hora</div>` : ""}</td>
     <td class="num" data-rotulo="Descanso (DSR)">${brl(p.descanso)}</td><td class="num" data-rotulo="Total">${brl(p.total)}</td>
     <td data-rotulo="Holerite do mês">${comparisonHtml(p.holerite)}</td>
@@ -224,7 +224,7 @@ function peopleTable() {
 const entriesTable = () => `<table class="tabela rh-sem-marcar"><thead><tr><th>Dia</th><th>Funcionário</th><th>Horas</th><th>Adicional</th><th class="num">Valor</th><th>Observação</th>
   <th class="col-acoes">Ações</th></tr></thead><tbody>${totals.lancamentos.map((h) => `<tr>
     <td data-rotulo="Dia"><strong>${dataBR(h.data)}</strong><div class="sutil">${weekday(h.data)}${h.dia.startsWith("Feriado") ? ` · ${esc(h.dia)}` : ""}</div></td>
-    <td data-rotulo="Funcionário">${cardLink(h.funcionario_id, h.funcionario)}</td><td data-rotulo="Horas">${h.horas}</td><td data-rotulo="Adicional">${percent(h.adicional)}%</td>
+    <td data-rotulo="Funcionário">${personCell(h.funcionario_id, h.funcionario)}</td><td data-rotulo="Horas">${h.horas}</td><td data-rotulo="Adicional">${percent(h.adicional)}%</td>
     <td class="num" data-rotulo="Valor">${h.valor === null ? `<span class="rh-falta">falta a hora</span>` : brl(h.valor)}</td><td data-rotulo="Observação">${esc(h.observacoes) || "—"}</td>
     <td class="col-acoes"><button class="btn-icone" data-acao="editar-hora" data-id="${h.id}" title="Corrigir" aria-label="Corrigir">${icone("editar", 16)}</button>
       <button class="btn-icone perigo" data-acao="excluir-hora" data-id="${h.id}" title="Excluir" aria-label="Excluir">${icone("lixeira", 16)}</button></td></tr>`).join("")}</tbody></table>`;
