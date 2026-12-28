@@ -1,4 +1,4 @@
-"""Relatório geral do mês: junta numa tela só o que foi pago (boletos, Pix e dinheiro), os juros e multas, o caixa,
+"""Relatório geral do mês: junta numa tela só o que foi pago (boletos, Pix, dinheiro e folha), os juros e multas, o caixa,
 o diesel, as empresas e a previsão de saídas.
 
 Cada parte só entra para quem tem a permissão daquela tela (``pode("gastos")``, ``pode("caixa")``…). O Excel traz o
@@ -35,13 +35,13 @@ def _soma(itens: list[dict], campo: str) -> float:
     return round(sum(float(i.get(campo) or 0) for i in itens), 2)
 
 
-def _contas(boletos: list[dict], pix: list[dict], caixa: list[dict], mes: date, hoje: date) -> dict:
+def _contas(boletos: list[dict], pix: list[dict], caixa: list[dict], folha: list[dict], mes: date, hoje: date) -> dict:
     """O que foi pago no mês (pela data de pagamento), o que vence no mês e os juros e multas pagos."""
-    pagos = fechamento.montar(boletos, pix, mes, "pagamento", hoje, caixa=caixa)
-    vence = fechamento.montar(boletos, pix, mes, "vencimento", hoje, caixa=caixa)
+    pagos = fechamento.montar(boletos, pix, mes, "pagamento", hoje, caixa=caixa, folha=folha)
+    vence = fechamento.montar(boletos, pix, mes, "vencimento", hoje, caixa=caixa, folha=folha)
     por_tipo = {tipo: {"valor": _soma([i for i in pagos["pagos"] if i["tipo"] == tipo], "valor_pago"),
                        "quantidade": sum(1 for i in pagos["pagos"] if i["tipo"] == tipo)}
-                for tipo in ("Boleto", "Pix", "Dinheiro")}
+                for tipo in ("Boleto", "Pix", "Dinheiro", "Folha")}
     juros = sorted((i for i in pagos["pagos"] if i["juros_multa"]), key=lambda i: (-i["juros_multa"], i["nome"].lower()))
     return {
         "pago": pagos["totais"]["pago"],
@@ -60,15 +60,16 @@ def _contas(boletos: list[dict], pix: list[dict], caixa: list[dict], mes: date, 
     }
 
 
-def _historico(boletos: list[dict], pix: list[dict], caixa: list[dict], mes: date, hoje: date) -> list[dict]:
+def _historico(boletos: list[dict], pix: list[dict], caixa: list[dict], folha: list[dict], mes: date, hoje: date) -> list[dict]:
     """Os últimos 12 meses lado a lado (até o mês escolhido): quanto foi pago e quanto foi de juros."""
     saida = []
     for passo in range(MESES_HISTORICO - 1, -1, -1):
         atual = mes_vizinho(mes, -passo)
-        f = fechamento.montar(boletos, pix, atual, "pagamento", hoje, caixa=caixa)
+        f = fechamento.montar(boletos, pix, atual, "pagamento", hoje, caixa=caixa, folha=folha)
         tipo = lambda t: _soma([i for i in f["pagos"] if i["tipo"] == t], "valor_pago")  # noqa: E731
         saida.append({"mes": f["mes"], "titulo": f["titulo"], "boletos": tipo("Boleto"), "pix": tipo("Pix"),
-                      "dinheiro": tipo("Dinheiro"), "pago": f["totais"]["pago"], "juros_multa": f["totais"]["juros_multa"],
+                      "dinheiro": tipo("Dinheiro"), "folha": tipo("Folha"), "pago": f["totais"]["pago"],
+                      "juros_multa": f["totais"]["juros_multa"],
                       "desconto": f["totais"]["desconto"], "quantidade": len(f["pagos"]),
                       "pagos_com_atraso": f["totais"]["pagos_com_atraso"]})
     return saida
@@ -137,11 +138,14 @@ def montar(mes: date, pode: Callable[[str], bool], hoje: date | None = None) -> 
     pix = ctx.repositorio_pix.listar()
     if pode("gastos"):
         from .caixa.servico import saidas_para_gastos
+        from .employees.overview import for_spending
 
         caixa = _parte("saídas do caixa", saidas_para_gastos)
         caixa = caixa if isinstance(caixa, list) else []
-        saida["contas"] = _parte("contas", _contas, boletos, pix, caixa, mes, hoje)
-        saida["historico"] = _parte("histórico", _historico, boletos, pix, caixa, mes, hoje)
+        folha = _parte("folha de pagamento", for_spending)
+        folha = folha if isinstance(folha, list) else []
+        saida["contas"] = _parte("contas", _contas, boletos, pix, caixa, folha, mes, hoje)
+        saida["historico"] = _parte("histórico", _historico, boletos, pix, caixa, folha, mes, hoje)
     previsao = servicos.previsao_saidas(boletos, pix, hoje, semanas=5)
     saida["previsao"] = {"em_atraso": {k: previsao["em_atraso"][k] for k in ("total", "quantidade")},
                          **{k: previsao["totais"][k] for k in ("7_dias", "30_dias")}}
@@ -183,11 +187,12 @@ def gerar_xlsx(r: dict) -> bytes:
     contas = r.get("contas") or {}
     if contas and "erro" not in contas:
         linhas += [
-            ("Pago no mês (boletos, Pix e dinheiro)", contas["pago"], f"{contas['quantidade_pagos']} pagamento(s)", True),
+            ("Pago no mês (boletos, Pix, dinheiro e folha)", contas["pago"], f"{contas['quantidade_pagos']} pagamento(s)", True),
             ("  · Boletos", contas["por_tipo"]["Boleto"]["valor"], f"{contas['por_tipo']['Boleto']['quantidade']} pago(s)", True),
             ("  · Pix", contas["por_tipo"]["Pix"]["valor"], f"{contas['por_tipo']['Pix']['quantidade']} pago(s)", True),
             ("  · Dinheiro (caixa)", contas["por_tipo"]["Dinheiro"]["valor"],
              f"{contas['por_tipo']['Dinheiro']['quantidade']} saída(s)", True),
+            ("  · Folha de pagamento", contas["por_tipo"]["Folha"]["valor"], "holerites pagos, somados", True),
             ("Juros e multas pagos", contas["juros_multa"], f"{contas['pagos_com_atraso']} pago(s) com atraso", True),
             ("Descontos", contas["desconto"], "", True),
             ("Vence no mês (total)", contas["vencimento"]["total"], f"{contas['vencimento']['quantidade']} lançamento(s)", True),
@@ -243,14 +248,14 @@ def gerar_xlsx(r: dict) -> bytes:
     if r.get("historico") and "erro" not in r["historico"]:
         wh = wb.create_sheet("Últimos 12 meses")
         _titulo(wh, "Pagamentos dos últimos 12 meses", "Pela data de pagamento")
-        _cabecalho(wh, 4, [("Mês", 20), ("Boletos", 16), ("Pix", 16), ("Dinheiro", 16), ("Total pago", 16),
+        _cabecalho(wh, 4, [("Mês", 20), ("Boletos", 16), ("Pix", 16), ("Dinheiro", 16), ("Folha", 16), ("Total pago", 16),
                            ("Juros/multa", 15), ("Descontos", 14), ("Pagamentos", 12), ("Com atraso", 12)])
         for n, h in enumerate(r["historico"], start=5):
-            valores = [h["titulo"], h["boletos"], h["pix"], h["dinheiro"], h["pago"], h["juros_multa"], h["desconto"],
+            valores = [h["titulo"], h["boletos"], h["pix"], h["dinheiro"], h["folha"], h["pago"], h["juros_multa"], h["desconto"],
                        h["quantidade"], h["pagos_com_atraso"]]
             for coluna, valor in enumerate(valores, start=1):
                 celula = wh.cell(row=n, column=coluna, value=valor)
-                if 2 <= coluna <= 7:
+                if 2 <= coluna <= 8:
                     celula.number_format = MOEDA
     saida = io.BytesIO()
     wb.save(saida)

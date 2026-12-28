@@ -1,0 +1,437 @@
+"""Holerites: a leitura para conferência, a gravação em lote, o pagamento, o comprovante e a lista da tela.
+
+* Ler o arquivo não guarda nada na lista: a pessoa confere cada holerite, corrige o que precisar e só então guarda.
+* O mesmo holerite (pessoa, tipo, mês e parcela) não entra duas vezes sem a pessoa escolher: não guardar, substituir o
+  antigo ou guardar os dois. Ao substituir, o pagamento e o comprovante do antigo são mantidos.
+* Funcionário que ainda não está no cadastro é criado com os dados do holerite. Num cadastro que já existe, só os campos
+  vazios são completados; o salário só muda se a pessoa pedir.
+* Nada vira Pago sozinho: a pessoa diz se já pagou ou quando vai pagar.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import date, timedelta
+from pathlib import Path
+
+from .. import contexto as ctx
+from ..arquivos import RepositorioArquivos
+from ..boleto.texto import cnpj_valido
+from . import labor_rules as rules
+from . import payslip_reader, registry, vacation
+from .base import EmployeeError, add, as_day, center, change, get, lock, month_name, remove, rows, text, valid_month, write
+from .models import INSTALLMENTS, OVERTIME, PAID, PAYMENT, PAYSLIP_TYPES, PENDING, THIRTEENTH, VACATION
+from .payslip_reader import name_parts, plain
+
+SHEET = "holerites"
+AMOUNTS = ("proventos", "descontos", "salario_base", "inss", "irrf", "fgts")
+MAX_AMOUNT = 10_000_000
+RE_OVERTIME = re.compile(r"\bh(?:ora|r|s|e)?s?\.?\s*(?:extra|ext\b|e\b)|\bextras?\s*\d{2,3}\s*%|\bhe\b")
+RE_REST_SHARE = re.compile(r"\bd\.?s\.?r\b|\br\.?s\.?r\b|repouso|descanso")
+
+
+# --------------------------------------------------------------------------- itens do holerite (guardados como texto)
+
+
+def items_to_text(items: list[dict] | None) -> str:
+    def cell(value) -> str:
+        return f"{value:.2f}" if isinstance(value, (int, float)) else text(value, 80).replace("|", "/")
+
+    return "\n".join(" | ".join(cell(item.get(key)) for key in ("descricao", "referencia", "vencimento", "desconto"))
+                     for item in items or [] if text(item.get("descricao")))
+
+
+def items_from_text(stored: str | None) -> list[dict]:
+    items = []
+    for line in (stored or "").splitlines():
+        cells = [cell.strip() for cell in line.split("|")] + [""] * 4
+        amounts = [float(cell) if re.fullmatch(r"-?\d+(?:\.\d+)?", cell) else None for cell in cells[2:4]]
+        items.append({"descricao": cells[0], "referencia": cells[1], "vencimento": amounts[0], "desconto": amounts[1]})
+    return items
+
+
+def overtime_paid(payslip: dict) -> tuple[float, float]:
+    """Quanto este holerite pagou de horas extras e do descanso sobre elas (sem descontos)."""
+    items = payslip.get("itens") if isinstance(payslip.get("itens"), list) else items_from_text(payslip.get("itens"))
+    hours = share = 0.0
+    for item in items:
+        name = plain(item["descricao"])
+        if RE_REST_SHARE.search(name):
+            share += item["vencimento"] or 0
+        elif RE_OVERTIME.search(name):
+            hours += item["vencimento"] or 0
+    if payslip.get("tipo") == OVERTIME and not hours:  # holerite só de horas, sem os itens
+        hours = (payslip.get("proventos") or payslip.get("valor") or 0) - share
+    return rules.money(hours), rules.money(share)
+
+
+# --------------------------------------------------------------------------- lista
+
+
+def key(payslip: dict) -> tuple:
+    """O que faz dois holerites serem o mesmo."""
+    return payslip.get("funcionario_id"), payslip.get("tipo"), payslip.get("competencia"), payslip.get("parcela") or ""
+
+
+def public(payslip: dict) -> dict:
+    due = as_day(payslip.get("vencimento"))
+    return {**payslip, "itens": items_from_text(payslip.get("itens")), "mes_nome": month_name(payslip.get("competencia") or ""),
+            "atrasado": payslip.get("status") == PENDING and due is not None and due < date.today(),
+            "tem_arquivo": bool(payslip.get("arquivo")), "tem_comprovante": bool(payslip.get("comprovante"))}
+
+
+def summary(payslip: dict) -> dict:
+    """O holerite já guardado, em poucas palavras, para avisar que o novo é repetido."""
+    return {"id": payslip["id"], "valor": payslip.get("valor"), "status": payslip.get("status"),
+            "data_lancamento": payslip.get("data_lancamento"), "tem_comprovante": bool(payslip.get("comprovante"))}
+
+
+def same_as(payslip: dict, stored: list[dict] | None = None, ignore: int | None = None) -> dict | None:
+    return next((p for p in (rows(SHEET) if stored is None else stored) if p["id"] != ignore and key(p) == key(payslip)), None)
+
+
+def without_payslip(month: str) -> list[dict]:
+    """Quem trabalhou no mês e ainda não tem o holerite de pagamento dele."""
+    first, last = rules.month_bounds(month)
+    have = {p["funcionario_id"] for p in rows(SHEET) if p["competencia"] == month and p["tipo"] == PAYMENT}
+    return [{"id": e["id"], "nome": e["nome"]} for e in registry.employees()
+            if e["id"] not in have and registry.worked_in(e, first, last)]
+
+
+def search(month: str = "", year: str = "", kind: str = "", employee_id: int | None = None, status: str = "", q: str = "") -> dict:
+    """Os holerites do filtro, do mais novo para o mais antigo, com os totais."""
+    wanted = plain(q)
+    matches = []
+    for payslip in rows(SHEET):
+        if ((month and payslip["competencia"] != month) or (year and not (payslip["competencia"] or "").startswith(year))
+                or (status and payslip["status"] != status) or (employee_id and payslip["funcionario_id"] != employee_id)):
+            continue
+        if wanted and wanted not in plain(" ".join(str(payslip.get(k) or "") for k in ("funcionario", "tipo", "parcela", "observacoes"))):
+            continue
+        matches.append(public(payslip))
+    matches.sort(key=lambda p: plain(p["funcionario"]))
+    matches.sort(key=lambda p: p["competencia"] or "", reverse=True)
+    found = [p for p in matches if not kind or p["tipo"] == kind]
+
+    def total(condition=lambda p: True, among: list[dict] = found) -> dict:
+        chosen = [p for p in among if condition(p)]
+        return {"quantidade": len(chosen), "valor": rules.money(sum(p["valor"] or 0 for p in chosen))}
+
+    return {"holerites": found, "total": total(), "pagos": total(lambda p: p["status"] == PAID),
+            "a_pagar": total(lambda p: p["status"] == PENDING), "atrasados": total(lambda p: p["atrasado"]),
+            # todos os tipos do período, mesmo com um deles escolhido: a tela mostra a quantidade de cada um
+            "por_tipo": [{"tipo": t, **total(lambda p, t=t: p["tipo"] == t, matches)} for t in PAYSLIP_TYPES
+                         if any(p["tipo"] == t for p in matches)],
+            "sem_holerite": without_payslip(month) if month and not (kind or status or q or employee_id) else [],
+            "meses": sorted({p["competencia"] for p in rows(SHEET) if p["competencia"]}, reverse=True)}
+
+
+# --------------------------------------------------------------------------- ler o arquivo, para conferir
+
+
+def _same_person(one: str, other: str) -> bool:
+    """Se os dois nomes podem ser da mesma pessoa: o mesmo primeiro nome e, quando os dois têm, um sobrenome em comum."""
+    (first, surnames), (second, others) = name_parts(one), name_parts(other)
+    return first == second and (not surnames or not others or bool(surnames & others))
+
+
+def _notes(fields: dict, employee: dict | None, people: list[dict]) -> list[str]:
+    """O que merece atenção na conferência."""
+    notes = []
+    if employee and fields["nome"] and not _same_person(employee["nome"], fields["nome"]):
+        # um CPF digitado no cadastro errado mandaria o holerite para a pasta de outra pessoa
+        notes.append(f"Este holerite está no nome de {fields['nome']}, mas o CPF é o do cadastro de {employee['nome']}. "
+                     "Confira de quem ele é antes de guardar.")
+    if employee is None and fields["nome"] and any(plain(e["nome"]) == plain(fields["nome"]) for e in people):
+        notes.append("Já há alguém com este nome no cadastro. Escolha a pessoa na lista ou, se for outra, cadastre como nova.")
+    if not (fields["nome"] or fields["cpf"]) and fields["valor"] is None:
+        notes.append("Não reconheci um holerite aqui. Veja se é o arquivo certo e preencha os dados, ou não guarde.")
+    if fields["pessoas"] > 1:
+        notes.append("Esta parte da folha tem mais de um CPF. Confira de quem é o holerite e se o arquivo mostra uma pessoa só.")
+    income, discounts, net = fields["proventos"], fields["descontos"], fields["valor"]
+    if None not in (income, net) and abs(income - (discounts or 0) - net) >= 0.01:
+        notes.append("Os vencimentos menos os descontos não dão o valor líquido. Confira os valores com o arquivo.")
+    if employee and employee.get("salario") and fields["salario_base"] and abs(employee["salario"] - fields["salario_base"]) >= 0.01:
+        notes.append("O salário base deste holerite é diferente do que está no cadastro.")
+    return notes
+
+
+def read_file(data: bytes, name: str, on_progress=None) -> dict:
+    """Lê o arquivo e separa um holerite por pessoa. Os arquivos ficam guardados à espera da conferência."""
+    try:
+        drafts = payslip_reader.read(data, on_progress)
+        files = payslip_reader.split(data, drafts)
+    except payslip_reader.PayslipError as exc:
+        raise EmployeeError(422, "leitura_falhou", str(exc)) from exc
+    people, stored, found = rows(registry.SHEET), rows(SHEET), []
+    for draft, content in zip(drafts, files, strict=True):
+        fields = draft.data
+        if fields["empregador_cnpj"] and not cnpj_valido(fields["empregador_cnpj"]):
+            fields["empregador_cnpj"] = ""  # um número lido errado numa foto não pode travar o cadastro
+        part = fields["nome"] or f"página {draft.pages[0] + 1}"
+        file_name = name if len(drafts) == 1 else f"{Path(name).stem} - {part}.pdf"
+        meta = ctx.holerites.salvar(content, file_name)
+        employee, how = registry.find(fields["cpf"], fields["nome"], fields["codigo"], people)
+        fields["funcionario_id"] = employee["id"] if employee else None
+        repeated = same_as(fields, stored) if employee else None
+        found.append({**fields, "rascunho": meta["id"], "arquivo_nome": meta["nome"], "arquivo_tipo": meta["tipo"],
+                      "paginas": [n + 1 for n in sorted(draft.pages)], "achado_por": how, "avisos": _notes(fields, employee, people),
+                      "repetido": summary(repeated) if repeated else None})
+    return {"arquivo": name, "holerites": found}
+
+
+# --------------------------------------------------------------------------- guardar os holerites conferidos
+
+
+def _file_of(draft_id: str, in_use: set[str]) -> dict:
+    meta = ctx.holerites.meta(draft_id or "")
+    if meta is None:
+        raise EmployeeError(422, "arquivo_expirou", "O arquivo deste holerite não está mais aqui. Envie de novo.")
+    if draft_id in in_use:
+        raise EmployeeError(409, "ja_guardado", "Este holerite já foi guardado.")
+    return {"arquivo": ctx.holerites.caminho_relativo(draft_id), "arquivo_nome": meta["nome"]}
+
+
+def payment_of(data: dict) -> dict:
+    """Situação e datas: já pagou (e quando) ou vai pagar (e quando, se souber)."""
+    day = as_day(data.get("data"))
+    if not data.get("pago"):
+        return {"status": PENDING, "vencimento": day, "data_pagamento": None}
+    if day is None:
+        raise EmployeeError(422, "sem_data", "Informe o dia em que foi pago.")
+    if day > date.today():
+        raise EmployeeError(422, "data_futura", "O dia do pagamento ainda não chegou. Marque como “vou pagar”.")
+    return {"status": PAID, "vencimento": day, "data_pagamento": day}
+
+
+def clean(data: dict) -> dict:
+    """Os campos do holerite conferidos (só os que vieram)."""
+    fields: dict = {}
+    if "competencia" in data:
+        fields["competencia"] = valid_month(data["competencia"])
+        if not fields["competencia"] or fields["competencia"] > f"{date.today() + timedelta(days=120):%Y-%m}":
+            raise EmployeeError(422, "mes_invalido", "Informe o mês a que o holerite se refere.")
+    if "tipo" in data:
+        fields["tipo"] = data["tipo"]
+        if data["tipo"] not in PAYSLIP_TYPES:
+            raise EmployeeError(422, "tipo_invalido", "Escolha o tipo do holerite.")
+    if "parcela" in data or "tipo" in data:
+        installment = data.get("parcela") or ""
+        if installment and installment not in INSTALLMENTS:
+            raise EmployeeError(422, "parcela_invalida", "Escolha a parcela do 13º.")
+        fields["parcela"] = installment if data.get("tipo", THIRTEENTH) == THIRTEENTH else ""
+    if "valor" in data:
+        if data["valor"] is None or not 0 <= data["valor"] <= MAX_AMOUNT:
+            raise EmployeeError(422, "valor_invalido", "Informe o valor líquido do holerite.")
+        fields["valor"] = rules.money(data["valor"])
+    for name in AMOUNTS:
+        if name in data:
+            if data[name] is not None and not 0 <= data[name] <= MAX_AMOUNT:
+                raise EmployeeError(422, "valor_invalido", "Confira os valores do holerite.")
+            fields[name] = data[name]
+    if "observacoes" in data:
+        fields["observacoes"] = text(data["observacoes"], 500)
+    if "itens" in data:
+        fields["itens"] = items_to_text(data["itens"])
+    return fields
+
+
+def _new_person(data: dict) -> dict:
+    """O cadastro de quem apareceu pela primeira vez, com o que veio no holerite."""
+    allowed = ("nome", "cpf", "codigo", "cargo", "departamento", "empregador", "empregador_cnpj", "admissao")
+    return registry.clean({name: data[name] for name in allowed if data.get(name) not in (None, "")})
+
+
+def _completed(employee: dict, item: dict) -> dict:
+    """O que o holerite acrescenta a um cadastro que já existe: só campos vazios, e o salário novo se a pessoa pediu."""
+    seen = item.get("lido") or {}
+    names = ("cpf", "codigo", "cargo", "departamento", "empregador", "empregador_cnpj", "admissao")
+    new = {name: seen[name] for name in names if seen.get(name) and not employee.get(name)}
+    if item.get("salario_base") and (item.get("atualizar_salario") or not employee.get("salario")):
+        new["salario"] = item["salario_base"]
+    try:
+        return registry.clean(new, employee) if new else {}
+    except EmployeeError:  # ex.: o CPF lido já é de outra pessoa. O holerite é guardado; o cadastro fica como estava
+        return {}
+
+
+def save_batch(items: list[dict], discarded: list[str], user: str) -> dict:
+    """Guarda os holerites conferidos. Se alguma linha tiver problema, nada é gravado e a resposta diz qual e por quê."""
+    with lock:
+        people, stored = registry.by_id(), rows(SHEET)
+        in_use = {RepositorioArquivos.id_de_caminho(p.get("arquivo")) for p in stored}
+        ready, problems, new_people, seen, planned = [], [], {}, {}, {}
+        for index, item in enumerate(items):
+            try:
+                file = _file_of(item.get("rascunho"), in_use)
+                employee = people.get(item.get("funcionario_id"))
+                person_key = None
+                if employee is None:
+                    data = item.get("novo") or {}
+                    person_key = re.sub(r"\D", "", data.get("cpf") or "") or plain(data.get("nome"))
+                    if item.get("funcionario_id") or not person_key:
+                        raise EmployeeError(422, "sem_funcionario", "Escolha de quem é este holerite.")
+                    if person_key not in new_people:
+                        new_people[person_key] = _new_person(data)
+                    employee = {"id": None, **new_people[person_key]}
+                who = person_key or employee["id"]
+                fields = {**clean({name: item.get(name) for name in ("competencia", "tipo", "parcela", "valor", *AMOUNTS,
+                                                                    "observacoes", "itens")}), **payment_of(item), **file}
+                holiday = None
+                if fields["tipo"] == VACATION and item.get("ferias"):
+                    entries = [*(vacation.entries_of(employee["id"]) if employee["id"] else []), *planned.get(who, [])]
+                    same = next((v for v in entries if as_day(v["data_inicio"]) == as_day(item["ferias"].get("data_inicio"))), None)
+                    # férias que já estavam marcadas: só liga o holerite a elas
+                    holiday = (same, None) if same else (None, vacation.prepare(item["ferias"], employee, entries)[0])
+                identity = (who, fields["tipo"], fields["competencia"], fields["parcela"])
+                replaces = None
+                if item.get("substitui"):
+                    replaces = next((p for p in stored if p["id"] == item["substitui"]), None)
+                    if replaces is None or key(replaces) != key({**fields, "funcionario_id": employee["id"]}):
+                        raise EmployeeError(409, "mudou", "O holerite que seria substituído mudou. Escolha de novo.")
+                elif not item.get("confirmado"):
+                    if identity in seen:
+                        raise EmployeeError(409, "repetido_na_lista", f"É igual ao holerite da linha {seen[identity] + 1}: mesma "
+                                            "pessoa, tipo e mês.")
+                    repeated = same_as({**fields, "funcionario_id": employee["id"]}, stored) if employee["id"] else None
+                    if repeated:
+                        raise EmployeeError(409, "repetido", "Já há um holerite guardado desta pessoa, com o mesmo tipo e mês.",
+                                            repetido=summary(repeated))
+                seen.setdefault(identity, index)
+                in_use.add(item["rascunho"])
+                if holiday and holiday[1]:
+                    planned.setdefault(who, []).append({**holiday[1], "id": f"linha {index}"})
+                ready.append({"item": item, "fields": fields, "employee": employee, "new": person_key, "replaces": replaces,
+                              "vacation": holiday})
+            except EmployeeError as exc:
+                problems.append({"indice": index, "codigo": exc.codigo, "mensagem": str(exc), **exc.extra})
+        if problems:
+            raise EmployeeError(422, "conferir_linhas", "Confira os holerites marcados. Nada foi guardado ainda.", linhas=problems)
+        if not ready:
+            raise EmployeeError(422, "nada_para_guardar", "Escolha pelo menos um holerite para guardar.")
+        saved = _write_ready(ready, new_people, people, user)
+    forget_drafts(discarded)
+    return {"guardados": [public(p) for p in saved], "novos_funcionarios": len(new_people),
+            "substituidos": sum(1 for r in ready if r["replaces"])}
+
+
+def _write_ready(ready: list[dict], new_people: dict, people: dict[int, dict], user: str) -> list[dict]:
+    newest_first = sorted(ready, key=lambda r: r["fields"]["competencia"], reverse=True)
+    for entry in newest_first:  # quem é novo entra com o salário do holerite mais recente
+        if entry["new"] and entry["item"].get("salario_base"):
+            new_people[entry["new"]].setdefault("salario", entry["item"]["salario_base"])
+    created = dict(zip(new_people, write([add(registry.SHEET, data) for data in new_people.values()], user), strict=True))
+    operations, updates = [], {}
+    for entry in newest_first:
+        employee = created.get(entry["new"]) or people[entry["employee"]["id"]]
+        entry["employee"] = employee
+        if employee["id"] not in people:
+            continue
+        update = updates.setdefault(employee["id"], {"fields": {}, "since": None})
+        new = _completed({**employee, **update["fields"]}, entry["item"])
+        if "salario" in update["fields"]:
+            new.pop("salario", None)  # já veio de um holerite mais novo
+        elif "salario" in new:
+            update["since"] = rules.month_bounds(entry["fields"]["competencia"])[0]
+        update["fields"].update(new)
+    for entry in ready:
+        employee, fields, old = entry["employee"], entry["fields"], entry["replaces"]
+        fields.update(funcionario_id=employee["id"], funcionario=employee["nome"], centro_custo=employee.get("centro_custo") or center())
+        if old is None:
+            operations.append(add(SHEET, fields))
+            continue
+        if old["status"] == PAID:  # o pagamento já feito não se perde com o holerite corrigido
+            fields = {k: v for k, v in fields.items() if k not in ("status", "vencimento", "data_pagamento")}
+        operations.append(change(SHEET, old["id"], fields))
+    for id_, update in updates.items():
+        if not update["fields"]:
+            continue
+        operations.append(change(registry.SHEET, id_, update["fields"]))
+        operations += registry.hours_again({**people[id_], **update["fields"]}, update["since"])
+    saved = write(operations, user)[:len(ready)]
+    links = []
+    for entry, payslip in zip(ready, saved, strict=True):
+        if entry["vacation"]:
+            same, fields = entry["vacation"]
+            entries = vacation.entries_of(entry["employee"]["id"])
+            links += [change(vacation.SHEET, same["id"], {"holerite_id": payslip["id"]})] if same else \
+                vacation.operations({**fields, "holerite_id": payslip["id"]}, entry["employee"], entries)
+    write(links, user)
+    return saved
+
+
+def forget_drafts(draft_ids: list[str]) -> int:
+    """Apaga na hora os arquivos que a pessoa decidiu não guardar (os que já viraram holerite ficam)."""
+    in_use = {RepositorioArquivos.id_de_caminho(p.get(name)) for p in rows(SHEET) for name in ("arquivo", "comprovante")}
+    gone = [draft for draft in draft_ids if draft not in in_use and ctx.holerites.meta(draft)]
+    for draft in gone:
+        ctx.holerites.remover(draft)
+    return len(gone)
+
+
+# --------------------------------------------------------------------------- alterar, pagar e excluir
+
+
+def update(id_: int, data: dict, user: str) -> dict:
+    with lock:
+        current = get(id_, SHEET)
+        fields = clean(data)
+        if data.get("funcionario_id") and data["funcionario_id"] != current["funcionario_id"]:
+            employee = get(data["funcionario_id"], registry.SHEET)
+            fields.update(funcionario_id=employee["id"], funcionario=employee["nome"], centro_custo=employee.get("centro_custo") or center())
+        if "centro_custo" in data:
+            fields["centro_custo"] = center(data["centro_custo"])
+        if "pago" in data:
+            fields.update(payment_of(data))
+        after = {**current, **fields}
+        repeated = same_as(after, ignore=id_) if key(after) != key(current) else None
+        if repeated and not data.get("confirmado"):
+            raise EmployeeError(409, "repetido", "Já há um holerite desta pessoa com o mesmo tipo e mês.", repetido=summary(repeated))
+        fields = {name: value for name, value in fields.items() if value != current.get(name)}
+        return public(write([change(SHEET, id_, fields)], user)[0] if fields else current)
+
+
+def pay(ids: list[int], day: date, user: str) -> dict:
+    """Marca como pagos os que ainda estão pendentes."""
+    if day > date.today():
+        raise EmployeeError(422, "data_futura", "O dia do pagamento ainda não chegou.")
+    with lock:
+        chosen = [get(id_, SHEET) for id_ in dict.fromkeys(ids)]
+        pending = [p for p in chosen if p["status"] == PENDING]
+        write([change(SHEET, p["id"], {"status": PAID, "data_pagamento": day, "vencimento": as_day(p.get("vencimento")) or day})
+               for p in pending], user)
+        return {"pagos": len(pending), "ja_estavam_pagos": len(chosen) - len(pending),
+                "valor": rules.money(sum(p["valor"] or 0 for p in pending))}
+
+
+def delete(id_: int, user: str) -> dict:
+    """Exclui o holerite. As férias ligadas a ele continuam marcadas; o arquivo é apagado na próxima limpeza."""
+    with lock:
+        get(id_, SHEET)
+        linked = [change(vacation.SHEET, v["id"], {"holerite_id": None}) for v in rows(vacation.SHEET) if v.get("holerite_id") == id_]
+        return write([remove(SHEET, id_), *linked], user)[0]
+
+
+def attach(id_: int, content: bytes, name: str, user: str) -> dict:
+    """Comprovante do pagamento (Pix ou depósito) ou o holerite assinado: um dos dois prova que foi pago (CLT, art. 464)."""
+    with lock:
+        get(id_, SHEET)
+        meta = ctx.holerites.salvar(content, name or "comprovante")
+        return public(write([change(SHEET, id_, {"comprovante": ctx.holerites.caminho_relativo(meta["id"]),
+                                                "comprovante_nome": meta["nome"]})], user)[0])
+
+
+def detach(id_: int, user: str) -> dict:
+    with lock:
+        get(id_, SHEET)
+        return public(write([change(SHEET, id_, {"comprovante": "", "comprovante_nome": ""})], user)[0])
+
+
+def file_of(id_: int, field: str) -> tuple[Path, str, str]:
+    """O holerite (``arquivo``) ou o ``comprovante`` para abrir: caminho, tipo e nome."""
+    payslip = get(id_, SHEET)
+    found = ctx.holerites.visualizacao(RepositorioArquivos.id_de_caminho(payslip.get(field)) or "")
+    if found is None:
+        raise EmployeeError(404, "arquivo_nao_encontrado", "Este holerite não tem comprovante." if field == "comprovante"
+                            else "O arquivo deste holerite não foi encontrado.")
+    return found

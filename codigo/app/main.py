@@ -7,6 +7,7 @@ import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -22,12 +23,13 @@ from .contexto import (  # noqa: F401 - reexportados para os testes e scripts
     administrador, arquivos, fila, importacoes, notificacoes, planilha, repositorio, repositorio_pix, tarefas,
 )
 from .contexto import link_notificacao as _link_notificacao  # noqa: F401
+from .employees.base import EmployeeError
 from .planilha import PlanilhaBloqueadaError, RegistroNaoEncontrado
 from .rede import GerenciadorRede
 from .rotas import (
     administracao, backup, boletos, busca_comprovantes, caixa as rotas_caixa, comprovantes, diesel as rotas_diesel,
-    empresas as rotas_empresas, entrada, gastos, leitura, transferencias as rotas_transferencias,
-    notificacoes as rotas_notificacoes, pix, relatorios, saude, sistema, usuarios,
+    employees as rotas_funcionarios, empresas as rotas_empresas, entrada, gastos, leitura,
+    transferencias as rotas_transferencias, notificacoes as rotas_notificacoes, pix, relatorios, saude, sistema, usuarios,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -71,6 +73,9 @@ def _limpar_temporarios() -> None:
         removidos = contexto.arquivos.limpar_nao_referenciados({i for i in referenciados if i}, config.DIAS_MANTER_ARQUIVOS_NAO_LANCADOS)
         if removidos:
             log.info("%d arquivo(s) temporário(s) removido(s)", removidos)
+        holerites = {RepositorioArquivos.id_de_caminho(registro.get(campo))
+                     for registro in contexto.funcionarios.listar("holerites") for campo in ("arquivo", "comprovante")}
+        contexto.holerites.limpar_nao_referenciados(holerites, config.DIAS_MANTER_ARQUIVOS_NAO_LANCADOS)
         contexto.importacoes.limpar()
     except Exception:
         log.exception("Falha na limpeza de arquivos temporários")
@@ -163,6 +168,10 @@ async def lifespan(_app: FastAPI):
         contexto.transferencias.garantir()  # banco das transferências de clientes + planilha transferencias.xlsx
     except Exception:
         log.exception("Falha ao preparar o banco de dados das transferências")
+    try:
+        contexto.funcionarios.garantir()  # banco dos funcionários (cadastro, holerites, férias e horas) + funcionarios.xlsx
+    except Exception:
+        log.exception("Falha ao preparar o banco de dados dos funcionários")
     _limpar_temporarios()
     try:
         if contexto.caixa_entrada.concluir_ja_lancados():
@@ -182,6 +191,7 @@ async def lifespan(_app: FastAPI):
     contexto.empresas.iniciar_sincronizacao()
     contexto.diesel.iniciar_sincronizacao()
     contexto.transferencias.iniciar_sincronizacao()
+    contexto.funcionarios.iniciar_sincronizacao()
     if config.NOTIFICACOES_AUTOMATICAS:
         contexto.empresas_entrada.iniciar_agendador()  # bot de notas fiscais e envio do fechamento
         contexto.caixa_bot.iniciar_agendador()  # bot do caixa (cupons de gastos em dinheiro)
@@ -205,6 +215,7 @@ async def lifespan(_app: FastAPI):
     contexto.empresas.parar()
     contexto.diesel.parar()
     contexto.transferencias.parar()
+    contexto.funcionarios.parar()
     contexto.backup.parar()
     contexto.fila.parar()
     if hasattr(contexto.planilha, "parar"):
@@ -252,9 +263,15 @@ async def _nao_encontrado(request: Request, _exc: RegistroNaoEncontrado):
     return JSONResponse(status_code=404, content={"detail": {"codigo": "nao_encontrado", "mensagem": mensagem}})
 
 
+@app.exception_handler(EmployeeError)
+async def _erro_dos_funcionarios(_request: Request, exc: EmployeeError):
+    detalhe = {"codigo": exc.codigo, "mensagem": str(exc), **exc.extra}
+    return JSONResponse(status_code=exc.status, content=jsonable_encoder({"detail": detalhe}))
+
+
 for modulo in (sistema, saude, usuarios, backup, entrada, leitura, boletos, pix, busca_comprovantes, comprovantes, gastos,
-               rotas_empresas, rotas_caixa, rotas_diesel, rotas_transferencias, relatorios, administracao,
-               rotas_notificacoes):
+               rotas_empresas, rotas_caixa, rotas_diesel, rotas_transferencias, rotas_funcionarios, relatorios,
+               administracao, rotas_notificacoes):
     app.include_router(modulo.router)
 
 if config.WEB_DIR.exists():

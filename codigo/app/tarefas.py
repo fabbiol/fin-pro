@@ -44,6 +44,7 @@ class Tarefa:
     paginas: int = 0
     resultado: dict | None = None
     erro: dict | None = None
+    restrita: bool = False  # só a própria tela acompanha (ex.: holerites): a rota geral das leituras não mostra
     criada_em: float = field(default_factory=time.time)
     atualizada_em: float = field(default_factory=time.time)
 
@@ -80,9 +81,9 @@ class GerenciadorTarefas:
         self._lock = threading.Lock()
         self._validade = validade_segundos
 
-    def criar(self, nome: str, funcao: Callable[[Callable[..., None]], dict]) -> Tarefa:
+    def criar(self, nome: str, funcao: Callable[[Callable[..., None]], dict], restrita: bool = False) -> Tarefa:
         """``funcao(ao_progresso)`` executa a leitura e devolve o resultado."""
-        tarefa = Tarefa(uuid.uuid4().hex, nome)
+        tarefa = Tarefa(uuid.uuid4().hex, nome, restrita=restrita)
         with self._lock:
             self._limpar()
             self._tarefas[tarefa.id] = tarefa

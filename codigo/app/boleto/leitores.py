@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import logging
+import threading
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -16,6 +17,7 @@ from .texto import Segmento, agrupar_linhas, corrigir_ligaduras
 log = logging.getLogger(__name__)
 
 LADO_MAXIMO_IMAGEM = 3200
+PDFIUM_LOCK = threading.RLock()  # o PDFium não aceita duas leituras ao mesmo tempo, nem de arquivos diferentes
 
 try:
     import pillow_heif
@@ -127,11 +129,16 @@ class DocumentoPDF:
     def __init__(self, dados: bytes):
         import pypdfium2 as pdfium
 
-        self._documento = pdfium.PdfDocument(dados)
-        self.total = len(self._documento)
+        with PDFIUM_LOCK:
+            self._documento = pdfium.PdfDocument(dados)
+            self.total = len(self._documento)
         self._fechado = False
 
     def _ler_pagina(self, indice: int, escala_maxima: float, lado_render: int) -> PaginaLida:
+        with PDFIUM_LOCK:
+            return self._ler_pagina_sozinho(indice, escala_maxima, lado_render)
+
+    def _ler_pagina_sozinho(self, indice: int, escala_maxima: float, lado_render: int) -> PaginaLida:
         pagina = self._documento[indice]
         try:
             largura, altura = pagina.get_size()
@@ -158,7 +165,8 @@ class DocumentoPDF:
     def fechar(self) -> None:
         if not self._fechado:
             self._fechado = True
-            self._documento.close()
+            with PDFIUM_LOCK:
+                self._documento.close()
 
 
 def ler_pdf(dados: bytes, max_paginas: int = 30, escala_maxima: float = 3.0, lado_render: int = 3000) -> tuple[list[PaginaLida], int]:

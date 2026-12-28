@@ -82,7 +82,8 @@ def permissao_da_rota(metodo: str, caminho: str) -> str | None:
         return None
     telas = (("/api/gastos", "gastos"), ("/api/relatorios", "gastos"), ("/api/empresas", "empresas"),
              ("/api/notas", "empresas"), ("/api/cheques", "empresas"), ("/api/recebimentos", "empresas"),
-             ("/api/caixa", "caixa"), ("/api/diesel", "diesel"), ("/api/transferencias", "transferencias"))
+             ("/api/caixa", "caixa"), ("/api/diesel", "diesel"), ("/api/transferencias", "transferencias"),
+             ("/api/funcionarios", "funcionarios"))
     for prefixo, permissao in telas:  # essas telas são restritas para ver e para mexer
         if caminho.startswith(prefixo):
             return permissao

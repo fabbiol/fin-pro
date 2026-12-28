@@ -11,6 +11,7 @@ import * as caixa from "./views/caixa/index.js";
 import * as comprovantes from "./views/comprovantes.js";
 import * as diesel from "./views/diesel/index.js";
 import * as empresas from "./views/empresas/index.js";
+import * as funcionarios from "./views/employees/index.js";
 import * as gastos from "./views/gastos.js";
 import * as importar from "./views/importar.js";
 import * as notificacoes from "./views/notificacoes.js";
@@ -25,17 +26,18 @@ const ROTAS = {
   pix: { titulo: "Pagamentos Pix", subtitulo: "Lance Pix por chave, Copia e Cola ou QR code e acompanhe os pagamentos", view: pix },
   comprovantes: { titulo: "Comprovantes", subtitulo: "Ache o comprovante de boletos, Pix, cheques, recebimentos, caixa e notas fiscais", view: comprovantes },
   diesel: { titulo: "Diesel", subtitulo: "Compras no posto, abastecimentos de cada máquina, saldo e consumo", view: diesel },
-  gastos: { titulo: "Gastos", subtitulo: "Onde o dinheiro foi gasto: análise por centro de custo de boletos, Pix e caixa", view: gastos },
+  gastos: { titulo: "Gastos", subtitulo: "Onde o dinheiro foi gasto: análise por centro de custo de boletos, Pix, caixa e folha de pagamento", view: gastos },
   caixa: { titulo: "Caixa", subtitulo: "Dinheiro que entra e que sai: por dia, semana, mês ou ano, com os relatórios", view: caixa },
   empresas: { titulo: "Empresas", subtitulo: "Vendas a prazo: notas fiscais, cheques, recebimentos e o fechamento de cada cliente", view: empresas },
   transferencias: { titulo: "Transferências de clientes", subtitulo: "Notas pagas por Pix ou TED/DOC que a Operações manda. Confirme os Pix recebidos no Bradesco ou ligue o comprovante do pagamento", view: transferencias },
+  funcionarios: { titulo: "Funcionários", subtitulo: "Holerites, férias, 13º e horas extras de cada pessoa", view: funcionarios },
   notificacoes: { titulo: "Notificações", subtitulo: "Avisos de boletos e Pix a vencer no Windows, no Telegram e por e-mail", view: notificacoes },
   config: { titulo: "Configurações", subtitulo: "Aplicativo, usuários, backup, integrações e saúde do sistema", view: configuracoes },
 };
-const ORDEM_ROTAS = ["painel", "ler", "boletos", "pix", "comprovantes", "caixa", "diesel", "gastos", "empresas", "transferencias", "notificacoes", "config"];
+const ORDEM_ROTAS = ["painel", "ler", "boletos", "pix", "comprovantes", "caixa", "diesel", "gastos", "empresas", "transferencias", "funcionarios", "notificacoes", "config"];
 // Telas que só aparecem para quem tem a permissão (o resto todo mundo vê)
 const PERMISSAO_DA_ROTA = { ler: "lancar", gastos: "gastos", empresas: "empresas", caixa: "caixa", diesel: "diesel", notificacoes: "notificacoes",
-  transferencias: "transferencias", config: "config", importar: "config" };
+  transferencias: "transferencias", funcionarios: "funcionarios", config: "config", importar: "config" };
 
 function rotaLiberada(rota) {
   const permissao = PERMISSAO_DA_ROTA[rota];
@@ -449,6 +451,12 @@ function enviarParaLeitura(arquivos) {
   leitura.enfileirar(arquivos);
 }
 
+/** Arquivo solto ou colado: a tela aberta pode ficar com ele (ex.: Diesel lê o canhoto); se nenhuma quiser, vai para Ler boletos. */
+function entregarArquivos(arquivos) {
+  const soltos = new CustomEvent("arquivos:soltos", { detail: arquivos, cancelable: true });
+  if (arquivos.length && window.dispatchEvent(soltos)) enviarParaLeitura(arquivos);
+}
+
 function ligarEventosGlobais() {
   document.getElementById("btn-tema").addEventListener("click", () => {
     aplicarTema(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
@@ -475,17 +483,14 @@ function ligarEventosGlobais() {
     e.preventDefault();
     profundidade = 0;
     document.body.classList.remove("arrastando");
-    const arquivos = [...e.dataTransfer.files];
-    // a tela aberta pode ficar com o arquivo (ex.: Diesel lê o canhoto); se nenhuma quiser, vai para Ler boletos
-    const soltos = new CustomEvent("arquivos:soltos", { detail: arquivos, cancelable: true });
-    if (arquivos.length && window.dispatchEvent(soltos)) enviarParaLeitura(arquivos);
+    entregarArquivos([...e.dataTransfer.files]);
   });
 
   document.addEventListener("paste", (e) => {
     const arquivos = [...(e.clipboardData?.files || [])];
     if (arquivos.length) {
       e.preventDefault();
-      enviarParaLeitura(arquivos);
+      entregarArquivos(arquivos);
       return;
     }
     if (e.target.closest?.("input, textarea, select")) return;

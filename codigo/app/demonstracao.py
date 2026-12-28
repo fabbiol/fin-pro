@@ -119,7 +119,7 @@ def _fonte(tamanho: int):
         return ImageFont.load_default()
 
 
-def _arquivo_exemplo(titulo: str, linhas: list[tuple[str, str]], nome: str, cor: str = "#0d7a64") -> dict:
+def _arquivo_exemplo(titulo: str, linhas: list[tuple[str, str]], nome: str, cor: str = "#0d7a64", repositorio=None) -> dict:
     """Imagem de um comprovante de exemplo (só para a demonstração), guardada como os arquivos de verdade."""
     import io
 
@@ -141,12 +141,13 @@ def _arquivo_exemplo(titulo: str, linhas: list[tuple[str, str]], nome: str, cor:
     desenho.text((32, y + 26), "Documento de exemplo · Fin Pro (demonstração)", fill="#98a4ad", font=_fonte(16))
     saida = io.BytesIO()
     imagem.save(saida, "PNG")
-    meta = ctx.arquivos.salvar(saida.getvalue(), nome)
-    return {"id": meta["id"], "nome": meta["nome"], "caminho": ctx.arquivos.caminho_relativo(meta["id"]) or ""}
+    repositorio = repositorio or ctx.arquivos
+    meta = repositorio.salvar(saida.getvalue(), nome)
+    return {"id": meta["id"], "nome": meta["nome"], "caminho": repositorio.caminho_relativo(meta["id"]) or ""}
 
 
 def montar_dados(hoje: date | None = None, semente: int = 20260922) -> dict:
-    """Cria boletos, Pix, caixa, empresas, usuários e configurações de exemplo. Devolve o que foi criado."""
+    """Cria boletos, Pix, caixa, empresas, funcionários, usuários e configurações de exemplo. Devolve o que foi criado."""
     from . import contexto as ctx
     from .caixa import servico as caixa
     from .empresas import servico as empresas
@@ -156,6 +157,7 @@ def montar_dados(hoje: date | None = None, semente: int = 20260922) -> dict:
     ctx.planilha.garantir()
     ctx.empresas.garantir()
     ctx.diesel.garantir()
+    ctx.funcionarios.garantir()
 
     existentes = {c["nome"].lower() for c in ctx.planilha.listar_centros()}
     for nome, descricao in CENTROS:
@@ -296,9 +298,11 @@ def montar_dados(hoje: date | None = None, semente: int = 20260922) -> dict:
             recebimentos += 1
 
     abastecimentos = _diesel_de_exemplo(hoje, sorteio)
+    holerites = _funcionarios_de_exemplo(hoje, sorteio)
     configurar(hoje)
     return {"boletos": boletos, "pix": pix, "caixa": lancamentos, "notas": notas, "cheques": cheques,
-            "recebimentos": recebimentos, "empresas": len(EMPRESAS_CLIENTES), "abastecimentos": abastecimentos}
+            "recebimentos": recebimentos, "empresas": len(EMPRESAS_CLIENTES), "abastecimentos": abastecimentos,
+            "holerites": holerites}
 
 
 MAQUINAS_DIESEL = [  # nome, tipo, placa, medidor, combustível, litros por abastecimento, uso por dia (horas ou km)
@@ -357,6 +361,62 @@ def _diesel_de_exemplo(hoje: date, sorteio: random.Random) -> int:
                                         "Demonstração", canhoto)
             total += 1
     return total
+
+
+FUNCIONARIOS = [  # nome, CPF (de teste), cargo, meses de casa, salário, valor fixo da hora
+    ("Carlos Exemplo Nogueira", "529.982.247-25", "Operador de máquinas", 40, 3200.0, None),
+    ("Rita Exemplo Barbosa", "111.444.777-35", "Auxiliar administrativo", 20, 2600.0, None),
+    ("Paulo Exemplo Ferreira", "123.456.789-09", "Motorista", 16, 2850.0, None),
+    ("Lúcia Exemplo Dias", "390.533.447-05", "Auxiliar de produção", 8, 2310.0, None),
+    ("Diego Exemplo Ramos", "987.654.321-00", "Ajudante geral", 5, 2200.0, 18.0),
+]
+
+
+def _funcionarios_de_exemplo(hoje: date, sorteio: random.Random) -> int:
+    """Cinco pessoas inventadas, com três meses de holerites, horas extras no último mês e meio e férias marcadas."""
+    from . import contexto as ctx
+    from .employees import overtime, payslips, registry, vacation
+    from .employees import labor_rules as rules
+    from .employees.base import month_name
+
+    pessoas = []
+    for nome, cpf, cargo, meses, salario, hora_fixa in FUNCIONARIOS:
+        admissao = rules.add_months(hoje.replace(day=1), -meses)
+        periodos = rules.acquisition_periods(admissao, hoje)
+        pessoas.append(registry.save({
+            "nome": nome, "cpf": cpf, "cargo": cargo, "admissao": admissao, "salario": salario, "hora_fixa": hora_fixa,
+            "tipo_hora": "Valor fixo" if hora_fixa else "Salário",
+            "ferias_desde": periodos[-2][0] if len(periodos) > 1 else None}, "Demonstração"))
+
+    holerites = []
+    for atras in (3, 2, 1):
+        mes = f"{rules.add_months(hoje.replace(day=1), -atras):%Y-%m}"
+        pagamento = rules.previous_business_day(rules.add_months(hoje.replace(day=1), 1 - atras) + timedelta(days=5))
+        for pessoa in pessoas:
+            salario, inss = pessoa["salario"], round(pessoa["salario"] * 0.085, 2)
+            folha = _arquivo_exemplo(f"Holerite · {month_name(mes)}", [
+                ("Funcionário", pessoa["nome"]), ("Salário", _moeda(salario)), ("INSS", _moeda(inss)),
+                ("Valor líquido", _moeda(salario - inss))], f"holerite-{mes}-{pessoa['id']}.png", "#7a3b69", ctx.holerites)
+            holerites.append({
+                "rascunho": folha["id"], "funcionario_id": pessoa["id"], "competencia": mes, "tipo": "Pagamento",
+                "valor": round(salario - inss, 2), "proventos": salario, "descontos": inss, "salario_base": salario, "inss": inss,
+                "itens": [{"descricao": "Salário", "referencia": "30 dias", "vencimento": salario, "desconto": None},
+                          {"descricao": "INSS", "referencia": "", "vencimento": None, "desconto": inss}],
+                "pago": pagamento <= hoje, "data": pagamento})
+    payslips.save_batch(holerites, [], "Demonstração")
+
+    for dias_atras in range(45, 0, -1):
+        dia = hoje - timedelta(days=dias_atras)
+        if dia.weekday() == 5 or sorteio.random() > (0.45 if dia.weekday() < 5 else 0.3):
+            continue
+        overtime.save_day(dia, [{"funcionario_id": pessoa["id"], "minutos": sorteio.choice((60, 90, 120)),
+                                 "adicional": rules.suggested_extra(dia), "observacoes": "Carregamento"}
+                                for pessoa in sorteio.sample(pessoas, 2)], [], "Demonstração")
+
+    inicio = hoje + timedelta(days=42 - hoje.weekday())  # uma segunda-feira, com tempo para o aviso de 30 dias
+    vacation.save({"funcionario_id": pessoas[0]["id"], "periodo_inicio": registry.open_since(pessoas[0]), "data_inicio": inicio,
+                   "dias": 20, "dias_vendidos": 10}, "Demonstração")
+    return len(holerites)
 
 
 def configurar(hoje: date | None = None) -> None:
@@ -428,6 +488,7 @@ def preparar(pasta: Path, refazer: bool = False) -> dict | None:
     ctx.planilha.exportar_agora()  # a planilha boletos.xlsx da demonstração já sai pronta
     ctx.empresas.exportar_agora()
     ctx.diesel.exportar_agora()
+    ctx.funcionarios.exportar_agora()
     return resumo
 
 

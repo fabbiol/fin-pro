@@ -154,7 +154,8 @@ def test_usuarios_antigos_continuam_podendo_o_que_podiam(tmp_path):
     gerenciador = usuarios.GerenciadorUsuarios(caminho)
     almir = gerenciador.listar()[0]
     assert almir["perfil"] == "comum"
-    assert almir["permissoes"] == list(usuarios.PERMISSOES)  # tudo, menos gerenciar usuários
+    # tudo, menos gerenciar usuários e ver os salários (que só o administrador libera)
+    assert almir["permissoes"] == [p for p in usuarios.PERMISSOES if p != "funcionarios"]
 
 
 # --------------------------------------------------------------------------- login ao abrir o aplicativo

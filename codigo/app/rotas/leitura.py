@@ -62,7 +62,7 @@ def criar_tarefa_leitura(arquivo: UploadFile = File(...)):
 @router.get("/api/leituras/tarefas/{tarefa_id}")
 def acompanhar_tarefa(tarefa_id: str):
     tarefa = ctx.tarefas.obter(tarefa_id)
-    if tarefa is None:
+    if tarefa is None or tarefa.restrita:
         raise erro(404, "tarefa_nao_encontrada", "Leitura não encontrada. Envie o arquivo novamente.")
     return tarefa.para_dict()
 

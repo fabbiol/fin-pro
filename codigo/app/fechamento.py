@@ -1,9 +1,10 @@
-"""Fechamento do mês para o contador: resumo, gastos por centro de custo, pagos e em aberto (boletos + Pix).
+"""Fechamento do mês para o contador: resumo, gastos por centro de custo, pagos e em aberto (boletos, Pix, dinheiro e folha).
 
 * base **vencimento** — tudo o que vence no mês (pagos, em aberto e cancelados);
 * base **pagamento** — o que foi efetivamente pago no mês (pela data de pagamento).
 
 Nos pagos, o valor efetivamente pago (com juros/multa ou desconto, lidos do comprovante) é o que entra nos totais.
+A folha entra somada, sem o nome de ninguém; os holerites e os comprovantes dela ficam só na aba Funcionários.
 
 Sai em Excel, em PDF ou num ZIP com os dois arquivos e os comprovantes de pagamento anexados.
 """
@@ -81,12 +82,13 @@ def _item(registro: dict, tipo: str, hoje: date) -> dict:
 
 
 def montar(boletos: list[dict], pix: list[dict], mes: date, base: str = "vencimento", hoje: date | None = None,
-           caixa: list[dict] | None = None) -> dict:
-    """``caixa``: saídas em dinheiro (já pagas na data da saída), no formato de ``caixa.servico.saidas_para_gastos``."""
+           caixa: list[dict] | None = None, folha: list[dict] | None = None) -> dict:
+    """``caixa``: saídas em dinheiro (já pagas na data da saída), no formato de ``caixa.servico.saidas_para_gastos``;
+    ``folha``: holerites somados, de ``employees.overview.for_spending``."""
     hoje = hoje or date.today()
     campo = "data_pagamento" if base == "pagamento" else "vencimento"
     itens = []
-    for tipo, registros in (("Boleto", boletos), ("Pix", pix), ("Dinheiro", caixa or [])):
+    for tipo, registros in (("Boleto", boletos), ("Pix", pix), ("Dinheiro", caixa or []), ("Folha", folha or [])):
         for registro in registros:
             if registro.get("id") is None or registro["id"] < 0 or not _no_mes(registro.get(campo), mes):
                 continue
@@ -129,8 +131,9 @@ def montar(boletos: list[dict], pix: list[dict], mes: date, base: str = "vencime
             "boletos": sum(1 for i in pagos + abertos if i["tipo"] == "Boleto"),
             "pix": sum(1 for i in pagos + abertos if i["tipo"] == "Pix"),
             "dinheiro": sum(1 for i in pagos + abertos if i["tipo"] == "Dinheiro"),
+            "folha": sum(1 for i in pagos + abertos if i["tipo"] == "Folha"),
             "com_comprovante": sum(1 for i in pagos if i["comprovante"]),
-            "sem_comprovante": sum(1 for i in pagos if not i["comprovante"]),
+            "sem_comprovante": sum(1 for i in pagos if not i["comprovante"] and i["tipo"] != "Folha"),
         },
         "por_centro": por_centro,
         "pagos": pagos,
@@ -141,7 +144,17 @@ def montar(boletos: list[dict], pix: list[dict], mes: date, base: str = "vencime
 
 def _descricao_base(f: dict) -> str:
     return ("Pagamentos feitos no mês (pela data de pagamento)" if f["base"] == "pagamento"
-            else "Boletos e Pix com vencimento no mês")
+            else "Tudo o que vence no mês: boletos, Pix, dinheiro e folha")
+
+
+def _comprovante(item: dict, sim: str, nao: str) -> str:
+    return sim if item["comprovante"] else "Em Funcionários" if item["tipo"] == "Folha" else nao
+
+
+def _por_tipo(totais: dict) -> str:
+    partes = [f"{totais[chave]} {nome}" for chave, nome in (("boletos", "bol."), ("pix", "Pix"), ("dinheiro", "din."), ("folha", "folha"))
+              if totais[chave]]
+    return f"{totais['quantidade']}" + (f" ({', '.join(partes)})" if partes else "")
 
 
 def _data(valor) -> str:
@@ -175,7 +188,7 @@ def _aba_lancamentos(wb, titulo: str, itens: list[dict], pagos: bool) -> None:
     for n, i in enumerate(itens, start=2):
         valores = [i["tipo"], i["vencimento"], i["nome"], i["documento"], i["centro_custo"], i["valor"]]
         valores += ([i["valor_pago"], i["juros_multa"], i["desconto"], i["data_pagamento"], i["dias_atraso"] or None,
-                     i["pago_por"], "Anexado" if i["comprovante"] else "Não anexado"] if pagos
+                     i["pago_por"], _comprovante(i, "Anexado", "Não anexado")] if pagos
                     else ["Atrasado" if i["atrasado"] else "A vencer"])
         for coluna, valor in enumerate(valores, start=1):
             celula = ws.cell(row=n, column=coluna, value=valor if valor != "" else None)
@@ -207,8 +220,9 @@ def gerar_xlsx(f: dict) -> bytes:
               ("   valor dos documentos pagos", t["valor_documentos_pagos"], True), ("   juros e multas pagos", t["juros_multa"], True),
               ("   descontos obtidos", t["desconto"], True), ("Pagos com atraso", t["pagos_com_atraso"], False),
               ("Em aberto", t["em_aberto"], True),
-              ("Em atraso", t["atrasado"], True), ("Lançamentos (boletos + Pix)", t["quantidade"], False),
-              ("Boletos", t["boletos"], False), ("Pix", t["pix"], False), ("Pagos com comprovante", t["com_comprovante"], False),
+              ("Em atraso", t["atrasado"], True), ("Lançamentos", t["quantidade"], False),
+              ("Boletos", t["boletos"], False), ("Pix", t["pix"], False), ("Dinheiro (caixa)", t["dinheiro"], False),
+              ("Folha de pagamento", t["folha"], False), ("Pagos com comprovante", t["com_comprovante"], False),
               ("Pagos sem comprovante", t["sem_comprovante"], False), ("Cancelados (fora dos totais)", t["cancelados"], False)]
     for n, (rotulo, valor, moeda) in enumerate(linhas, start=4):
         ws.cell(row=n, column=1, value=rotulo)
@@ -273,7 +287,7 @@ def gerar_pdf(f: dict) -> bytes:
         Spacer(1, 8),
         tabela(["Total do mês", "Pago", "Juros e multas", "Descontos", "Em aberto", "Em atraso", "Lançamentos", "Comprovantes"],
                [[_moeda(t["total"]), _moeda(t["pago"]), _moeda(t["juros_multa"]), _moeda(t["desconto"]), _moeda(t["em_aberto"]),
-                 _moeda(t["atrasado"]), f"{t['quantidade']} ({t['boletos']} bol., {t['pix']} Pix)",
+                 _moeda(t["atrasado"]), _por_tipo(t),
                  f"{t['com_comprovante']} de {t['com_comprovante'] + t['sem_comprovante']}"]],
                [34, 34, 32, 30, 34, 30, 45, 34]),
         Paragraph("Por centro de custo", secao),
@@ -287,7 +301,7 @@ def gerar_pdf(f: dict) -> bytes:
                 "Pago em", "Atraso", "Pago por", "Compr."],
                [[_data(i["vencimento"]), i["nome"], i["centro_custo"], _moeda(i["valor"]), _moeda(i["juros_multa"]) if i["juros_multa"] else "",
                  _moeda(i["desconto"]) if i["desconto"] else "", _moeda(i["valor_pago"]), _data(i["data_pagamento"]),
-                 f"{i['dias_atraso']} d" if i["dias_atraso"] else "", i["pago_por"], "Sim" if i["comprovante"] else "Não"]
+                 f"{i['dias_atraso']} d" if i["dias_atraso"] else "", i["pago_por"], _comprovante(i, "Sim", "Não")]
                 for i in f["pagos"]] or [["", "Nenhum pagamento", "", "", "", "", "", "", "", "", ""]],
                [20, 55, 34, 24, 22, 20, 24, 20, 13, 30, 11], alinhar_direita=(3, 4, 5, 6, 8),
                total=["", "Total pago", "", _moeda(t["valor_documentos_pagos"]), _moeda(t["juros_multa"]), _moeda(t["desconto"]),
@@ -334,6 +348,8 @@ def gerar_zip(f: dict, caminho_comprovante) -> bytes:
         usados = set()
         faltando = []
         for i in f["pagos"]:
+            if i["tipo"] == "Folha":  # os comprovantes da folha têm salários: só saem pela aba Funcionários
+                continue
             caminho = caminho_comprovante(i) if i["comprovante"] else None
             if not caminho or not Path(caminho).exists():
                 faltando.append(i)

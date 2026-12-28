@@ -46,10 +46,12 @@ PERMISSOES = {
     "caixa": "Caixa: entradas e saídas em dinheiro",
     "diesel": "Diesel: compras, abastecimentos das máquinas e relatórios",
     "transferencias": "Transferências de clientes: notas pagas por Pix ou TED/DOC",
+    "funcionarios": "Funcionários: salários, holerites, férias, 13º e horas extras",
     "notificacoes": "Configurar os avisos de vencimento",
     "config": "Configurações do sistema (backup, bots, importação, rede)",
 }
 PERMISSOES_PADRAO = ("lancar", "pagar")  # o que um usuário novo já pode fazer
+SO_MARCADAS = {"funcionarios"}  # salários: só vê quem é administrador ou quem o administrador marcar
 
 
 def normalizar_permissoes(valores) -> list[str]:
@@ -97,7 +99,7 @@ class GerenciadorUsuarios:
             for usuario in estado["usuarios"]:
                 # Cadastrados antes das permissões existirem: nada muda para eles até o administrador escolher
                 usuario.setdefault("perfil", "comum")
-                usuario.setdefault("permissoes", list(PERMISSOES))
+                usuario.setdefault("permissoes", [c for c in PERMISSOES if c not in SO_MARCADAS])
         if isinstance(salvo.get("sessoes"), dict):
             estado["sessoes"] = salvo["sessoes"]
         estado["exigir_login_no_computador"] = bool(salvo.get("exigir_login_no_computador"))

@@ -5,9 +5,11 @@ from datetime import date
 import pytest
 
 from app import contexto, demonstracao
+from app.arquivos import RepositorioArquivos
 from app.banco import BancoBoletos
 from app.empresas.configuracao import ConfigEmpresas
 from app.diesel.modelos import ABAS_DIESEL
+from app.employees.models import EMPLOYEE_SHEETS
 from app.empresas.modelos import ABAS_EMPRESAS
 from app.fila_gravacao import FilaGravacao
 from app.notificacoes import canais
@@ -26,11 +28,14 @@ def ambiente(tmp_path, monkeypatch):
                             abas=ABAS_EMPRESAS, centros=False, nome_backup="empresas")
     diesel = BancoBoletos(tmp_path / "diesel.db", tmp_path / "diesel.xlsx", tmp_path / "backups",
                           abas=ABAS_DIESEL, centros=False, nome_backup="diesel")
+    funcionarios = BancoBoletos(tmp_path / "funcionarios.db", tmp_path / "funcionarios.xlsx", tmp_path / "backups",
+                                abas=EMPLOYEE_SHEETS, centros=False, nome_backup="funcionarios")
     boletos, pix = RepositorioBoletos(planilha, fila), RepositorioBoletos(planilha, fila, "pix")
     monkeypatch.setattr(contexto.config, "DADOS_DIR", tmp_path)
     for nome, valor in (("planilha", planilha), ("fila", fila), ("repositorio", boletos), ("repositorio_pix", pix),
                         ("repositorio_caixa", RepositorioBoletos(planilha, fila, "caixa")), ("empresas", empresas),
-                        ("diesel", diesel),
+                        ("diesel", diesel), ("funcionarios", funcionarios),
+                        ("holerites", RepositorioArquivos(tmp_path / "holerites")),
                         ("empresas_config", ConfigEmpresas(tmp_path / "empresas.json")),
                         ("usuarios", GerenciadorUsuarios(tmp_path / "usuarios.json")),
                         ("notificacoes", ServicoNotificacoes(FonteLembretes(boletos, pix),
@@ -40,12 +45,13 @@ def ambiente(tmp_path, monkeypatch):
     planilha.parar()
     empresas.parar()
     diesel.parar()
+    funcionarios.parar()
 
 
 def test_dados_de_exemplo_cobrem_todas_as_telas(ambiente):
     resumo = demonstracao.montar_dados(HOJE)
     assert all(resumo[chave] > 0 for chave in ("boletos", "pix", "caixa", "notas", "cheques", "recebimentos", "empresas",
-                                               "abastecimentos"))
+                                               "abastecimentos", "holerites"))
     from app.diesel import servico as diesel
 
     semana = diesel.resumo("mes", HOJE)
@@ -60,6 +66,10 @@ def test_dados_de_exemplo_cobrem_todas_as_telas(ambiente):
     assert any(float(r.get("juros_multa") or 0) > 0 for r in lancamentos)  # juros pagos aparecem no resumo de sexta
     assert all(r.get("centro_custo") for r in lancamentos)
     assert contexto.repositorio_caixa.listar() and contexto.empresas.listar("notas")
+
+    listar = contexto.funcionarios.listar
+    assert len(listar("funcionarios")) == 5 and len(listar("ferias")) == 1 and {h["valor"] is None for h in listar("horas")} == {False}
+    assert all(contexto.holerites.meta(RepositorioArquivos.id_de_caminho(p["arquivo"])) for p in listar("holerites"))  # numa pasta só deles
 
     # o fechamento em aberto de cada empresa tem lançamentos para mostrar
     from app.empresas import servico as empresas

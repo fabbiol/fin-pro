@@ -82,7 +82,7 @@ class RepositorioArquivos:
 
     def caminho_relativo(self, arquivo_id: str) -> str | None:
         meta = self.meta(arquivo_id)
-        return f"arquivos/{arquivo_id}{meta['extensao']}" if meta else None
+        return f"{self.pasta.name}/{arquivo_id}{meta['extensao']}" if meta else None
 
     @staticmethod
     def id_de_caminho(caminho_relativo: str | None) -> str | None:

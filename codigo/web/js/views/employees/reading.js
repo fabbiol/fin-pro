@@ -1,0 +1,415 @@
+// Funcionários · Holerites: o envio do arquivo, a leitura (com progresso) e a conferência antes de guardar.
+// Nada entra na lista sem a pessoa conferir. O que foi lido continua aqui se ela trocar de tela e voltar.
+import { api } from "../../api.js";
+import { icone } from "../../icons.js";
+import { brl, confirmar, dataBR, esc, hojeISO, mensagemErro, numeroBR, parseValor, toast, uid } from "../../ui.js";
+import {
+  API, busy, checkPayment, count, goTo, INSTALLMENTS, notice, options, PAID, paymentFields, PAYSLIP_TYPES, peopleOptions, personOf,
+  THIRTEENTH, uploadButton, VACATION, view,
+} from "./state.js";
+
+const NEW = "novo"; // no campo Funcionário: cadastrar a pessoa que veio no holerite
+const AMOUNTS = [["proventos", "Total de vencimentos"], ["descontos", "Total de descontos"], ["salario_base", "Salário base"],
+  ["inss", "INSS"], ["irrf", "Imposto de renda"], ["fgts", "FGTS do mês"]];
+const NEW_PERSON = [["nome", "Nome completo", "text", "col-2"], ["cpf", "CPF", "text"], ["admissao", "Admissão", "date"], ["cargo", "Cargo", "text", "col-2"]];
+const PERSON_FIELDS = ["nome", "cpf", "codigo", "cargo", "departamento", "empregador", "empregador_cnpj", "admissao"];
+const PATIENCE = 8; // falhas seguidas de conexão antes de desistir de acompanhar uma leitura
+
+const queue = []; // arquivos sendo enviados e lidos, e os que deram erro
+const drafts = []; // holerites lidos, à espera da conferência
+const payment = { pago: false, data: "" }; // vale para todos, menos os que tiverem o próprio pagamento
+let onlyDoubts = false;
+let chain = Promise.resolve(); // um arquivo de cada vez, na ordem em que chegaram
+
+export const pending = () => queue.length > 0 || drafts.length > 0;
+
+// ------------------------------------------------------------------ enviar e acompanhar a leitura
+
+export function receive(files) {
+  const before = queue.length + drafts.length;
+  [...files].forEach((file) => {
+    const entry = { key: uid(), name: file.name || "foto.png", progress: 0, text: "Na fila…", error: "" };
+    queue.push(entry);
+    chain = chain.then(() => read(file, entry));
+  });
+  if (!queue.length) return;
+  if (view.tab !== "holerites") goTo("aba=holerites");
+  else if (before) paintQueue();
+  else view.redraw();
+}
+
+const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+async function follow(task, entry) {
+  let failures = 0;
+  while (["na_fila", "processando"].includes(task.status)) {
+    entry.progress = 20 + task.percentual * 0.8;
+    entry.text = task.status === "na_fila" ? "Na fila…" : task.paginas > 1 ? `Lendo a página ${Math.max(task.pagina, 1)} de ${task.paginas}` : "Lendo…";
+    paintQueue();
+    await wait(600);
+    try {
+      task = await api.get(`${API}/holerites/ler/${task.id}`);
+      failures = 0;
+    } catch (erro) { // a internet pode oscilar no meio de uma leitura comprida
+      failures += 1;
+      if (erro.status === 404 || erro.status === 401 || failures > PATIENCE) throw erro;
+    }
+  }
+  if (task.status === "erro") throw new Error(task.erro.mensagem);
+  return task.resultado.holerites;
+}
+
+async function read(file, entry) {
+  try {
+    const task = await api.enviarPara(`${API}/holerites/ler`, file, (sent, done) => {
+      entry.progress = sent * 20;
+      entry.text = done ? "Lendo…" : "Enviando…";
+      paintQueue();
+    });
+    const found = (await follow(task, entry)).map(draftOf);
+    drafts.push(...found);
+    if (drafts.length === 1) drafts[0].open = true;
+    queue.splice(queue.indexOf(entry), 1);
+    if (view.root && view.tab === "holerites") await view.redraw();
+    else toast(`${count(found.length, "holerite lido", "holerites lidos")}. Falta conferir e guardar.`, "ok", {
+      duracao: 9000, acao: { rotulo: "Conferir", executar: () => goTo("aba=holerites") },
+    });
+  } catch (erro) {
+    entry.error = mensagemErro(erro);
+    if (view.root && view.tab === "holerites") paintQueue();
+    else toast(`${entry.name}: ${entry.error}`, "erro", { duracao: 9000 });
+  }
+}
+
+/** O holerite lido, do jeito que a tela precisa: valores em texto e as escolhas da pessoa. */
+function draftOf(found) {
+  const person = Object.fromEntries(PERSON_FIELDS.map((name) => [name, found[name] || ""]));
+  return {
+    ...found,
+    ...Object.fromEntries(["valor", ...AMOUNTS.map(([name]) => name)].map((name) => [name, numeroBR(found[name])])),
+    key: uid(), read: person, newPerson: { ...person }, salary: found.salario_base,
+    person: found.funcionario_id ? String(found.funcionario_id) : found.nome ? NEW : "",
+    keep: !found.repetido, repeat: found.repetido ? "skip" : "", twin: false, open: false, problem: "", observacoes: "",
+    updateSalary: false, markVacation: found.tipo === VACATION && hasVacationDates(found), pay: "", payDate: found.data_pagamento || "",
+  };
+}
+
+const hasVacationDates = (d) => Boolean(d.periodo_inicio && d.data_inicio && d.data_fim);
+const vacationDays = (d) => Math.round((new Date(`${d.data_fim}T12:00`) - new Date(`${d.data_inicio}T12:00`)) / 86400000) + 1;
+const kept = () => drafts.filter((d) => d.keep);
+const nameOf = (d) => (d.person === NEW ? d.newPerson.nome : personOf(d.person)?.nome) || d.nome || "Sem nome";
+const doubt = (d) => Boolean(d.problem || d.avisos.length || d.repetido || d.twin || !d.person || !d.competencia || !d.valor);
+const draftOfElement = (el) => drafts.find((d) => d.key === el.closest("[data-rascunho]")?.dataset.rascunho);
+
+// ------------------------------------------------------------------ desenho
+
+export function paint(target) {
+  target.innerHTML = `
+    <section class="card rh-fila" id="rh-fila" aria-live="polite" ${queue.length ? "" : "hidden"}>${queueHtml()}</section>
+    ${drafts.length ? reviewHtml() : ""}`;
+  updateTotals();
+}
+
+function queueHtml() {
+  return `<ul class="lista-entrada">${queue.map((entry) => `<li>
+    <div class="info"><span class="titulo">${icone("arquivo", 16)} ${esc(entry.name)}</span>${entry.error
+      ? `<span class="erro">${esc(entry.error)}</span>` : `<span class="sutil">${esc(entry.text)}</span>`}</div>
+    <div class="acoes">${entry.error
+      ? `<button class="btn btn-sm btn-fantasma" data-acao="esquecer-arquivo" data-chave="${entry.key}">${icone("x", 14)} Tirar da lista</button>`
+      : `<div class="progresso" role="progressbar" aria-label="Leitura de ${esc(entry.name)}" aria-valuemin="0" aria-valuemax="100"
+          aria-valuenow="${Math.round(entry.progress)}"><div class="progresso-barra" style="width:${entry.progress}%"></div></div>`}</div></li>`).join("")}</ul>
+    ${!drafts.length && queue.every((entry) => entry.error) ? `<div class="rh-outro">${uploadButton("Enviar outro arquivo", "btn btn-sm")}</div>` : ""}`;
+}
+
+function paintQueue() {
+  const box = view.root?.querySelector("#rh-fila");
+  if (!box) return;
+  box.hidden = !queue.length;
+  box.innerHTML = queueHtml();
+  updateTotals(); // enquanto lê, ainda não dá para guardar
+}
+
+function reviewHtml() {
+  const doubts = drafts.filter(doubt).length;
+  const dates = [...new Set(drafts.map((d) => d.data_pagamento).filter(Boolean))];
+  const suggested = dates.length === 1 && payment.data !== dates[0] && dates[0] <= hojeISO() ? dates[0] : "";
+  const shown = onlyDoubts && doubts ? drafts.filter(doubt) : drafts;
+  return `
+    <section class="card rh-conferir">
+      <div class="card-cabecalho"><h3>${icone("scan", 17)} Confira ${count(drafts.length, "holerite", "holerites")} antes de guardar</h3>
+        ${uploadButton("Enviar mais", "btn btn-sm btn-fantasma")}</div>
+      <div class="card-corpo">
+        <p class="sutil">Compare o nome, o mês, o tipo e o valor com o arquivo e corrija o que estiver diferente. O pagamento abaixo vale para todos.</p>
+        <div data-mudar="pagamento-de-todos">${paymentFields("rh-pago", payment)}</div>
+        ${suggested ? `<div class="sugestoes">No holerite está a data ${dataBR(suggested)}.
+          <button class="sugestao" data-acao="usar-data-do-holerite" data-dia="${suggested}">Já paguei nesse dia</button></div>` : ""}
+        ${drafts.length > 5 && doubts ? `<div class="chips-situacao">
+          <button class="chip-filtro ${onlyDoubts ? "" : "ativo"}" data-acao="ver-todos-rascunhos">Todos (${drafts.length})</button>
+          <button class="chip-filtro ${onlyDoubts ? "ativo" : ""}" data-acao="ver-duvidas">Precisam de atenção (${doubts})</button></div>` : ""}
+      </div>
+    </section>
+    <div id="rh-rascunhos">${shown.map(draftHtml).join("")}</div>
+    <section class="card rh-barra">
+      <div><strong id="rh-total-rascunhos"></strong><span class="sutil" id="rh-fora"></span></div>
+      <span class="espaco"></span>
+      <button class="btn btn-fantasma" data-acao="descartar-rascunhos">Não guardar nenhum</button>
+      <button class="btn btn-primario" data-acao="guardar-rascunhos" id="rh-guardar"></button>
+    </section>`;
+}
+
+function draftHtml(d) {
+  const id = (name) => `rh-${d.key}-${name}`;
+  const field = (name, label, control, wide = "") => `<div class="campo ${wide}"><label for="${id(name)}">${label}</label>${control}</div>`;
+  const moneyInput = (name) => `<div class="input-prefixo"><span>R$</span><input id="${id(name)}" class="input" inputmode="decimal" autocomplete="off"
+    data-digitar="campo-rascunho" data-campo="${name}" value="${esc(d[name])}"></div>`;
+  const newLabel = d.read.nome ? `+ Cadastrar ${d.read.nome}` : "+ Cadastrar uma pessoa nova";
+  return `<article class="card rh-rascunho ${d.keep ? "" : "fora"} ${d.keep && doubt(d) ? "duvida" : ""}" data-rascunho="${d.key}">
+    <div class="rh-linha">
+      <label class="rh-guardar" title="Guardar este holerite"><input type="checkbox" data-mudar="guardar-ou-nao" ${d.keep ? "checked" : ""}
+        aria-label="Guardar o holerite de ${esc(nameOf(d))}"></label>
+      ${field("person", "Funcionário", `<select id="${id("person")}" class="input" data-mudar="campo-rascunho" data-campo="person">
+        ${peopleOptions(d.person)}<option value="${NEW}" ${d.person === NEW ? "selected" : ""}>${esc(newLabel)}</option></select>`)}
+      ${field("competencia", "Mês", `<input id="${id("competencia")}" type="month" class="input" data-mudar="campo-rascunho" data-campo="competencia"
+        value="${esc(d.competencia)}">`)}
+      ${field("tipo", "Tipo", `<select id="${id("tipo")}" class="input" data-mudar="campo-rascunho" data-campo="tipo">${options(PAYSLIP_TYPES, d.tipo)}</select>`)}
+      ${field("valor", "Valor líquido", moneyInput("valor"))}
+      <button class="btn btn-sm" data-acao="abrir-rascunho" aria-expanded="${d.open}">${icone(d.open ? "seta-cima" : "olho", 15)} ${d.open ? "Fechar" : "Ver holerite"}</button>
+    </div>
+    ${notesHtml(d)}
+    ${d.open ? detailHtml(d, field, moneyInput, id) : ""}
+  </article>`;
+}
+
+function notesHtml(d) {
+  const notes = [];
+  if (d.problem) notes.push(notice("erro", esc(d.problem)));
+  if (d.repetido || d.twin) {
+    const choice = (value, label) => `<button class="chip-filtro ${d.repeat === value ? "ativo" : ""}" data-acao="escolher-repetido" data-valor="${value}">${label}</button>`;
+    const old = d.repetido;
+    notes.push(notice("aviso", `<p>${old ? `Já há um holerite guardado desta pessoa, com o mesmo tipo e mês: <strong>${brl(old.valor)}</strong>,
+      ${old.status === PAID ? "já pago" : "ainda não pago"}, guardado em ${dataBR(old.data_lancamento)}.` : "Há dois holerites iguais nesta lista (mesma pessoa, tipo e mês)."}</p>
+      <div class="chips-situacao">${choice("skip", "Não guardar este")}${old ? choice("replace", old.status === PAID ? "Trocar o antigo por este (o pagamento continua)" : "Trocar o antigo por este") : ""}${choice("both", "Guardar os dois")}</div>`));
+  }
+  d.avisos.forEach((text) => notes.push(notice("aviso", esc(text))));
+  if (d.person === NEW) {
+    notes.push(notice("info", `<strong>Pessoa nova.</strong> ${esc(d.newPerson.nome || "Ela")} entra no cadastro ao guardar${d.open ? "" : " (abra para ver os dados)"}.`));
+  }
+  const person = personOf(d.person);
+  if (person?.salario && d.salary && Math.abs(person.salario - d.salary) >= 0.01) {
+    notes.push(`<label class="rh-marcar"><input type="checkbox" data-mudar="marca-rascunho" data-campo="updateSalary" ${d.updateSalary ? "checked" : ""}>
+      Mudar o salário do cadastro de ${brl(person.salario)} para <strong>${brl(d.salary)}</strong> (marque só se for o salário de hoje)</label>`);
+  }
+  if (d.tipo === VACATION) {
+    notes.push(hasVacationDates(d)
+      ? `<label class="rh-marcar"><input type="checkbox" data-mudar="marca-rascunho" data-campo="markVacation" ${d.markVacation ? "checked" : ""}>
+          Marcar também as férias: ${dataBR(d.data_inicio)} a ${dataBR(d.data_fim)} (${count(vacationDays(d), "dia", "dias")}${d.dias_vendidos ? ` e ${d.dias_vendidos} vendidos` : ""}),
+          do período que começou em ${dataBR(d.periodo_inicio)}</label>`
+      : notice("info", "Não achei as datas das férias neste recibo. Depois de guardar, marque as férias na aba Férias."));
+  }
+  return `<div class="rh-notas">${notes.join("")}</div>`;
+}
+
+function detailHtml(d, field, moneyInput, id) {
+  const file = `${API}/holerites/rascunhos/${d.rascunho}`;
+  const personInput = ([name, label, type, wide]) => field(`novo-${name}`, label, `<input id="${id(`novo-${name}`)}" class="input" type="${type}" autocomplete="off"
+    data-digitar="pessoa-nova" data-campo="${name}" value="${esc(d.newPerson[name])}">`, wide);
+  const items = d.itens || [];
+  return `<div class="rh-detalhe">
+    <div class="rh-previa">${d.arquivo_tipo === "pdf"
+      ? `<iframe src="${file}#toolbar=0&navpanes=0&view=FitH" title="Holerite de ${esc(nameOf(d))}"></iframe>`
+      : `<img src="${file}" alt="Holerite de ${esc(nameOf(d))}">`}
+      <a class="btn btn-sm btn-fantasma" href="${file}" target="_blank" rel="noopener">${icone("externo", 14)} Abrir o arquivo em outra aba</a></div>
+    <div class="rh-campos">
+      ${d.person === NEW ? `<h4>Dados para o cadastro</h4><div class="grade-campos">${NEW_PERSON.map(personInput).join("")}</div>` : ""}
+      <h4>Valores do holerite</h4>
+      <div class="grade-campos">
+        ${d.tipo === THIRTEENTH ? field("parcela", "Parcela do 13º", `<select id="${id("parcela")}" class="input" data-mudar="campo-rascunho" data-campo="parcela">
+          ${options([["", "Não informada"], ...INSTALLMENTS], d.parcela)}</select>`) : ""}
+        ${AMOUNTS.map(([name, label]) => field(name, label, moneyInput(name))).join("")}
+        ${field("pay", "Pagamento deste holerite", `<select id="${id("pay")}" class="input" data-mudar="campo-rascunho" data-campo="pay">
+          ${options([["", "Igual aos outros"], ["yes", "Já paguei em"], ["no", "Vou pagar em"]], d.pay)}</select>`)}
+        ${d.pay ? field("payDate", "Dia do pagamento", `<input id="${id("payDate")}" type="date" class="input" data-mudar="campo-rascunho" data-campo="payDate" value="${esc(d.payDate)}">`) : ""}
+        <div class="campo col-2"><label for="${id("observacoes")}">Observações</label><input id="${id("observacoes")}" class="input" maxlength="500"
+          data-digitar="campo-rascunho" data-campo="observacoes" value="${esc(d.observacoes)}" autocomplete="off"></div>
+      </div>
+      ${items.length ? `<details><summary>Itens lidos (${items.length})</summary>${itemsTable(items)}</details>` : ""}
+    </div>
+  </div>`;
+}
+
+export const itemsTable = (items) => `<div class="tabela-wrap"><table class="tabela rh-solta"><thead><tr><th>Descrição</th><th>Referência</th>
+  <th class="num">Vencimento</th><th class="num">Desconto</th></tr></thead><tbody>${items.map((i) => `<tr><td data-rotulo="Descrição">${esc(i.descricao)}</td>
+  <td data-rotulo="Referência">${esc(i.referencia) || "—"}</td><td class="num" data-rotulo="Vencimento">${i.vencimento ? brl(i.vencimento) : "—"}</td>
+  <td class="num" data-rotulo="Desconto">${i.desconto ? brl(i.desconto) : "—"}</td></tr>`).join("")}</tbody></table></div>`;
+
+/** Redesenha um holerite só, sem tirar a pessoa do campo em que ela está. */
+function repaint(d, focus = "") {
+  const old = view.root?.querySelector(`[data-rascunho="${d.key}"]`);
+  if (!old) return;
+  old.outerHTML = draftHtml(d);
+  updateTotals();
+  if (focus) view.root.querySelector(`[data-rascunho="${d.key}"] ${focus}`)?.focus();
+}
+
+function updateTotals() {
+  const total = view.root?.querySelector("#rh-total-rascunhos");
+  if (!total) return;
+  const chosen = kept();
+  const sum = chosen.reduce((s, d) => s + (parseValor(d.valor) || 0), 0);
+  total.textContent = `${count(chosen.length, "holerite", "holerites")} · ${brl(sum)}`;
+  view.root.querySelector("#rh-fora").textContent = drafts.length > chosen.length ? ` ${count(drafts.length - chosen.length, "não vai", "não vão")} ser guardado${
+    drafts.length - chosen.length === 1 ? "" : "s"}` : "";
+  const button = view.root.querySelector("#rh-guardar");
+  button.innerHTML = `${icone("check", 16)} Guardar ${count(chosen.length, "holerite", "holerites")}`;
+  button.disabled = !chosen.length || queue.some((entry) => !entry.error);
+}
+
+// ------------------------------------------------------------------ guardar
+
+/** Confere o que dá para conferir aqui (o servidor confere tudo de novo). Lança o motivo em palavras simples. */
+function payloadOf(d) {
+  if ((d.repetido || d.twin) && !d.repeat) throw new Error("Escolha o que fazer com o holerite repetido.");
+  if (!d.person) throw new Error("Escolha de quem é este holerite.");
+  if (d.person === NEW && d.newPerson.nome.trim().length < 3) throw new Error("Informe o nome da pessoa nova.");
+  if (!d.competencia) throw new Error("Informe o mês a que o holerite se refere.");
+  const amounts = Object.fromEntries(["valor", ...AMOUNTS.map(([name]) => name)].map((name) => [name, parseValor(d[name])]));
+  if (amounts.valor === null) throw new Error("Informe o valor líquido.");
+  if (Object.values(amounts).some(Number.isNaN)) throw new Error("Confira os valores. Use só números, como 1.234,56.");
+  const orNull = (values) => Object.fromEntries(Object.entries(values).map(([name, value]) => [name, value || null]));
+  return {
+    rascunho: d.rascunho, competencia: d.competencia, tipo: d.tipo, parcela: d.tipo === THIRTEENTH ? d.parcela || null : null, ...amounts,
+    itens: d.itens || [], observacoes: d.observacoes || null, atualizar_salario: d.updateSalary,
+    ...(d.person === NEW ? { novo: orNull(d.newPerson) } : { funcionario_id: Number(d.person), lido: orNull(d.read) }),
+    ...checkPayment(d.pay ? { pago: d.pay === "yes", data: d.payDate } : payment),
+    ferias: d.tipo === VACATION && d.markVacation ? {
+      periodo_inicio: d.periodo_inicio, data_inicio: d.data_inicio, dias: vacationDays(d), dias_vendidos: d.dias_vendidos,
+    } : null,
+    substitui: d.repeat === "replace" ? d.repetido.id : null, confirmado: d.repeat === "both",
+  };
+}
+
+async function save(button) {
+  const chosen = kept();
+  const sent = [...drafts];
+  drafts.forEach((d) => { d.problem = ""; });
+  const lines = chosen.map((d) => {
+    try {
+      return payloadOf(d);
+    } catch (erro) {
+      d.problem = erro.message;
+      return null;
+    }
+  });
+  if (lines.includes(null)) return showProblems();
+  return busy(button, async () => {
+    let result;
+    try {
+      result = await api.post(`${API}/holerites`, { holerites: lines, descartados: drafts.filter((d) => !d.keep).map((d) => d.rascunho) });
+    } catch (erro) {
+      if (erro.codigo !== "conferir_linhas") throw erro;
+      erro.detalhe.linhas.forEach((line) => markProblem(chosen[line.indice], line));
+      return showProblems();
+    }
+    drafts.splice(0, drafts.length, ...drafts.filter((d) => !sent.includes(d))); // o que chegou enquanto guardava continua na conferência
+    onlyDoubts = false;
+    Object.assign(payment, { pago: false, data: "" });
+    const parts = [count(result.guardados.length, "holerite guardado", "holerites guardados")];
+    if (result.substituidos) parts.push(count(result.substituidos, "trocado", "trocados"));
+    if (result.novos_funcionarios) parts.push(count(result.novos_funcionarios, "pessoa nova no cadastro", "pessoas novas no cadastro"));
+    toast(`${parts.join(", ")}.`, "ok", { duracao: 6000 });
+    const months = [...new Set(result.guardados.map((p) => p.competencia))];
+    return goTo(`aba=holerites&mes=${months.length === 1 ? months[0] : ""}`);
+  });
+}
+
+function markProblem(d, line) {
+  if (line.codigo === "repetido") Object.assign(d, { repetido: line.repetido, repeat: "" });
+  else if (line.codigo === "repetido_na_lista") Object.assign(d, { twin: true, repeat: "" });
+  d.problem = ["repetido", "repetido_na_lista"].includes(line.codigo) ? "Escolha o que fazer com o holerite repetido." : line.mensagem;
+}
+
+async function showProblems() {
+  const wrong = drafts.filter((d) => d.problem);
+  onlyDoubts = false;
+  await view.redraw();
+  toast(`Confira ${count(wrong.length, "holerite", "holerites")} em vermelho. Nada foi guardado ainda.`, "aviso", { duracao: 6000 });
+  view.root?.querySelector(`[data-rascunho="${wrong[0]?.key}"]`)?.scrollIntoView({ block: "center" });
+}
+
+export const actions = {
+  "abrir-arquivos": (label, e) => {
+    e.preventDefault();
+    label.querySelector("input").click();
+  },
+  "enviar-holerites": (input) => {
+    const files = [...input.files];
+    input.value = "";
+    receive(files);
+  },
+  "esquecer-arquivo": (button) => {
+    queue.splice(queue.findIndex((entry) => entry.key === button.dataset.chave), 1);
+    if (pending()) paintQueue();
+    else view.redraw();
+  },
+  "pagamento-de-todos": (box) => {
+    payment.pago = box.querySelector("input[type=radio]:checked").value === "1";
+    payment.data = box.querySelector("[data-dia]").value;
+  },
+  "usar-data-do-holerite": (button) => {
+    Object.assign(payment, { pago: true, data: button.dataset.dia });
+    view.redraw();
+  },
+  "ver-todos-rascunhos": () => {
+    onlyDoubts = false;
+    view.redraw();
+  },
+  "ver-duvidas": () => {
+    onlyDoubts = true;
+    view.redraw();
+  },
+  "guardar-ou-nao": (input) => {
+    const d = draftOfElement(input);
+    d.keep = input.checked;
+    d.problem = "";
+    if (d.keep && d.repeat === "skip") d.repeat = "";
+    repaint(d, "[data-mudar=guardar-ou-nao]");
+  },
+  "escolher-repetido": (button) => {
+    const d = draftOfElement(button);
+    Object.assign(d, { repeat: button.dataset.valor, keep: button.dataset.valor !== "skip", problem: "" });
+    repaint(d, `[data-valor=${d.repeat}]`);
+  },
+  "marca-rascunho": (input) => { draftOfElement(input)[input.dataset.campo] = input.checked; },
+  "pessoa-nova": (input) => { draftOfElement(input).newPerson[input.dataset.campo] = input.value.trim(); },
+  "campo-rascunho": (input) => {
+    const d = draftOfElement(input);
+    const name = input.dataset.campo;
+    d[name] = input.value;
+    if (["person", "competencia", "tipo"].includes(name)) { // mudou de quem, de quando ou o quê: a repetição é conferida de novo ao guardar
+      if (d.repetido || d.twin) Object.assign(d, { repetido: null, twin: false, repeat: "", keep: true });
+      d.problem = "";
+      if (name === "person" && d.person === NEW) d.open = true;
+    }
+    if (input.tagName === "SELECT") return repaint(d, `[data-campo="${name}"]`);
+    if (name === "competencia") input.closest("[data-rascunho]").querySelector(".rh-notas").outerHTML = notesHtml(d);
+    return updateTotals();
+  },
+  "abrir-rascunho": (button) => {
+    const d = draftOfElement(button);
+    d.open = !d.open;
+    repaint(d, "[data-acao=abrir-rascunho]");
+  },
+  "guardar-rascunhos": save,
+  "descartar-rascunhos": async (button) => {
+    const ok = await confirmar({
+      titulo: "Não guardar nenhum?", mensagem: `Os ${drafts.length} holerites lidos saem desta tela. O arquivo original continua com você.`,
+      textoConfirmar: "Não guardar", perigo: true,
+    });
+    if (!ok) return;
+    await busy(button, async () => {
+      await api.post(`${API}/holerites/descartar`, { rascunhos: drafts.map((d) => d.rascunho) });
+      drafts.length = 0;
+      await view.redraw();
+    });
+  },
+};
