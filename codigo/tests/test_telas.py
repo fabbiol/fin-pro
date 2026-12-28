@@ -101,6 +101,9 @@ def test_todas_as_telas_abrem_sem_erro(pagina):
         "diesel": "Saldo do diesel", "diesel?aba=maquinas": "Nenhuma máquina cadastrada",
         "diesel?aba=relatorios": "Relatório semanal", "diesel?aba=conferencia": "Nada para conferir",
         "diesel?aba=bot": "Quem escolhe a máquina", "transferencias": "Valor somado",
+        "funcionarios": "Comece enviando os holerites", "funcionarios?aba=holerites": "Envie os holerites",
+        "funcionarios?aba=ferias": "Nenhum funcionário no cadastro", "funcionarios?aba=decimo": "Ninguém no cadastro em",
+        "funcionarios?aba=horas": "Cadastre os funcionários primeiro", "funcionarios?aba=cadastro": "Ninguém no cadastro ainda",
     }
     for rota, texto in telas.items():
         _ir(pagina, rota)
@@ -319,4 +322,75 @@ def test_centro_de_custo_criado_em_outro_aparelho_aparece_sem_atualizar_a_pagina
     for rota, seletor in (("boletos", "#f-centro"), ("comprovantes", "#c-centro"), ("pix", campo)):
         _ir(pagina, rota)
         assert "Obra do Bot" in _opcoes(pagina, seletor), f"não apareceu em {rota}"
+    assert not pagina.erros, pagina.erros
+
+
+def test_funcionarios_le_a_folha_guarda_e_marca_o_pagamento(pagina, tmp_path_factory):
+    """Um PDF com três pessoas: cada uma vira um holerite, entra no cadastro e só o total, sem nomes, vai para Gastos."""
+    from app.employees.base import month_name
+    from payslip_samples import JOAO, MARIA, PEDRO, everyone
+
+    hoje = date.today()
+    arquivo = tmp_path_factory.mktemp("holerites") / "folha.pdf"
+    arquivo.write_bytes(everyone([MARIA, JOAO, PEDRO], month=month_name(f"{hoje:%Y-%m}").replace(" de ", "/").capitalize()))
+    _ir(pagina, "funcionarios?aba=holerites")
+    pagina.set_input_files("[data-mudar=enviar-holerites]", str(arquivo))
+    pagina.wait_for_selector("[data-rascunho]", timeout=60_000)
+    assert "3 holerites · R$ 6.831,81" in _texto(pagina, "#rh-total-rascunhos")
+    pagina.click("#rh-guardar")
+    pagina.wait_for_selector("#rh-lista tbody tr", timeout=20_000)
+    assert pagina.locator("#rh-lista tbody tr").count() == 3
+
+    pagina.locator("[data-acao=pagar-holerite]").first.click()
+    pagina.fill("#rh-dia-pago", hoje.isoformat())
+    pagina.click(".modal [data-salvar]")
+    pagina.wait_for_selector("#rh-lista tbody .chip.ok", timeout=20_000)
+    _ir(pagina, "funcionarios?aba=cadastro")
+    cadastro = _texto(pagina, "#rh-cadastro")
+    assert all(pessoa["name"] in cadastro and pessoa["cpf"] in cadastro for pessoa in (MARIA, JOAO, PEDRO))
+
+    _ir(pagina, "gastos?aba=analise")
+    gastos = _texto(pagina, "#view")
+    assert "Folha de pagamento" in gastos and not any(pessoa["name"] in gastos for pessoa in (MARIA, JOAO, PEDRO))
+    assert not pagina.erros, pagina.erros
+
+
+def test_funcionarios_horas_do_dia_e_ferias(pagina, sistema):
+    """Digitar a data não pode abrir outro dia no meio do caminho; as férias mostram os prazos antes de marcar."""
+    url, _ = sistema
+    hoje = date.today()
+    dia, outro = hoje - timedelta(days=3), hoje - timedelta(days=2)
+    pessoa = pagina.request.post(f"{url}/api/funcionarios", data={
+        "nome": "Tereza Inventada Nunes", "admissao": f"{hoje - timedelta(days=800)}", "tipo_hora": "Valor fixo", "hora_fixa": 20, "salario": 2400,
+    }).json()["id"]
+    _ir(pagina, "funcionarios?aba=horas&dia=hoje")
+    pagina.focus("#rh-data-horas")
+    pagina.evaluate("""(datas) => datas.forEach((valor) => {
+      const campo = document.getElementById("rh-data-horas");
+      campo.value = valor;
+      campo.dispatchEvent(new Event("change", { bubbles: true }));
+    })""", ["0002-01-05", outro.isoformat(), dia.isoformat()])  # o navegador avisa a cada tecla: só a última data vale
+    guardar = f"Guardar as horas de {dia:%d/%m/%Y}"
+    pagina.wait_for_function("(texto) => document.getElementById('rh-guardar-dia').textContent.includes(texto)", arg=guardar, timeout=20_000)
+    assert pagina.evaluate("document.activeElement.id") == "rh-data-horas"  # o campo não foi refeito: a pessoa continua nele
+    pagina.select_option("#rh-h0-person", str(pessoa))
+    pagina.fill("#rh-h0-hours", "1")
+    pagina.fill("#rh-h0-minutes", "30")
+    pagina.fill("#rh-h0-extra", "50")
+    assert _texto(pagina, "#rh-h0-valor") == "R$ 45,00"  # 1h30 × R$ 20,00 + 50%
+    pagina.click("#rh-guardar-dia")
+    pagina.wait_for_selector("#rh-mes-horas [data-acao=editar-hora]", timeout=20_000)
+    assert f"{dia:%d/%m/%Y}" in _texto(pagina, "#rh-mes-horas") and "Tereza Inventada Nunes" in _texto(pagina, "#rh-mes-horas")
+
+    _ir(pagina, "funcionarios?aba=ferias")
+    pergunta = f"form[data-enviar=informar-ferias][data-id='{pessoa}']"
+    pagina.select_option(f"{pergunta} select", index=1)
+    pagina.click(f"{pergunta} button")
+    pagina.wait_for_selector(pergunta, state="detached", timeout=20_000)
+    pagina.locator(f"[data-acao=marcar-ferias][data-pessoa='{pessoa}']").first.click()
+    pagina.fill("#rh-f-inicio", (hoje + timedelta(days=60)).isoformat())
+    pagina.wait_for_selector("#rh-f-conta .rh-datas", timeout=20_000)
+    assert "Pagar até" in _texto(pagina, "#rh-f-conta") and "1/3 a mais" in _texto(pagina, "#rh-f-conta")
+    pagina.click(".modal [data-salvar]")
+    pagina.wait_for_selector("text=Férias marcadas. Pague até", timeout=20_000)
     assert not pagina.erros, pagina.erros
