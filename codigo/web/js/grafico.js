@@ -84,8 +84,8 @@ export function montarGrafico(el, serie) {
 }
 
 /** Barras empilhadas genéricas: linhas [{ rotulo, valores: { chave: valor } }] e series [{ chave, rotulo, cor }]. */
-export function montarGraficoSeries(el, { linhas, series, vazio = "Sem dados no período." }) {
-  const L = 760;
+export function montarGraficoSeries(el, { linhas, series, vazio = "Sem dados no período.", titulo = "Gastos por mês" }) {
+  const L = Math.max(300, el.clientWidth || 760); // na largura do lugar: assim o texto tem o mesmo tamanho no celular e no computador
   const A = 270;
   const m = { topo: 14, dir: 8, base: 30, esq: 58 };
   const totalDe = (linha) => series.reduce((soma, s) => soma + (linha.valores[s.chave] || 0), 0);
@@ -100,7 +100,7 @@ export function montarGraficoSeries(el, { linhas, series, vazio = "Sem dados no 
   const passo = larguraUtil / linhas.length;
   const larguraBarra = Math.min(34, passo * 0.6);
   const y = (v) => m.topo + alturaUtil - (v / maximo) * alturaUtil;
-  const cadaRotulo = Math.ceil(linhas.length / 14);
+  const cadaRotulo = Math.ceil(linhas.length / Math.floor(larguraUtil / 49));
 
   let svg = "";
   for (let i = 0; i <= 4; i++) {
@@ -126,7 +126,7 @@ export function montarGraficoSeries(el, { linhas, series, vazio = "Sem dados no 
     svg += `<rect class="coluna-hover" data-i="${i}" x="${x}" y="${m.topo}" width="${passo}" height="${alturaUtil}"/>`;
   });
 
-  el.innerHTML = `<div class="grafico"><svg viewBox="0 0 ${L} ${A}" role="img" aria-label="Gastos por mês">${svg}</svg><div class="tooltip" hidden></div></div>`;
+  el.innerHTML = `<div class="grafico"><svg viewBox="0 0 ${L} ${A}" role="img" aria-label="${esc(titulo)}">${svg}</svg><div class="tooltip" hidden></div></div>`;
   const caixa = el.querySelector(".grafico");
   const dica = el.querySelector(".tooltip");
   const svgEl = el.querySelector("svg");

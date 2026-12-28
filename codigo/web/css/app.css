@@ -398,6 +398,7 @@ select.input { padding-right: 28px; }
   position: relative;
   display: flex;
   flex-direction: column;
+  align-items: stretch; /* "kpi marca" também pega o estilo do logotipo do menu (.marca), que centraliza */
   gap: 4px;
   padding: 18px 18px 16px;
   overflow: hidden;
@@ -1232,7 +1233,7 @@ body.arrastando .soltar-overlay { display: grid; }
 .linha-centro:hover { background: var(--superficie-2); }
 .linha-centro .cor { width: 10px; height: 10px; margin-top: 5px; border-radius: 3px; flex: none; }
 .linha-centro .info { flex: 1; min-width: 0; }
-.linha-centro .topo { display: flex; justify-content: space-between; gap: 10px; }
+.linha-centro .topo { position: static; display: flex; justify-content: space-between; gap: 10px; padding: 0; border: 0; background: none; backdrop-filter: none; } /* sem o estilo do cabeçalho da página (.topo) */
 .linha-centro .topo strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .linha-centro .valor { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tabela tfoot td { padding: 12px 14px; font-weight: 700; border-top: 2px solid var(--borda-forte); }
@@ -1587,7 +1588,7 @@ body.arrastando .soltar-overlay { display: grid; }
 .fechamento-resumo strong.erro { color: var(--erro); }
 .fechamento-resumo strong.ok { color: var(--ok); }
 .fechamento-resumo strong.info { color: var(--info); }
-.fechamento-secao { display: flex; align-items: center; gap: 8px; margin: 18px 0 6px; font-size: 14px; }
+h4.fechamento-secao { display: flex; align-items: center; gap: 8px; margin: 18px 0 6px; font-size: 14px; } /* só o título em Empresas: as seções do Fechamento do mês usam a mesma classe */
 
 .emp-envio { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
 .emp-envio h3 { display: flex; align-items: center; gap: 9px; font-size: 15px; margin: 0; }
