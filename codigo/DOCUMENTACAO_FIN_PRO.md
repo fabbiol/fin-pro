@@ -1174,6 +1174,8 @@ Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Horas extras*
   imagem da sua parte.
 - **Pessoa nova** entra no Cadastro com os dados do holerite. Em quem já está no cadastro, só os campos vazios são
   completados; o salário só muda se você marcar **Mudar o salário do cadastro**.
+- **CPF no cadastro errado**: a pessoa é achada pelo CPF. Se o nome do holerite for outro, a tela avisa, para ele não ir
+  para a pasta de outra pessoa.
 - **Holerite repetido** (mesma pessoa, tipo, mês e parcela): a tela avisa e você escolhe não guardar, **substituir** o
   antigo (o pagamento e o comprovante dele continuam) ou guardar os dois.
 - O **recibo de férias** com as datas do descanso já marca as férias da pessoa.
@@ -1185,7 +1187,7 @@ Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Horas extras*
   pagar e **quem está sem holerite** no mês.
 - **Marcar como pago**: um por um ou vários de uma vez, com o dia do pagamento. **Anexar comprovante** (PDF ou foto) em
   cada um. **Corrigir** e **Excluir** ficam na mesma linha.
-- **Exportar Excel** com os holerites do filtro.
+- Botão **Excel**: baixa a planilha com os holerites do filtro.
 
 ### 24.3 Horas extras
 
@@ -1204,7 +1206,7 @@ Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Horas extras*
   do mesmo mês.
 - **Guardar como holerite**: para horas pagas à parte. Cria um demonstrativo em PDF, com espaço para a assinatura, e um
   holerite do tipo Horas extras. **Horas lançadas não entram sozinhas em Gastos**: o que conta é o holerite.
-- **Exportar Excel** do mês.
+- Botão **Excel**: baixa a planilha do mês.
 - Avisos que não travam: mais de 2 horas no mesmo dia, adicional menor que 50% e domingo ou feriado com menos de 100%.
 - Entram só os feriados nacionais e a Sexta-feira Santa. Em feriado da cidade ou do estado, digite o adicional do dia.
 
