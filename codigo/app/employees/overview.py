@@ -12,6 +12,7 @@ from .models import (ADVANCE, FIXED, INSTALLMENTS, OVERTIME, PAID, PAYMENT, PAYS
 FIRST, SECOND, WHOLE = INSTALLMENTS
 SPENDING_NAMES = {PAYMENT: "Folha de pagamento", VACATION: "Férias", THIRTEENTH: "13º salário", OVERTIME: "Horas extras",
                   ADVANCE: "Adiantamento de salário", TERMINATION: "Rescisão"}
+NO_PAYSLIP, WAITING = "Sem holerite", "Aguardando"  # parcela do 13º que ainda não tem holerite: depois e antes do prazo
 
 
 def _names(people: list[str], limit: int = 4) -> str:
@@ -45,12 +46,13 @@ def thirteenth(year: int) -> dict:
         parts = []
         for name, value in ((FIRST, half), (SECOND, rules.money(total - half) if total is not None else None)):
             slips = [p for p in mine if _installment(p) in (name, WHOLE)]
+            overdue = deadlines[name] < today
             if slips:
-                status = "Paga" if all(p["status"] == PAID for p in slips) else "A pagar"
+                status = "Paga" if all(p["status"] == PAID for p in slips) else "Atrasada" if overdue else "A pagar"
             elif left or not twelfths:
                 status = "Na rescisão" if left else "Sem direito"
-            else:  # ano passado sem holerite: pode ter sido pago antes de o Fin Pro guardar os holerites
-                status = "Sem holerite" if year < today.year else "Atrasada" if deadlines[name] < today else "Falta"
+            else:  # sem holerite não dá para dizer que não foi paga: pode ter sido, sem ninguém guardar aqui
+                status = NO_PAYSLIP if overdue else WAITING
             parts.append({"parcela": name, "estimativa": value, "situacao": status, "valor": sum(p["valor"] or 0 for p in slips) or None,
                           "holerites": [p["id"] for p in slips]})
         people.append({"funcionario_id": employee["id"], "funcionario": employee["nome"], "avos": twelfths, "media_horas": average,
@@ -103,7 +105,7 @@ def _alerts(people: list[dict], today: date) -> list[dict]:
     if today.month >= 11:
         bonus = thirteenth(today.year)
         for index, name in enumerate((FIRST, SECOND) if today.month == 12 else (FIRST,)):
-            lacking = [p["funcionario"] for p in bonus["pessoas"] if p["parcelas"][index]["situacao"] in ("Falta", "Atrasada")]
+            lacking = [p["funcionario"] for p in bonus["pessoas"] if p["parcelas"][index]["situacao"] in (NO_PAYSLIP, WAITING)]
             deadline = bonus["prazos"][name]
             if lacking and stored:
                 alert("aviso", f"13º: {name} {'venceu' if deadline < today else 'vence'} em {deadline:%d/%m/%Y}",
@@ -135,8 +137,8 @@ def overview() -> dict:
     everyone = registry.employees()
     active = [e for e in everyone if e["situacao"] == "Ativo"]
     series = _series(today)
-    paid_months = [s for s in series if s["total"]]
-    latest = paid_months[-1] if paid_months else None
+    # a folha mais nova que já chegou: o 13º e as férias aparecem antes dela, num mês que ainda não fechou
+    latest = next((s for kind in (PAYMENT, None) for s in reversed(series) if (s["tipos"].get(kind) if kind else s["total"])), None)
     before = series[series.index(latest) - 1] if latest and series.index(latest) else None
     pending = [p for p in rows(payslips.SHEET) if p["status"] == PENDING]
     hours = overtime.of_month(month)["total"]
@@ -166,7 +168,7 @@ def card(id_: int) -> dict:
 def for_spending() -> list[dict]:
     """A folha no formato da análise de Gastos: somada por tipo, mês, centro de custo e datas, sem o nome de ninguém.
 
-    Quem vê os Gastos pode não ter permissão para ver os salários."""
+    Quem vê os Gastos pode não ter permissão para ver os salários. O mês fica fora do nome porque Gastos soma por nome."""
     groups: dict[tuple, list[dict]] = {}
     for payslip in rows(payslips.SHEET):
         if not payslip.get("valor"):
@@ -178,11 +180,10 @@ def for_spending() -> list[dict]:
     result = []
     for (kind, installment, month, center, status, due, paid_on, stored_on), found in groups.items():
         value = rules.money(sum(p["valor"] for p in found))
-        name = SPENDING_NAMES[kind] + (f" ({installment.lower()})" if installment else "")
-        count = f"{len(found)} holerite{'s' if len(found) > 1 else ''}"
+        detail = " · ".join(filter(None, (installment, month_name(month), f"{len(found)} holerite{'s' if len(found) > 1 else ''}")))
         result.append({"id": min(p["id"] for p in found), "valor": value, "valor_pago": value if status == PAID else None,
                        "centro_custo": center, "status": status, "vencimento": due, "data_pagamento": paid_on,
                        "data_lancamento": datetime.combine(stored_on, datetime.min.time()) if stored_on else None,
-                       "beneficiario": f"{name} · {month_name(month)}", "descricao": count, "numero_documento": count,
+                       "beneficiario": SPENDING_NAMES[kind], "descricao": detail, "numero_documento": detail,
                        "comprovante": "", "comprovante_nome": "", "pago_por": "", "competencia": month, "quantidade": len(found)})
     return sorted(result, key=lambda r: (r["vencimento"], r["id"]))

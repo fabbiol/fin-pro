@@ -202,7 +202,7 @@ def test_recibo_de_ferias_ja_marca_as_ferias(client):
     assert saved.status_code == 201, saved.text
     payslip = saved.json()["guardados"][0]
     period = client.get(f"{URL}/ferias").json()["pessoas"][0]["periodos"][0]
-    assert (period["situacao"], period["saldo"], period["marcadas"][0]["holerite_id"]) == ("Tirada", 0, payslip["id"])
+    assert (period["situacao"], period["saldo"], period["marcadas"][0]["holerite_id"]) == ("Marcada", 0, payslip["id"])
     assert client.delete(f"{URL}/holerites/{payslip['id']}").status_code == 204
     assert client.get(f"{URL}/ferias").json()["pessoas"][0]["periodos"][0]["marcadas"][0]["holerite_id"] is None  # as férias ficam
     assert maria["id"] == client.get(f"{URL}/ferias").json()["agenda"][0]["funcionario_id"]
@@ -231,6 +231,8 @@ def test_pagar_corrigir_e_comprovante(client):
 
     one = client.patch(f"{URL}/holerites/{ids[0]}", json={"competencia": "2026-10", "observacoes": "refeito"}).json()
     assert (one["competencia"], one["data_pagamento"][:10], one["observacoes"]) == ("2026-10", "2026-12-07", "refeito")
+    assert client.patch(f"{URL}/holerites/{ids[0]}", json={"centro_custo": "Obras"}).json()["centro_custo"] == "Obras"
+    assert [line["centro_custo"] for line in overview.for_spending() if line["competencia"] == "2026-10"] == ["Obras"]
     back = client.patch(f"{URL}/holerites/{ids[0]}", json={"pago": False, "data": None}).json()
     assert (back["status"], back["data_pagamento"], back["vencimento"]) == ("Pendente", None, None)
     moved = {"funcionario_id": saved[1]["funcionario_id"], "competencia": "2026-11"}
@@ -377,7 +379,9 @@ def test_ferias_periodos_prazos_e_marcacao(client):
 
     saved = client.post(f"{URL}/ferias", json=ask)
     assert saved.status_code == 201
-    assert client.get(f"{URL}/ferias").json()["pessoas"][0]["periodos"][0]["situacao"] == "Tirada"
+    trip = client.get(f"{URL}/ferias").json()["agenda"][0]
+    assert (trip["situacao"], trip["pagar_ate"]) == ("Marcada", "2026-12-31")  # 2 dias antes caem no sábado, e na sexta é feriado
+    assert client.get(f"{URL}/ferias").json()["pessoas"][0]["periodos"][0]["situacao"] == "Marcada"  # só vira "Tirada" depois que as férias acabam
     id_ = saved.json()["ferias"]["id"]
     _error(client.post(f"{URL}/ferias", json={**ask, "data_inicio": "2027-01-10"}), 409, "ferias_em_cima")
     _error(client.post(f"{URL}/ferias", json={**ask, "data_inicio": "2027-02-01", "dias": 5, "dias_vendidos": 0}), 422, "dias_demais")
@@ -403,9 +407,17 @@ def test_decimo_terceiro_do_ano(client):
     first, second = by_name[MARIA["name"]]["parcelas"]
     overtime_share = round(round(2400 / 220, 4) * 1.5 / 12, 2)
     assert by_name[MARIA["name"]]["total"] == 2400 + overtime_share
-    assert (first["situacao"], first["valor"], second["situacao"]) == ("Paga", 1200, "Atrasada")
+    assert (first["situacao"], first["valor"], second["situacao"]) == ("Paga", 1200, "Sem holerite")  # o prazo da 2ª passou em 18/12
     assert (by_name[JOAO["name"]]["avos"], by_name[JOAO["name"]]["total"]) == (6, 600)
     assert year["total"]["pago"] == 1200 and joao["id"] == by_name[JOAO["name"]]["funcionario_id"]
+    other = client.get(f"{URL}/holerites", params={"tipo": "Pagamento"}).json()  # a tela mostra a quantidade de cada tipo, com qualquer um escolhido
+    assert (other["holerites"], other["por_tipo"]) == ([], [{"tipo": "13º salário", "quantidade": 1, "valor": 1200}])
+
+    late = _read(client, pdf([two_copies(MARIA, title="Recibo de 13º Salário - 2ª Parcela", month="Dezembro/2026",
+                                         items=[("0201", "13 SALARIO 2 PARCELA", "12/12", 1200.0, None)])]))[0]
+    _save(client, [_line(late, data="2026-12-18")])
+    parts = client.get(f"{URL}/decimo", params={"ano": 2026}).json()["pessoas"]
+    assert [p["parcelas"][1]["situacao"] for p in parts if p["funcionario"] == MARIA["name"]] == ["Atrasada"]
 
 
 # --------------------------------------------------------------------------- cadastro, resumo e planilhas
@@ -448,6 +460,12 @@ def test_resumo_mostra_numeros_e_o_que_precisa_de_atencao(client):
     titles = [a["titulo"] for a in summary["avisos"]]
     assert titles[0] == "3 holerites com o pagamento atrasado"
     assert any("13º: 2ª parcela venceu em 18/12/2026" in t for t in titles) and any("cadastros incompletos" in t for t in titles)
+
+    # o 13º de dezembro chega antes da folha do mês: o número do resumo continua sendo a última folha
+    bonus = _read(client, everyone([MARIA], month="Dezembro/2026", title="Recibo de 13º Salário - 2ª Parcela"))
+    _save(client, [_line(bonus[0], data="2026-12-18")])
+    summary = client.get(f"{URL}/resumo").json()
+    assert summary["folha"]["mes"] == "2026-11" and list(summary["meses"][-1]["tipos"]) == ["13º salário"]
 
 
 def test_planilhas_para_o_contador(client):
@@ -513,7 +531,7 @@ def test_para_gastos_vai_so_a_soma_sem_o_nome_de_ninguem(client):
     _save(client, [_line(f, data="2026-12-07") for f in _read(client, everyone())])
     line = overview.for_spending()[0]
     assert (line["valor"], line["quantidade"], line["centro_custo"], line["vencimento"]) == (round(3 * NET, 2), 3, "Pessoal", date(2026, 12, 7))
-    assert line["beneficiario"] == "Folha de pagamento · novembro de 2026" and line["descricao"] == "3 holerites"
+    assert (line["beneficiario"], line["numero_documento"]) == ("Folha de pagamento", "novembro de 2026 · 3 holerites")
     assert not any(p["name"].split()[0] in str(line).upper() for p in (MARIA, JOAO, PEDRO))
 
 
@@ -530,7 +548,7 @@ def test_a_folha_entra_em_gastos_no_fechamento_e_nos_relatorios(client, monkeypa
     spent = client.get("/api/gastos", params=december).json()
     assert (spent["total"], spent["total_folha"], spent["total_pix"]) == (three, three, 0)
     assert [(c["centro"], c["folha"], c["pagos"], c["pendentes"]) for c in spent["centros"]] == [("Pessoal", three, two, NET)]
-    assert spent["maiores"][0]["nome"] == "Folha de pagamento · novembro de 2026"
+    assert (spent["maiores"][0]["nome"], spent["maiores"][0]["quantidade"]) == ("Folha de pagamento", 2)  # uma linha só, com os pagos e os a pagar
     assert client.get("/api/gastos", params={**december, "tipo": "folha", "situacao": "pagos"}).json()["total"] == two
     assert client.get("/api/gastos", params={**december, "tipo": "pix"}).json()["total"] == 0
     sheet = load_workbook(io.BytesIO(client.get("/api/gastos/exportar", params=december).content))["Por centro de custo"]

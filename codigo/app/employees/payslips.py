@@ -101,25 +101,27 @@ def without_payslip(month: str) -> list[dict]:
 def search(month: str = "", year: str = "", kind: str = "", employee_id: int | None = None, status: str = "", q: str = "") -> dict:
     """Os holerites do filtro, do mais novo para o mais antigo, com os totais."""
     wanted = plain(q)
-    found = []
+    matches = []
     for payslip in rows(SHEET):
         if ((month and payslip["competencia"] != month) or (year and not (payslip["competencia"] or "").startswith(year))
-                or (kind and payslip["tipo"] != kind) or (status and payslip["status"] != status)
-                or (employee_id and payslip["funcionario_id"] != employee_id)):
+                or (status and payslip["status"] != status) or (employee_id and payslip["funcionario_id"] != employee_id)):
             continue
         if wanted and wanted not in plain(" ".join(str(payslip.get(k) or "") for k in ("funcionario", "tipo", "parcela", "observacoes"))):
             continue
-        found.append(public(payslip))
-    found.sort(key=lambda p: plain(p["funcionario"]))
-    found.sort(key=lambda p: p["competencia"] or "", reverse=True)
+        matches.append(public(payslip))
+    matches.sort(key=lambda p: plain(p["funcionario"]))
+    matches.sort(key=lambda p: p["competencia"] or "", reverse=True)
+    found = [p for p in matches if not kind or p["tipo"] == kind]
 
-    def total(condition=lambda p: True) -> dict:
-        chosen = [p for p in found if condition(p)]
+    def total(condition=lambda p: True, among: list[dict] = found) -> dict:
+        chosen = [p for p in among if condition(p)]
         return {"quantidade": len(chosen), "valor": rules.money(sum(p["valor"] or 0 for p in chosen))}
 
     return {"holerites": found, "total": total(), "pagos": total(lambda p: p["status"] == PAID),
             "a_pagar": total(lambda p: p["status"] == PENDING), "atrasados": total(lambda p: p["atrasado"]),
-            "por_tipo": [{"tipo": t, **total(lambda p, t=t: p["tipo"] == t)} for t in PAYSLIP_TYPES if any(p["tipo"] == t for p in found)],
+            # todos os tipos do período, mesmo com um deles escolhido: a tela mostra a quantidade de cada um
+            "por_tipo": [{"tipo": t, **total(lambda p, t=t: p["tipo"] == t, matches)} for t in PAYSLIP_TYPES
+                         if any(p["tipo"] == t for p in matches)],
             "sem_holerite": without_payslip(month) if month and not (kind or status or q or employee_id) else [],
             "meses": sorted({p["competencia"] for p in rows(SHEET) if p["competencia"]}, reverse=True)}
 

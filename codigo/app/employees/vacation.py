@@ -16,7 +16,7 @@ from .base import EmployeeError, add, as_day, change, get, lock, remove, rows, t
 
 SHEET = "ferias"
 SOON = 90  # dias antes do prazo em que o aviso aparece
-FORMING, OPEN, NEAR, OVERDUE, DONE, UNKNOWN = "Em formação", "A tirar", "Vence logo", "Vencida", "Tirada", "A informar"
+FORMING, OPEN, NEAR, OVERDUE, BOOKED, DONE, UNKNOWN = "Em formação", "A tirar", "Vence logo", "Vencida", "Marcada", "Tirada", "A informar"
 
 
 def entries_of(employee_id: int, everyone: list[dict] | None = None) -> list[dict]:
@@ -45,7 +45,7 @@ def periods(employee: dict, entries: list[dict] | None = None, today: date | Non
         right, (taken, sold) = rules.vacation_days(absences), _used(mine)
         balance, forming = max(0, right - taken - sold), end >= today
         if balance == 0 or (since and start < since):
-            status = DONE
+            status = BOOKED if any(as_day(v["data_fim"]) >= today for v in mine) else DONE
         elif forming:
             status = FORMING
         elif since is None:
@@ -190,9 +190,9 @@ def overview() -> dict:
                        "desde_opcoes": [start for start, _, _ in rules.acquisition_periods(as_day(employee["admissao"]), today)]
                        if employee.get("admissao") else [],
                        "precisa_informar": "ferias_desde" in employee["falta"]})
-    order = {OVERDUE: 0, NEAR: 1, UNKNOWN: 2, OPEN: 3, FORMING: 4, DONE: 5}
-    people.sort(key=lambda p: (min((order[x["situacao"]] for x in p["periodos"]), default=6),
+    order = {OVERDUE: 0, NEAR: 1, UNKNOWN: 2, OPEN: 3, FORMING: 4, BOOKED: 5, DONE: 6}
+    people.sort(key=lambda p: (min((order[x["situacao"]] for x in p["periodos"]), default=7),
                                min((x["limite"] for x in p["periodos"] if x["saldo"]), default=date.max), registry.plain(p["funcionario"])))
-    schedule = [{**v, "situacao": "Em férias" if as_day(v["data_inicio"]) <= today else "Marcada"}
+    schedule = [{**v, "situacao": "Em férias" if as_day(v["data_inicio"]) <= today else "Marcada", "pagar_ate": pay_until(as_day(v["data_inicio"]))}
                 for v in sorted(everyone, key=lambda v: as_day(v["data_inicio"]) or date.min) if (as_day(v["data_fim"]) or date.min) >= today]
     return {"pessoas": people, "agenda": schedule}

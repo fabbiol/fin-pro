@@ -86,6 +86,10 @@ class PayslipFields(BaseModel):
     confirmado: bool = False  # a pessoa viu que é repetido e quis guardar mesmo assim
 
 
+class PayslipChange(PayslipFields):
+    centro_custo: str | None = Field(None, max_length=200)
+
+
 class PayslipDraft(PayslipFields):
     """Um holerite lido e conferido na tela."""
     rascunho: str = Field(..., max_length=40)
@@ -263,7 +267,7 @@ def export_payslips(mes: str = "", ano: str = "", tipo: str = "", funcionario_id
 
 
 @router.patch("/holerites/{id_:int}")
-def change_payslip(id_: int, data: PayslipFields, request: Request):
+def change_payslip(id_: int, data: PayslipChange, request: Request):
     payslip = payslips.update(id_, data.model_dump(exclude_unset=True), autor(request))
     log.info("Holerite %s alterado (%s)", id_, autor(request))
     return payslip
