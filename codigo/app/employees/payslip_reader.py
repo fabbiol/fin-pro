@@ -113,6 +113,12 @@ def plain(text) -> str:
     return re.sub(r"\s+", " ", clean).strip().lower()
 
 
+def name_parts(name: str) -> tuple[str, set[str]]:
+    """O primeiro nome e os sobrenomes (sem "de", "da"…), para comparar nomes escritos de jeitos diferentes."""
+    first, *others = re.findall(r"[a-z0-9]+", plain(name)) or [""]
+    return first, {word for word in others if word not in ("de", "da", "do", "das", "dos", "e")}
+
+
 def _amounts(text: str) -> list[tuple[float, int, int]]:
     """Os valores em reais do texto: ``[(valor, início, fim), ...]``."""
     return [(float(m.group(1).replace(".", "") + "." + m.group(2)), m.start(), m.end()) for m in RE_MOEDA.finditer(text)]

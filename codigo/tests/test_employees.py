@@ -194,6 +194,16 @@ def test_holerite_completa_so_o_que_falta_no_cadastro(client):
     assert client.get(f"{URL}/horas", params={"mes": "2026-11"}).json()["lancamentos"][0]["valor_hora"] == 10.5
 
 
+def test_avisa_quando_o_cpf_do_holerite_esta_no_cadastro_de_outra_pessoa(client):
+    joao = _employee(client, nome=JOAO["name"], cpf=MARIA["cpf"])  # o CPF da Maria foi digitado no cadastro do João
+    found = _read(client, pdf([two_copies(MARIA)]))[0]
+    assert found["funcionario_id"] == joao["id"]
+    assert f"no nome de {MARIA['name']}, mas o CPF é o do cadastro de {JOAO['name']}" in found["avisos"][0]
+    # o mesmo nome escrito mais curto não é outra pessoa
+    assert client.patch(f"{URL}/{joao['id']}", json={"nome": "Maria Santos"}).status_code == 200
+    assert not any("no nome de" in w for w in _read(client, pdf([two_copies(MARIA)]))[0]["avisos"])
+
+
 def test_recibo_de_ferias_ja_marca_as_ferias(client):
     maria = _employee(client, ferias_desde="2025-03-10")
     found = _read(client, vacation_slip())[0]

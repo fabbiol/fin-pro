@@ -11,7 +11,7 @@ from . import labor_rules as rules
 from . import overtime, payslips, registry, vacation
 from .base import as_day, get, month_name, rows
 from .models import (ADVANCE, FIXED, INSTALLMENTS, OVERTIME, PAID, PAYMENT, PAYSLIP_TYPES, PENDING, TERMINATION, THIRTEENTH, VACATION)
-from .payslip_reader import plain
+from .payslip_reader import name_parts, plain
 
 FIRST, SECOND, WHOLE = INSTALLMENTS
 SPENDING_NAMES = {PAYMENT: "Folha de pagamento", VACATION: "Férias", THIRTEENTH: "13º salário", OVERTIME: "Horas extras",
@@ -84,9 +84,8 @@ def _series(today: date) -> list[dict]:
 
 def _is_about(name: str, receiver: str, description: str) -> bool:
     """Se o lançamento fala desta pessoa: o primeiro nome com um sobrenome, sozinho, ou junto de uma palavra como "salário"."""
-    first, *others = plain(name).split() or [""]
+    first, surnames = name_parts(name)
     found = set(re.findall(r"[a-z0-9]+", plain(f"{receiver} {description}")))
-    surnames = {word for word in others if word not in ("de", "da", "do", "das", "dos", "e")}
     return first in found and bool(surnames & found or plain(receiver) == first or PAYROLL_WORDS.search(plain(description)))
 
 

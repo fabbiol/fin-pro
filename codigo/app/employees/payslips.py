@@ -21,7 +21,7 @@ from . import labor_rules as rules
 from . import payslip_reader, registry, vacation
 from .base import EmployeeError, add, as_day, center, change, get, lock, month_name, remove, rows, text, valid_month, write
 from .models import INSTALLMENTS, OVERTIME, PAID, PAYMENT, PAYSLIP_TYPES, PENDING, THIRTEENTH, VACATION
-from .payslip_reader import plain
+from .payslip_reader import name_parts, plain
 
 SHEET = "holerites"
 AMOUNTS = ("proventos", "descontos", "salario_base", "inss", "irrf", "fgts")
@@ -129,9 +129,19 @@ def search(month: str = "", year: str = "", kind: str = "", employee_id: int | N
 # --------------------------------------------------------------------------- ler o arquivo, para conferir
 
 
+def _same_person(one: str, other: str) -> bool:
+    """Se os dois nomes podem ser da mesma pessoa: o mesmo primeiro nome e, quando os dois têm, um sobrenome em comum."""
+    (first, surnames), (second, others) = name_parts(one), name_parts(other)
+    return first == second and (not surnames or not others or bool(surnames & others))
+
+
 def _notes(fields: dict, employee: dict | None, people: list[dict]) -> list[str]:
     """O que merece atenção na conferência."""
     notes = []
+    if employee and fields["nome"] and not _same_person(employee["nome"], fields["nome"]):
+        # um CPF digitado no cadastro errado mandaria o holerite para a pasta de outra pessoa
+        notes.append(f"Este holerite está no nome de {fields['nome']}, mas o CPF é o do cadastro de {employee['nome']}. "
+                     "Confira de quem ele é antes de guardar.")
     if employee is None and fields["nome"] and any(plain(e["nome"]) == plain(fields["nome"]) for e in people):
         notes.append("Já há alguém com este nome no cadastro. Escolha a pessoa na lista ou, se for outra, cadastre como nova.")
     if not (fields["nome"] or fields["cpf"]) and fields["valor"] is None:
