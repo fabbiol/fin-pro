@@ -1183,8 +1183,8 @@ Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Horas extras*
 
 ### 24.2 Lista dos holerites
 
-- Filtros por mês (setas ou lista), tipo, pessoa, situação e busca. No alto: o total, quanto já foi pago, quanto falta
-  pagar e **quem está sem holerite** no mês.
+- Filtros por mês (setas ou lista), tipo, pessoa, situação e busca pelo nome ou pela função. No alto: o total, quanto já
+  foi pago, quanto falta pagar e **quem está sem holerite** no mês.
 - **Marcar como pago**: um por um ou vários de uma vez, com o dia do pagamento. **Anexar comprovante** (PDF ou foto) em
   cada um. **Corrigir** e **Excluir** ficam na mesma linha.
 - Botão **Excel**: baixa a planilha com os holerites do filtro.
@@ -1230,8 +1230,10 @@ Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Horas extras*
 
 ### 24.6 Cadastro
 
-- Nome, CPF, código, cargo, admissão, saída, salário, de onde vem o valor da hora, horas por semana e **centro de custo**
+- Nome, CPF, código, função, admissão, saída, salário, de onde vem o valor da hora, horas por semana e **centro de custo**
   (sem escolher, é o **Pessoal**).
+- A **função** vem do holerite e aparece embaixo do nome nas listas de holerites, férias, 13º e horas. Vai também para as
+  planilhas, o demonstrativo das horas e o aviso de férias. Para corrigir ou completar, edite a pessoa aqui.
 - **Ficha** da pessoa: holerites, horas, férias e dados numa tela só.
 - Quem tem holerite, horas ou férias não pode ser excluído: informe a **data de saída**. Os registros continuam guardados.
 

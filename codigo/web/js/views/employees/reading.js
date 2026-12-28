@@ -11,7 +11,7 @@ import {
 const NEW = "novo"; // no campo Funcionário: cadastrar a pessoa que veio no holerite
 const AMOUNTS = [["proventos", "Total de vencimentos"], ["descontos", "Total de descontos"], ["salario_base", "Salário base"],
   ["inss", "INSS"], ["irrf", "Imposto de renda"], ["fgts", "FGTS do mês"]];
-const NEW_PERSON = [["nome", "Nome completo", "text", "col-2"], ["cpf", "CPF", "text"], ["admissao", "Admissão", "date"], ["cargo", "Cargo", "text", "col-2"]];
+const NEW_PERSON = [["nome", "Nome completo", "text", "col-2"], ["cpf", "CPF", "text"], ["admissao", "Admissão", "date"], ["cargo", "Função", "text", "col-2"]];
 const PERSON_FIELDS = ["nome", "cpf", "codigo", "cargo", "departamento", "empregador", "empregador_cnpj", "admissao"];
 const PATIENCE = 8; // falhas seguidas de conexão antes de desistir de acompanhar uma leitura
 
@@ -192,7 +192,7 @@ function notesHtml(d) {
   }
   d.avisos.forEach((text) => notes.push(notice("aviso", esc(text))));
   if (d.person === NEW) {
-    notes.push(notice("info", `<strong>Pessoa nova.</strong> ${esc(d.newPerson.nome || "Ela")} entra no cadastro ao guardar${d.open ? "" : " (abra para ver os dados)"}.`));
+    notes.push(notice("info", `<strong>Pessoa nova.</strong> ${esc([d.newPerson.nome || "Ela", d.newPerson.cargo].filter(Boolean).join(", "))}${d.newPerson.cargo ? "," : ""} entra no cadastro ao guardar${d.open ? "" : " (abra para ver os dados)"}.`));
   }
   const person = personOf(d.person);
   if (person?.salario && d.salary && Math.abs(person.salario - d.salary) >= 0.01) {

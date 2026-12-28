@@ -100,13 +100,15 @@ def without_payslip(month: str) -> list[dict]:
 
 def search(month: str = "", year: str = "", kind: str = "", employee_id: int | None = None, status: str = "", q: str = "") -> dict:
     """Os holerites do filtro, do mais novo para o mais antigo, com os totais."""
-    wanted = plain(q)
+    wanted, people = plain(q), registry.by_id()
     matches = []
     for payslip in rows(SHEET):
         if ((month and payslip["competencia"] != month) or (year and not (payslip["competencia"] or "").startswith(year))
                 or (status and payslip["status"] != status) or (employee_id and payslip["funcionario_id"] != employee_id)):
             continue
-        if wanted and wanted not in plain(" ".join(str(payslip.get(k) or "") for k in ("funcionario", "tipo", "parcela", "observacoes"))):
+        role = people.get(payslip["funcionario_id"], {}).get("cargo")
+        seen = (payslip["funcionario"], role, payslip["tipo"], payslip["parcela"], payslip["observacoes"])
+        if wanted and wanted not in plain(" ".join(str(value or "") for value in seen)):
             continue
         matches.append(public(payslip))
     matches.sort(key=lambda p: plain(p["funcionario"]))

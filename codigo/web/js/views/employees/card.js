@@ -28,7 +28,7 @@ function paint(target) {
     ["Centro de custo", esc(p.centro_custo) || "—"], ...(p.observacoes ? [["Observações", esc(p.observacoes)]] : [])];
   target.innerHTML = `
     <section class="card rh-ficha"><div class="rh-ficha-topo"><a class="btn-icone" href="${PAGE}?aba=cadastro" title="Voltar ao cadastro" aria-label="Voltar ao cadastro">${icone("chevron-esq", 18)}</a>
-      <div><h2>${esc(p.nome)}</h2><p class="sutil">${esc(p.cargo) || "Sem cargo"} <span class="chip ${left ? "apagado" : "ok"}">${esc(p.situacao)}</span></p></div><span class="espaco"></span>
+      <div><h2>${esc(p.nome)}</h2><p class="sutil">${esc(p.cargo) || "Função não informada"} <span class="chip ${left ? "apagado" : "ok"}">${esc(p.situacao)}</span></p></div><span class="espaco"></span>
       <button class="btn btn-sm" data-acao="editar-funcionario" data-id="${p.id}">${icone("editar", 15)} Editar</button>
       ${data.holerites.length ? `<a class="btn btn-sm btn-fantasma" href="${API}/holerites/exportar?funcionario_id=${p.id}">${icone("planilha", 15)} Excel dos holerites</a>` : ""}</div>
       <dl class="rh-dados">${facts.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>${missingHtml(p)}</section>

@@ -2,7 +2,7 @@
 import { api } from "../../api.js";
 import { icone } from "../../icons.js";
 import { brl, dataBR, esc, hojeISO } from "../../ui.js";
-import { API, cardLink, empty, notice, PAGE, summaryItem, THIRTEENTH, view } from "./state.js";
+import { API, empty, loadPeople, notice, PAGE, personCell, summaryItem, THIRTEENTH, view } from "./state.js";
 
 const STATUS = { "Paga": "ok", "A pagar": "aviso", "Atrasada": "erro", "Aguardando": "info", "Sem holerite": "aviso", "Na rescisão": "apagado", "Sem direito": "apagado" };
 /** Num ano que já passou, a falta do holerite não é pendência: pode ter sido pago antes de o Fin Pro guardar os holerites. */
@@ -16,7 +16,7 @@ export function open(params) {
 
 export async function load() {
   year ||= hojeISO().slice(0, 4);
-  data = await api.get(`${API}/decimo`, { ano: year });
+  [data] = await Promise.all([api.get(`${API}/decimo`, { ano: year }), loadPeople()]);
   return paint;
 }
 
@@ -45,7 +45,7 @@ function paint(target) {
 }
 
 function rowHtml(p) {
-  return `<tr><td data-rotulo="Funcionário">${cardLink(p.funcionario_id, p.funcionario)}${p.saiu ? `<div class="sutil">saiu em ${dataBR(p.saiu)}</div>` : ""}</td>
+  return `<tr><td data-rotulo="Funcionário">${personCell(p.funcionario_id, p.funcionario)}${p.saiu ? `<div class="sutil">saiu em ${dataBR(p.saiu)}</div>` : ""}</td>
     <td data-rotulo="Meses no ano">${p.avos} de 12${p.sem_admissao ? `<div class="sutil rh-falta">falta a admissão</div>` : ""}</td>
     <td class="num" data-rotulo="13º inteiro">${p.total === null ? `<a href="${PAGE}?aba=ficha&id=${p.funcionario_id}" class="rh-falta">falta o salário</a>` : brl(p.total)}
       ${p.media_horas ? `<div class="sutil">com ${brl(p.media_horas)} de média de horas</div>` : ""}</td>

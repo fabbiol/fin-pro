@@ -17,6 +17,7 @@ from .. import contexto as ctx
 from ..caixa.servico import DIAS, MESES, moeda
 from .base import as_day, duration
 from .models import MONEY
+from .registry import by_id
 
 COLOR = "0F3D3E"
 DATE_FORMAT = "dd/mm/yyyy"
@@ -80,38 +81,43 @@ def _bytes(workbook: Workbook) -> bytes:
     return buffer.getvalue()
 
 
+def _role(people: dict[int, dict], record: dict) -> str:
+    """A função de quem é o holerite ou a hora."""
+    return people.get(record["funcionario_id"], {}).get("cargo") or ""
+
+
 def payslips_xlsx(found: list[dict], description: str) -> bytes:
     """Os holerites do filtro da tela, um por linha."""
-    names = ("proventos", "descontos", "valor", "inss", "irrf", "fgts")
-    columns = [("Mês", 20, ""), ("Funcionário", 38, ""), ("Tipo", 16, ""), ("Parcela", 14, ""), ("Vencimentos", 15, MONEY),
+    names, people = ("proventos", "descontos", "valor", "inss", "irrf", "fgts"), by_id()
+    columns = [("Mês", 20, ""), ("Funcionário", 38, ""), ("Função", 26, ""), ("Tipo", 16, ""), ("Parcela", 14, ""), ("Vencimentos", 15, MONEY),
                ("Descontos", 15, MONEY), ("Líquido", 15, MONEY), ("INSS", 13, MONEY), ("IRRF", 13, MONEY), ("FGTS do mês", 13, MONEY),
                ("Situação", 12, ""), ("Data prevista", 13, DATE_FORMAT), ("Pago em", 13, DATE_FORMAT), ("Centro de custo", 22, ""),
                ("Comprovante", 13, ""), ("Observações", 36, "")]
-    lines = [[p["mes_nome"], p["funcionario"], p["tipo"], p["parcela"] or "", *(p[name] for name in names), p["status"],
+    lines = [[p["mes_nome"], p["funcionario"], _role(people, p), p["tipo"], p["parcela"] or "", *(p[name] for name in names), p["status"],
               as_day(p["vencimento"]), as_day(p["data_pagamento"]), p["centro_custo"], "Sim" if p["tem_comprovante"] else "Não",
               p["observacoes"] or ""] for p in found]
     workbook = Workbook()
     workbook.active.title = "Holerites"
     _sheet(workbook.active, "Holerites", f"{description} · gerado em {datetime.now():%d/%m/%Y %H:%M} pelo Fin Pro", columns, lines,
-           {column: round(sum(p[name] or 0 for p in found), 2) for column, name in enumerate(names, start=5)})
+           {column: round(sum(p[name] or 0 for p in found), 2) for column, name in enumerate(names, start=6)})
     return _bytes(workbook)
 
 
 def overtime_xlsx(month: dict) -> bytes:
     """As horas extras do mês para o contador: o total de cada pessoa por adicional e, na outra aba, cada dia lançado."""
-    extras = sorted({a["adicional"] for p in month["pessoas"] for a in p["adicionais"]})
+    extras, people = sorted({a["adicional"] for p in month["pessoas"] for a in p["adicionais"]}), by_id()
     subtitle = f"Gerado em {datetime.now():%d/%m/%Y %H:%M} pelo Fin Pro · valores antes dos descontos"
-    columns = [("Funcionário", 38, ""), ("CPF", 16, ""), ("Dias", 8, "0"), ("Total de horas", 12, ""),
+    columns = [("Funcionário", 38, ""), ("CPF", 16, ""), ("Função", 26, ""), ("Dias", 8, "0"), ("Total de horas", 12, ""),
                *((f"Horas a {_percent(extra)}", 13, "") for extra in extras), ("Valor das horas", 16, MONEY),
                ("Descanso semanal (DSR)", 18, MONEY), ("Total", 16, MONEY)]
     lines = []
     for person in month["pessoas"]:
         by_extra = {a["adicional"]: a["horas"] for a in person["adicionais"]}
-        lines.append([person["funcionario"], person["cpf"], person["dias"], person["horas"], *(by_extra.get(extra, "") for extra in extras),
-                      person["valor"], person["descanso"], person["total"]])
+        lines.append([person["funcionario"], person["cpf"], _role(people, person), person["dias"], person["horas"],
+                      *(by_extra.get(extra, "") for extra in extras), person["valor"], person["descanso"], person["total"]])
     workbook = Workbook()
     workbook.active.title = "Resumo"
-    first, total = len(extras) + 5, month["total"]
+    first, total = len(extras) + 6, month["total"]
     _sheet(workbook.active, f"Horas extras de {month['mes_nome']}", subtitle, columns, lines,
            {first: total["valor"], first + 1: total["descanso"], first + 2: total["total"]})
     daily = [("Data", 12, DATE_FORMAT), ("Dia", 26, ""), ("Funcionário", 38, ""), ("Horas", 10, ""), ("Minutos", 10, "0"),
@@ -173,7 +179,7 @@ def _document(title: str, content) -> bytes:
 def _people(employee: dict) -> str:
     """O cabeçalho com quem emprega e quem trabalha."""
     company, cnpj = employer_of(employee)
-    who = [f"CPF {employee['cpf']}" if employee.get("cpf") else "", employee.get("cargo") or ""]
+    who = [f"CPF {employee['cpf']}" if employee.get("cpf") else "", f"Função: {employee['cargo']}" if employee.get("cargo") else ""]
     lines = [f"<b>Empresa:</b> {escape(company)}{f' · CNPJ {escape(cnpj)}' if cnpj else ''}" if company else "",
              f"<b>Funcionário:</b> {' · '.join(escape(part) for part in (employee['nome'], *who) if part)}"]
     return "<br/>".join(line for line in lines if line)

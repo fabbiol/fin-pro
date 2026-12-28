@@ -55,11 +55,14 @@ export async function loadPeople() {
 
 export const personOf = (id) => view.people.find((p) => p.id === Number(id));
 
+/** "Nome · Função", para as listas de escolher a pessoa. */
+export const optionLabel = (id, name) => esc([name, personOf(id)?.cargo].filter(Boolean).join(" · "));
+
 /** <option>s com os funcionários: primeiro quem trabalha na empresa, depois quem saiu. */
 export function peopleOptions(selected, { blank = "Escolha o funcionário", onlyActive = false } = {}) {
   const shown = view.people.filter((p) => !onlyActive || p.situacao === "Ativo" || p.id === Number(selected));
   return `<option value="">${esc(blank)}</option>${shown.map((p) => `<option value="${p.id}" ${p.id === Number(selected) ? "selected" : ""}>${
-    esc(p.nome)}${p.situacao === "Ativo" ? "" : " (saiu)"}</option>`).join("")}`;
+    optionLabel(p.id, p.nome)}${p.situacao === "Ativo" ? "" : " (saiu)"}</option>`).join("")}`;
 }
 
 export const options = (list, selected) => list.map((item) => {
@@ -108,6 +111,11 @@ export function monthNav(month, action) {
 
 export const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 export const cardLink = (id, name) => `<a class="rh-nome" href="${PAGE}?aba=ficha&id=${id}" title="Abrir a ficha">${esc(name)}</a>`;
+/** O nome da pessoa (abre a ficha) e, embaixo, a função dela. */
+export function personCell(id, name) {
+  const role = personOf(id)?.cargo;
+  return `${cardLink(id, name)}${role ? `<div class="sutil">${esc(role)}</div>` : ""}`;
+}
 
 export const typeTag = (kind, installment = "") => `<span class="rh-tipo"><i style="background:${colorOf(kind)}"></i>${esc(kind)}</span>${
   installment ? `<div class="sutil">${esc(installment)}</div>` : ""}`;

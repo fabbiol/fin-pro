@@ -6,7 +6,7 @@ import { brl, confirmar, dataBR, debounce, esc, hojeISO, numeroBR, parseValor, t
 import * as reading from "./reading.js";
 import {
   API, busy, cardLink, count, currentMonth, empty, formModal, INSTALLMENTS, isMonth, loadPeople, moneyField, monthName, notice, options, PAID,
-  paymentFields, paymentStatus, PAYSLIP_TYPES, PENDING, peopleOptions, readPayment, shortMonth, summaryItem, THIRTEENTH, typeTag,
+  paymentFields, paymentStatus, PAYSLIP_TYPES, PENDING, peopleOptions, personCell, readPayment, shortMonth, summaryItem, THIRTEENTH, typeTag,
   uploadButton, view,
 } from "./state.js";
 
@@ -66,7 +66,7 @@ function paint(target) {
     <section class="card barra-filtros">
       <div class="filtros-linha">
         <label class="busca">${icone("busca", 16)}<input id="rh-busca" class="input" type="search" value="${esc(filters.q)}" autocomplete="off"
-          placeholder="Buscar pelo nome" aria-label="Buscar pelo nome" data-digitar="buscar-holerite"></label>
+          placeholder="Buscar nome ou função" aria-label="Buscar pelo nome ou pela função" data-digitar="buscar-holerite"></label>
         <select id="rh-periodo" class="input input-sm rh-curto" aria-label="Mês ou ano" data-mudar="periodo-holerites">
           <option value="">Todos os meses</option>
           <optgroup label="Mês">${options(months.map((m) => [m, monthName(m)]), filters.period)}</optgroup>
@@ -133,7 +133,7 @@ export function rowHtml(p, { card = false } = {}) {
   return `<tr class="${selected.has(p.id) && !card ? "selecionado" : ""}">
     ${card ? "" : `<td class="col-check">${p.status === PENDING ? `<input type="checkbox" data-mudar="marcar-holerites" value="${p.id}" ${selected.has(p.id) ? "checked" : ""}
       aria-label="Marcar o holerite de ${esc(p.funcionario)}">` : ""}</td>
-    <td data-rotulo="Funcionário">${cardLink(p.funcionario_id, p.funcionario)}${p.observacoes ? `<div class="sutil">${esc(p.observacoes)}</div>` : ""}</td>`}
+    <td data-rotulo="Funcionário">${personCell(p.funcionario_id, p.funcionario)}${p.observacoes ? `<div class="sutil">${esc(p.observacoes)}</div>` : ""}</td>`}
     <td data-rotulo="Tipo">${typeTag(p.tipo, p.parcela)}</td>
     <td data-rotulo="Mês">${shortMonth(p.competencia)}</td>
     <td class="num" data-rotulo="Líquido">${brl(p.valor)}${p.proventos ? `<div class="sutil">bruto ${numeroBR(p.proventos)}</div>` : ""}</td>
