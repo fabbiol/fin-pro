@@ -23,6 +23,7 @@ from .contexto import (  # noqa: F401 - reexportados para os testes e scripts
     administrador, arquivos, fila, importacoes, notificacoes, planilha, repositorio, repositorio_pix, tarefas,
 )
 from .contexto import link_notificacao as _link_notificacao  # noqa: F401
+from .employees import overtime
 from .employees.base import EmployeeError
 from .planilha import PlanilhaBloqueadaError, RegistroNaoEncontrado
 from .rede import GerenciadorRede
@@ -170,6 +171,7 @@ async def lifespan(_app: FastAPI):
         log.exception("Falha ao preparar o banco de dados das transferências")
     try:
         contexto.funcionarios.garantir()  # banco dos funcionários (cadastro, holerites, férias e horas) + funcionarios.xlsx
+        overtime.prepare()
     except Exception:
         log.exception("Falha ao preparar o banco de dados dos funcionários")
     _limpar_temporarios()

@@ -1884,7 +1884,7 @@ button.diesel-precos:hover { border-color: var(--marca); }
   .kpis.kpis-7 > :not(:first-child) .kpi-valor { font-size: 18px; }
 }
 
-/* ------------------------------------------------------------------ Funcionários: holerites, férias, 13º e horas extras */
+/* ------------------------------------------------------------------ Funcionários: holerites, férias, 13º e Prestação de Serviço */
 .rh > .card, #rh-mes-horas > .card, .rh-espaco, .rh-tipos { margin-bottom: 14px; }
 .rh .resumo-item small { display: block; margin-top: 2px; }
 .rh-quatro { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -1904,9 +1904,9 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-mini { width: 24px; height: 24px; }
 .rh-informar { margin-left: -11px; }
 .rh-junto { white-space: nowrap; }
+.tabela.rh-quanto th { white-space: normal; }
 .rh select.input { text-overflow: ellipsis; }
 .rh-ocupado { opacity: .55; pointer-events: none; }
-.rh-lista-simples { max-height: 220px; margin: 0; padding-left: 18px; overflow: auto; }
 .rh-notas { display: flex; flex-direction: column; gap: 8px; }
 .rh-notas:empty { display: none; }
 .rh-notas .chips-situacao { margin-top: 7px; }
@@ -1951,16 +1951,25 @@ body:has(.rh-barra) .toasts { bottom: 96px; } /* o aviso não cobre o botão de 
 .rh-dia .input { width: auto; }
 #rh-dia-texto { display: contents; }
 #rh-dia-texto strong::first-letter { text-transform: uppercase; }
-.rh-hora { display: grid; grid-template-columns: minmax(0, 1.5fr) 176px 104px 118px minmax(0, 1.2fr) auto; align-items: end; gap: 8px 12px; padding: 10px 0; border-top: 1px solid var(--borda); }
+.rh-dia select.input { width: min(420px, 100%); }
+.rh-lancar-topo { flex-wrap: wrap; }
+#rh-lancar { scroll-margin-top: 90px; } /* a barra do topo não cobre a folha que acabou de abrir */
+.rh-hora { display: grid; grid-template-columns: minmax(0, 1.5fr) 190px 118px minmax(0, 1fr) auto; align-items: end; gap: 8px 12px; padding: 6px 0; }
+.rh-hora.folha { grid-template-columns: 320px 190px minmax(0, 1fr) auto; }
+.rh-hora input[type="date"] { width: 150px; text-align: left; }
+.rh-hora [data-semana] { flex: 1; min-width: 0; line-height: 1.2; }
 .rh-hora.erro .input { border-color: color-mix(in srgb, var(--erro) 55%, var(--borda-forte)); }
 .rh-problema { grid-column: 1 / -1; color: var(--erro); font-size: 13px; }
 .rh-tempo { display: flex; align-items: center; gap: 6px; color: var(--texto-2); font-size: 13px; }
 .rh-tempo .input { min-width: 0; text-align: right; }
 .rh-valor { display: flex; align-items: center; min-height: 38px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.rh-hora:not(:first-child) > .campo > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* só para a leitura de tela */
 .rh-valor.falta { color: var(--aviso); font-size: 12.5px; font-weight: 500; line-height: 1.2; }
 .rh-hora > .btn-icone { margin-bottom: 2px; }
-#rh-dia .rh-notas { margin-top: 12px; }
-#rh-dia-resto > .alerta { margin-bottom: 12px; }
+.rh-horas { margin-bottom: 10px; }
+#rh-lancar-resto > .alerta { margin-bottom: 12px; }
+.rh-escolher { display: flex; flex-direction: column; gap: 8px; max-height: 320px; margin: 0; padding: 8px 12px 12px; border: 1px solid var(--borda); border-radius: var(--raio-md); overflow: auto; }
+.rh-escolher legend { padding: 0 4px; font-size: 12.5px; font-weight: 600; color: var(--texto-2); }
 .rh-pe { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--borda); }
 
 /* férias */
@@ -1998,11 +2007,13 @@ body:has(.rh-barra) .toasts { bottom: 96px; } /* o aviso não cobre o botão de 
   .rh-linha > .campo:nth-child(2) { grid-column: span 2; }
   .rh-linha > .campo:nth-child(3), .rh-linha > .campo:nth-child(5) { grid-column: 2; }
   .rh-linha > .btn { grid-column: 2 / -1; justify-self: start; }
+  .rh-quanto :is(th, td) { padding-inline: 8px; }
+  .rh-quanto .col-acoes { width: auto; white-space: normal; } /* sem espaço, os botões ficam um embaixo do outro */
 }
 @media (max-width: 1100px) {
-  .rh-hora { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; }
+  .rh-hora, .rh-hora.folha { grid-template-columns: 190px minmax(0, 1fr) minmax(0, 1.4fr) auto; padding: 10px 0; border-top: 1px solid var(--borda); }
   .rh-hora .rh-quem { grid-column: 1 / -2; }
-  .rh-hora .rh-obs { grid-column: 1 / -1; }
+  .rh-hora.folha .rh-obs { grid-column: 2 / -1; }
   .rh-hora > .btn-icone { grid-area: 1 / -2; }
   .rh-avisos, .rh-detalhe { grid-template-columns: minmax(0, 1fr); }
 }
@@ -2025,6 +2036,6 @@ body:has(.rh-barra) .toasts { bottom: 96px; } /* o aviso não cobre o botão de 
   .rh-rodape-tabela { flex-wrap: wrap; }
   .rh-previa iframe { height: 380px; }
   .rh .barra-filtros .rh-curto { flex: 1; }
-  .rh-hora { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; }
-  .rh-hora .campo:has(.rh-valor) { grid-column: 1 / -1; }
+  .rh-hora, .rh-hora.folha { grid-template-columns: 172px minmax(0, 1fr) auto; }
+  .rh-hora.dia .rh-obs { grid-column: 1 / -1; }
 }

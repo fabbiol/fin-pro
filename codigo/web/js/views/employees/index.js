@@ -1,2 +1,2 @@
-// Tela: Funcionários — cadastro, holerites (pagamento, férias, 13º e horas), horas extras, férias e 13º salário.
+// Tela: Funcionários — cadastro, holerites, Prestação de Serviço (horas pagas por diária), férias e 13º salário.
 export { mount as montar, unmount as desmontar } from "./mount.js";

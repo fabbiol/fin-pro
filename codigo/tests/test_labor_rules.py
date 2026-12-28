@@ -11,9 +11,7 @@ def test_pascoa_e_feriados_nacionais():
     assert [rules.holiday(date(*d)) for d in ((2024, 3, 29), (2025, 4, 18), (2026, 4, 3), (2027, 3, 26))] == ["Sexta-feira Santa"] * 4
     assert rules.holiday(date(2026, 11, 20)) == "Consciência Negra"
     assert rules.holiday(date(2023, 11, 20)) == ""  # só virou feriado nacional em 2024
-    assert rules.day_note(date(2026, 12, 25)) == "Feriado: Natal"
-    assert [rules.day_note(date(2026, 12, d)) for d in (19, 20, 21)] == ["Sábado", "Domingo", ""]
-    assert [rules.suggested_extra(date(2026, 12, d)) for d in (19, 20, 21, 25)] == [50, 100, 50, 100]
+    assert [rules.holiday(date(2026, 12, d)) for d in (25, 26)] == ["Natal", ""]
 
 
 @pytest.mark.parametrize("day, months, expected", [
@@ -23,28 +21,26 @@ def test_somar_meses_quando_o_dia_nao_existe(day, months, expected):
     assert rules.add_months(date(*day), months) == date(*expected)
 
 
-def test_o_divisor_do_salario_muda_com_a_reducao_da_jornada():
-    """EC 141/2026: 44 h por semana até 15/12/2026, 42 h a partir do dia 16 e 40 h um ano depois."""
-    days = [date(2026, 12, 15), date(2026, 12, 16), date(2027, 12, 15), date(2027, 12, 16)]
-    assert [rules.monthly_hours(None, day) for day in days] == [220, 210, 210, 200]
-    assert rules.monthly_hours(36, days[0]) == rules.monthly_hours(36, days[-1]) == 180  # contrato menor usa o próprio divisor
-    assert rules.monthly_hours(44, days[1]) == 210  # contrato antigo de 44 h: vale o máximo novo
-    assert rules.hour_value(2200, None, days[0]) == 10.0
-    assert rules.hour_value(2200, None, days[1]) == 10.4762
+def test_a_diaria_e_o_salario_dividido_por_26_com_50_por_cento():
+    assert [rules.daily_rate(salary) for salary in (2600, 1300, 2000)] == [150, 75, 115.38]
+    assert rules.daily_rate(1690.13) == 97.51  # 97,5075 no papel
 
 
-def test_valor_das_horas_extras_arredonda_como_no_papel():
-    assert rules.overtime_value(150, 10, 50) == 37.5
-    assert rules.overtime_value(60, 10.4762, 100) == 20.95
-    assert rules.overtime_value(90, 10, 0) == 15
+def test_oito_horas_valem_uma_diaria():
+    assert [rules.service_days(minutes) for minutes in (480, 90, 1200, 1050)] == [1, 0.1875, 2.5, 2.1875]
+    assert rules.service_value(1200, 150) == 375
+    assert rules.service_value(90, 150) == 28.13  # 28,125: meio centavo sobe (round() daria 28,12)
+    assert rules.service_value(1050.0, 115.38) == 252.39  # os minutos que voltam do Excel são números com vírgula
     assert (rules.money(1.005), rules.money(2.675)) == (1.01, 2.68)  # round() daria 1.0 e 2.67
 
 
-def test_descanso_semanal_sobre_as_horas_extras():
-    assert rules.rest_share([(date(2026, 12, 17), 60)]) == 10  # 1/6
-    # novembro de 2026: 5 domingos + Finados (seg.) + Consciência Negra (sex.) = 7 dias de descanso e 23 úteis
-    assert rules.rest_share([(date(2026, 11, 5), 230)]) == 70
-    assert rules.rest_share([]) == 0
+@pytest.mark.parametrize("day, period", [
+    ((2026, 10, 20), "2026-10"), ((2026, 10, 21), "2026-11"), ((2026, 10, 31), "2026-11"), ((2026, 11, 20), "2026-11"),
+    ((2026, 12, 21), "2027-01"), ((2027, 1, 20), "2027-01"), ((2027, 1, 31), "2027-02")])
+def test_o_periodo_fecha_todo_dia_20(day, period):
+    assert rules.period_of(date(*day)) == period
+    first, last = rules.period_bounds(period)
+    assert (first.day, last.day) == (21, 20) and first <= date(*day) <= last
 
 
 def test_dias_de_ferias_conforme_as_faltas():

@@ -1,8 +1,8 @@
-// Funcionários · Resumo: a folha do mês, o que falta pagar, as horas, o que precisa de atenção e os últimos 12 meses.
+// Funcionários · Resumo: a folha do mês, o que falta pagar, a Prestação de Serviço, o que precisa de atenção e os últimos 12 meses.
 import { api } from "../../api.js";
 import { montarGraficoSeries } from "../../grafico.js";
 import { icone } from "../../icons.js";
-import { brl, esc } from "../../ui.js";
+import { brl, dataBR, esc } from "../../ui.js";
 import { API, colorOf, count, monthName, PAGE, SERIES, shortMonth, uploadButton } from "./state.js";
 
 const LEVEL = { erro: "erro", aviso: "alerta", info: "info" };
@@ -23,19 +23,20 @@ function paint(target) {
       <p>Mande o arquivo que a contabilidade envia. O Fin Pro lê o nome, o mês e os valores, cadastra cada pessoa e guarda o holerite de cada uma separado.</p>
       <ol class="passos"><li><strong>Envie</strong><p>PDF com todo mundo junto, um arquivo por pessoa ou foto.</p></li><li><strong>Confira</strong><p>Nada é guardado sem você ver.</p></li>
         <li><strong>Pague e marque</strong><p>O valor entra em Gastos, no centro de custo Pessoal, sem o nome de ninguém.</p></li>
-        <li><strong>Lance as horas</strong><p>No dia em que alguém fizer hora extra. O total do mês sai sozinho.</p></li>
+        <li><strong>Lance as horas</strong><p>As do almoço e do sábado viram diárias. O total de cada período sai sozinho.</p></li>
         <li><strong>Acompanhe</strong><p>Férias e 13º com o prazo de cada pessoa.</p></li></ol>
       <div class="linha-botoes">${uploadButton()}<a class="btn" href="${PAGE}?aba=cadastro">Cadastrar à mão</a></div></section>`;
     return;
   }
-  const { folha, a_pagar: due, horas: hours, funcionarios: people } = data;
+  const { folha, a_pagar: due, servico: service, funcionarios: people } = data;
   const change = folha?.anterior ? folha.total - folha.anterior : 0;
   const changeText = !folha?.anterior ? "holerites guardados" : Math.abs(change) < 0.01 ? "igual ao mês anterior" : `${brl(Math.abs(change))} a ${change > 0 ? "mais" : "menos"} que no mês anterior`;
   target.innerHTML = `
     <section class="kpis">
       ${kpi(folha ? `holerites&mes=${folha.mes}` : "holerites", "marca", "carteira", folha ? `Folha de ${shortMonth(folha.mes)}` : "Folha", folha ? brl(folha.total) : "—", folha ? changeText : "nenhum holerite guardado")}
-      ${kpi("holerites&status=Pendente", due.quantidade ? "aviso" : "ok", "relogio", "Falta pagar", brl(due.valor), due.quantidade ? count(due.quantidade, "holerite", "holerites") : "tudo pago")}
-      ${kpi(`horas&mes=${hours.mes}`, "marca", "calendario", `Horas extras de ${shortMonth(hours.mes)}`, hours.horas, hours.pessoas ? `${brl(hours.total)} com o descanso · ${count(hours.pessoas, "pessoa", "pessoas")}` : "nenhuma lançada")}
+      ${kpi("holerites&status=Pendente", due.quantidade ? "aviso" : "ok", "relogio", "Holerites a pagar", brl(due.valor), due.quantidade ? count(due.quantidade, "holerite", "holerites") : "tudo pago")}
+      ${kpi(`horas&mes=${service.mes}`, "marca", "calendario", "Prestação de Serviço", brl(service.total.total),
+    `${service.total.pessoas ? `${service.total.horas} · ${count(service.total.pessoas, "pessoa", "pessoas")}` : "nenhuma hora"} até ${dataBR(service.fim)}`)}
       ${kpi("cadastro", "marca", "usuarios", "Funcionários", String(people.ativos), people.sairam ? `${count(people.sairam, "pessoa saiu", "pessoas saíram")}` : "trabalhando na empresa")}
     </section>
     <section class="card rh-atalhos">${uploadButton()}<a class="btn" href="${PAGE}?aba=horas&dia=hoje">${icone("relogio", 16)} Lançar horas de hoje</a>
@@ -43,7 +44,7 @@ function paint(target) {
     <section class="card"><div class="card-cabecalho"><h3>${icone("sino", 17)} Precisa de atenção</h3></div><div class="card-corpo">
         ${data.avisos.length ? `<ul class="rh-avisos">${data.avisos.map((a) => `<li><a class="alerta ${a.nivel}" href="${esc(a.link)}">${icone(LEVEL[a.nivel], 17)}<div><strong>${esc(a.titulo)}</strong><span>${esc(a.detalhe)}</span></div>
           ${icone("chevron-dir", 16)}</a></li>`).join("")}</ul>` : `<p class="sutil">Tudo em dia.</p>`}</div></section>
-    <section class="card"><div class="card-cabecalho"><h3>${icone("grafico", 17)} Holerites por mês</h3></div><div class="card-corpo">
+    <section class="card"><div class="card-cabecalho"><h3>${icone("grafico", 17)} Custo por mês</h3></div><div class="card-corpo">
       <div id="rh-grafico"></div><div id="rh-legenda"></div></div></section>`;
   paintChart(target);
 }
@@ -54,7 +55,8 @@ function paintChart(target) {
   const lines = data.meses.map((m) => ({ mes: m.mes, rotulo: shortMonth(m.mes).replace(/\/20/, "/"), valores: Object.fromEntries(SERIES.map((s) => [s.chave, valueOf(m, s.chave)])), total: m.total }));
   const present = SERIES.filter((s) => lines.some((line) => line.valores[s.chave]));
   montarGraficoSeries(target.querySelector("#rh-grafico"), {
-    linhas: lines, series: present, vazio: "Os holerites dos últimos 12 meses aparecem aqui.", titulo: "Valor líquido dos holerites por mês, separado por tipo",
+    linhas: lines, series: present, vazio: "Os holerites e a Prestação de Serviço dos últimos 12 meses aparecem aqui.",
+    titulo: "Valor líquido dos holerites e da Prestação de Serviço por mês, separado por tipo",
   });
   if (!present.length) return;
   target.querySelector("#rh-legenda").innerHTML = `

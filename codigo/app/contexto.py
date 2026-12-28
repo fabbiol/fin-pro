@@ -48,7 +48,7 @@ diesel_bot = None  # BotDiesel: canhotos e comprovantes de compra pelo Telegram 
 transferencias = BancoBoletos(config.DADOS_DIR / "transferencias.db", config.TRANSFERENCIAS_PATH, config.BACKUPS_DIR,
                               abas=ABAS_TRANSFERENCIAS, centros=False, nome_backup="transferencias")
 
-# Funcionários: cadastro, holerites, férias e horas extras — banco e planilha próprios. Os holerites ficam numa pasta
+# Funcionários: cadastro, holerites, férias e Prestação de Serviço — banco e planilha próprios. Os holerites ficam numa pasta
 # separada da dos boletos, porque só podem ser abertos por quem tem a permissão da aba.
 funcionarios = BancoBoletos(config.DADOS_DIR / "funcionarios.db", config.FUNCIONARIOS_PATH, config.BACKUPS_DIR,
                             abas=EMPLOYEE_SHEETS, centros=False, nome_backup="funcionarios")

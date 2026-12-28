@@ -1,4 +1,4 @@
-"""Documentos da aba Funcionários: as planilhas para o contador, o demonstrativo das horas extras e o aviso de férias.
+"""Documentos da aba Funcionários: as planilhas, o recibo da Prestação de Serviço e o aviso de férias.
 
 Só desenham: os dados chegam prontos de ``overtime``, ``payslips`` e ``vacation``.
 """
@@ -14,13 +14,15 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from .. import contexto as ctx
-from ..caixa.servico import DIAS, MESES, moeda
-from .base import as_day, duration
+from ..caixa.servico import MESES, moeda
+from . import labor_rules as rules
+from .base import as_day
 from .models import MONEY
 from .registry import by_id
 
 COLOR = "0F3D3E"
-DATE_FORMAT = "dd/mm/yyyy"
+DATE_FORMAT, HOUR_FORMAT = "dd/mm/yyyy", "[h]:mm"  # as horas somam no Excel, mesmo passando de 24
+WEEKDAYS = ("Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado", "Domingo")
 
 
 def _day(value) -> str:
@@ -28,15 +30,13 @@ def _day(value) -> str:
     return f"{day:%d/%m/%Y}" if day else ""
 
 
-def _percent(value: float) -> str:
-    return f"{value:g}%".replace(".", ",")
+def _number(value: float) -> str:
+    """2.5 vira "2,5" e 2.1875 vira "2,1875": as casas que tem, para a conta fechar na calculadora."""
+    return f"{value:.4f}".rstrip("0").rstrip(".").replace(".", ",")
 
 
-def _hour(value: float | None) -> str:
-    """O valor da hora, com as 4 casas quando elas fazem diferença na conta (R$ 10,4762)."""
-    if value is None:
-        return ""
-    return moeda(value) if round(value, 2) == value else f"R$ {value:.4f}".replace(".", ",")
+def _weekday(day: date) -> str:
+    return " · ".join(filter(None, (WEEKDAYS[day.weekday()], rules.holiday(day))))
 
 
 def employer_of(employee: dict) -> tuple[str, str]:
@@ -103,43 +103,44 @@ def payslips_xlsx(found: list[dict], description: str) -> bytes:
     return _bytes(workbook)
 
 
-def overtime_xlsx(month: dict) -> bytes:
-    """As horas extras do mês para o contador: o total de cada pessoa por adicional e, na outra aba, cada dia lançado."""
-    extras, people = sorted({a["adicional"] for p in month["pessoas"] for a in p["adicionais"]}), by_id()
-    subtitle = f"Gerado em {datetime.now():%d/%m/%Y %H:%M} pelo Fin Pro · valores antes dos descontos"
-    columns = [("Funcionário", 38, ""), ("CPF", 16, ""), ("Função", 26, ""), ("Dias", 8, "0"), ("Total de horas", 12, ""),
-               *((f"Horas a {_percent(extra)}", 13, "") for extra in extras), ("Valor das horas", 16, MONEY),
-               ("Descanso semanal (DSR)", 18, MONEY), ("Total", 16, MONEY)]
-    lines = []
-    for person in month["pessoas"]:
-        by_extra = {a["adicional"]: a["horas"] for a in person["adicionais"]}
-        lines.append([person["funcionario"], person["cpf"], _role(people, person), person["dias"], person["horas"],
-                      *(by_extra.get(extra, "") for extra in extras), person["valor"], person["descanso"], person["total"]])
+def service_xlsx(period: dict) -> bytes:
+    """A Prestação de Serviço do período, como na planilha da empresa (dias trabalhados × diária), e cada dia lançado."""
+    def paid(payment: dict) -> str:
+        texts = {"pago": f"Pago em {_day(payment['data'])} ({payment['onde']})", "lancado": f"Pix lançado para {_day(payment['data'])}",
+                 "falta": "Falta pagar", "aberto": "Período em aberto"}
+        gap = payment["diferenca"]
+        return texts[payment["situacao"]] + (f" · {moeda(abs(gap))} a {'menos' if gap > 0 else 'mais'}" if gap else "")
+
+    people, total = by_id(), period["total"]
+    title = f"Resumo prestação de serviço / {period['nome']}".upper()
+    subtitle = (f"De {_day(period['inicio'])} a {_day(period['fim'])} · 8 horas = 1 dia trabalhado · "
+                f"gerado em {datetime.now():%d/%m/%Y %H:%M} pelo Fin Pro")
+    columns = [("Nº", 6, "0"), ("Nome", 38, ""), ("Função", 26, ""), ("Horas", 10, HOUR_FORMAT), ("Dias trabalhados", 13, "0.0###"),
+               ("Valor da diária", 15, MONEY), ("Total", 16, MONEY), ("Pagamento", 40, "")]
+    lines = [[number, person["funcionario"], _role(people, person), part["minutos"] / (24 * 60), part["diarias"],
+              part["diaria"] or "falta o salário", part["valor"], paid(person["pagamento"])]
+             for number, person in enumerate(period["pessoas"], start=1) for part in person["partes"]]
     workbook = Workbook()
     workbook.active.title = "Resumo"
-    first, total = len(extras) + 6, month["total"]
-    _sheet(workbook.active, f"Horas extras de {month['mes_nome']}", subtitle, columns, lines,
-           {first: total["valor"], first + 1: total["descanso"], first + 2: total["total"]})
-    daily = [("Data", 12, DATE_FORMAT), ("Dia", 26, ""), ("Funcionário", 38, ""), ("Horas", 10, ""), ("Minutos", 10, "0"),
-             ("Adicional", 11, ""), ("Valor da hora", 14, '"R$" #,##0.00##'), ("Valor", 14, MONEY), ("Observações", 40, "")]
-    entries = sorted(month["lancamentos"], key=lambda h: (h["funcionario"], h["data"]))
-    _sheet(workbook.create_sheet("Dia a dia"), f"Horas extras de {month['mes_nome']}, dia a dia", subtitle, daily,
-           [[h["data"], h["dia"] or DIAS[h["data"].weekday()], h["funcionario"], h["horas"], h["minutos"], _percent(h["adicional"]),
-             h["valor_hora"], h["valor"], h["observacoes"] or ""] for h in entries],
-           {5: total["minutos"], 8: total["valor"]})
+    _sheet(workbook.active, title, subtitle, columns, lines, {4: total["minutos"] / (24 * 60), 5: total["diarias"], 7: total["total"]})
+    daily = [("Data", 12, DATE_FORMAT), ("Dia", 30, ""), ("Nome", 38, ""), ("Função", 26, ""), ("Horas", 10, HOUR_FORMAT), ("Motivo", 40, "")]
+    entries = sorted(period["lancamentos"], key=lambda h: (h["funcionario"], h["data"]))
+    _sheet(workbook.create_sheet("Dia a dia"), f"{title}, dia a dia".upper(), subtitle, daily,
+           [[h["data"], _weekday(h["data"]), h["funcionario"], _role(people, h), h["minutos"] / (24 * 60), h["observacoes"]] for h in entries],
+           {5: total["minutos"] / (24 * 60)})
     return _bytes(workbook)
 
 
 # --------------------------------------------------------------------------- PDF
 
 
-def _document(title: str, content) -> bytes:
-    """Uma folha A4 com o estilo dos outros documentos do Fin Pro. ``content(p, table, space)`` devolve as partes da folha."""
+def _document(title: str, *contents) -> bytes:
+    """Folhas A4 com o estilo dos outros documentos do Fin Pro. Cada ``content(p, table, space)`` devolve as partes de uma folha."""
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.units import mm
-    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
     color, normal = colors.HexColor(f"#{COLOR}"), getSampleStyleSheet()["Normal"]
     styles = {"title": ParagraphStyle("title", parent=normal, fontName="Helvetica-Bold", fontSize=16, leading=20, textColor=color),
@@ -171,8 +172,10 @@ def _document(title: str, content) -> bytes:
     buffer = io.BytesIO()
     document = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=18 * mm,
                                  title=title, author="Fin Pro")
-    document.build([p(escape(title), "title"), Spacer(1, 4 * mm), *content(p, table, lambda size: Spacer(1, size * mm))],
-                   onFirstPage=footer, onLaterPages=footer)
+    parts = []
+    for content in contents:
+        parts += [p(escape(title), "title"), Spacer(1, 4 * mm), *content(p, table, lambda size: Spacer(1, size * mm)), PageBreak()]
+    document.build(parts, onFirstPage=footer, onLaterPages=footer)
     return buffer.getvalue()
 
 
@@ -189,26 +192,31 @@ def _signature(name: str) -> str:
     return f"_______________________________________<br/>{escape(name)}"
 
 
-def overtime_pdf(month: dict, employee: dict, with_share: bool) -> bytes:
-    """Demonstrativo das horas extras de uma pessoa no mês, para ela conferir e assinar. ``month``: o que ``overtime.of_month`` devolve."""
-    person = next(p for p in month["pessoas"] if p["funcionario_id"] == employee["id"])
-    entries = sorted((h for h in month["lancamentos"] if h["funcionario_id"] == employee["id"]), key=lambda h: (h["data"], h["id"]))
+def service_pdf(period: dict, employees: list[dict]) -> bytes:
+    """O recibo da Prestação de Serviço, uma folha por pessoa, para ela conferir e assinar. ``period``: o de ``overtime.of_period``."""
+    dates = f"de {_day(period['inicio'])} a {_day(period['fim'])}"
 
-    def content(p, table, space) -> list:
-        days = [["Data", "Dia", "Horas", "Adicional", "Valor da hora", "Valor", "Observação"],
-                *([f"{h['data']:%d/%m/%Y}", h["dia"] or DIAS[h["data"].weekday()], h["horas"], _percent(h["adicional"]),
-                   _hour(h["valor_hora"]), moeda(h["valor"]), h["observacoes"] or ""] for h in entries)]
-        lines = [["Resumo", "Horas", "Valor"],
-                 *([f"Horas extras a {_percent(a['adicional'])}", a["horas"], moeda(a["valor"])] for a in person["adicionais"])]
-        if with_share:
-            lines.append(["Descanso semanal (DSR)", "", moeda(person["descanso"])])
-        lines.append(["Total antes dos descontos", duration(person["minutos"]), moeda(person["total"] if with_share else person["valor"])])
-        return [p(_people(employee)), space(5), table(days, [22, 34, 16, 19, 25, 24, 34], right=(2, 3, 4, 5)), space(6),
-                table(lines, [70, 25, 35], right=(1, 2), total=True), space(4),
-                p("Valores antes do INSS e do imposto de renda. O valor oficial é o do holerite da contabilidade.", "small"), space(12),
-                p("Conferi as horas acima. Data: ____/____/________"), space(12), p(_signature(employee["nome"]))]
+    def receipt(employee: dict):
+        person = next(p for p in period["pessoas"] if p["funcionario_id"] == employee["id"])
+        entries = sorted((h for h in period["lancamentos"] if h["funcionario_id"] == employee["id"]), key=lambda h: (h["data"], h["id"]))
 
-    return _document(f"Horas extras de {month['mes_nome']}", content)
+        def content(p, table, space) -> list:
+            days = [["Data", "Dia", "Horas", "Motivo"],
+                    *([f"{h['data']:%d/%m/%Y}", _weekday(h["data"]), h["horas"], h["observacoes"]] for h in entries)]
+            count = [["Horas", "Dias trabalhados (horas ÷ 8)", "Valor da diária", "Total"],
+                     *([part["horas"], _number(part["diarias"]), moeda(part["diaria"]) if part["diaria"] else "falta o salário",
+                        moeda(part["valor"]) if part["diaria"] else ""] for part in person["partes"])]
+            if len(person["partes"]) > 1:
+                count.append([person["horas"], _number(person["diarias"]), "", moeda(person["total"])])
+            cpf = f" · CPF {employee['cpf']}" if employee.get("cpf") else ""
+            return [p(_people(employee)), p(f"<b>Período:</b> {escape(period['nome'])}, {dates}"), space(5),
+                    table(days, [26, 58, 20, 70], right=(2,)), space(6), table(count, [26, 58, 45, 45], right=(1, 2, 3), total=True), space(10),
+                    p(f"Recebi <b>{moeda(person['total'])}</b> pela prestação de serviço {dates}, conforme os dias acima."), space(10),
+                    p("Data: ____/____/________"), space(12), p(_signature(f"{employee['nome']}{cpf}"))]
+
+        return content
+
+    return _document("Recibo de prestação de serviço", *(receipt(employee) for employee in employees))
 
 
 def vacation_notice_pdf(employee: dict, vacation: dict, pay_until: date) -> bytes:

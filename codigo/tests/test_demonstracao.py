@@ -68,7 +68,7 @@ def test_dados_de_exemplo_cobrem_todas_as_telas(ambiente):
     assert contexto.repositorio_caixa.listar() and contexto.empresas.listar("notas")
 
     listar = contexto.funcionarios.listar
-    assert len(listar("funcionarios")) == 5 and len(listar("ferias")) == 1 and {h["valor"] is None for h in listar("horas")} == {False}
+    assert len(listar("funcionarios")) == 5 and len(listar("ferias")) == 1 and all(h["diaria"] for h in listar("horas"))
     assert all(contexto.holerites.meta(RepositorioArquivos.id_de_caminho(p["arquivo"])) for p in listar("holerites"))  # numa pasta só deles
 
     # o fechamento em aberto de cada empresa tem lançamentos para mostrar

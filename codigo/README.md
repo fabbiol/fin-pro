@@ -199,13 +199,14 @@ combustível). A compra da semana serve para S10 e comum; o painel mostra quanto
 - Os dados ficam em `dados\diesel.db` e na planilha `dados\diesel.xlsx` (abas Máquinas, Compras e Abastecimentos), com
   histórico e backup. Canhotos e comprovantes aparecem na busca de **Comprovantes**. Permissão: **Diesel**.
 
-## Funcionários (holerites, férias, 13º e horas extras)
+## Funcionários (holerites, férias, 13º e Prestação de Serviço)
 
 Menu **Funcionários**. Envie o PDF da contabilidade (com todo mundo junto, um por pessoa ou foto): o sistema separa o
-holerite de cada um, mostra para conferir e guarda. As **horas extras** são lançadas por dia, com o adicional que o
-financeiro escolher, e as **férias** e o **13º** aparecem com os prazos da lei.
+holerite de cada um, mostra para conferir e guarda. Na **Prestação de Serviço**, as horas a mais viram diárias (8 horas =
+1 dia) e o sistema mostra quem já recebeu por Pix. As **férias** e o **13º** aparecem com os prazos da lei.
 
-- O total dos holerites entra em **Gastos** e no **Fechamento do mês**, somado e sem o nome de ninguém.
+- O total dos holerites entra em **Gastos** e no **Fechamento do mês**, somado e sem o nome de ninguém. A Prestação de
+  Serviço tem um centro de custo só dela, separado dos salários.
 - Os dados ficam em `dados\funcionarios.db` (planilha `funcionarios.xlsx`) e os holerites em `dados\holerites`.
 - Permissão: **Funcionários**. No começo, só o administrador vê. Detalhes na seção 24 da
   [documentação](DOCUMENTACAO_FIN_PRO.md#24-funcionários-holerites-férias-13º-e-horas-extras).

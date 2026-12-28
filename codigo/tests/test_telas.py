@@ -357,14 +357,13 @@ def test_funcionarios_le_a_folha_guarda_e_marca_o_pagamento(pagina, tmp_path_fac
     assert not pagina.erros, pagina.erros
 
 
-def test_funcionarios_horas_do_dia_e_ferias(pagina, sistema):
-    """Digitar a data não pode abrir outro dia no meio do caminho; as férias mostram os prazos antes de marcar."""
+def test_funcionarios_prestacao_de_servico_e_ferias(pagina, sistema):
+    """As horas por dia e na folha da pessoa, até o Pix no centro de custo próprio; as férias mostram os prazos antes de marcar."""
     url, _ = sistema
     hoje = date.today()
     dia, outro = hoje - timedelta(days=3), hoje - timedelta(days=2)
     pessoa = pagina.request.post(f"{url}/api/funcionarios", data={
-        "nome": "Tereza Inventada Nunes", "cargo": "Motorista", "admissao": f"{hoje - timedelta(days=800)}",
-        "tipo_hora": "Valor fixo", "hora_fixa": 20, "salario": 2400,
+        "nome": "Tereza Inventada Nunes", "cargo": "Motorista", "admissao": f"{hoje - timedelta(days=800)}", "salario": 2600,
     }).json()["id"]
     _ir(pagina, "funcionarios?aba=horas&dia=hoje")
     pagina.focus("#rh-data-horas")
@@ -374,18 +373,38 @@ def test_funcionarios_horas_do_dia_e_ferias(pagina, sistema):
       campo.dispatchEvent(new Event("change", { bubbles: true }));
     })""", ["0002-01-05", outro.isoformat(), dia.isoformat()])  # o navegador avisa a cada tecla: só a última data vale
     guardar = f"Guardar as horas de {dia:%d/%m/%Y}"
-    pagina.wait_for_function("(texto) => document.getElementById('rh-guardar-dia').textContent.includes(texto)", arg=guardar, timeout=20_000)
+    pagina.wait_for_function("(texto) => document.getElementById('rh-guardar-horas').textContent.includes(texto)", arg=guardar, timeout=20_000)
     assert pagina.evaluate("document.activeElement.id") == "rh-data-horas"  # o campo não foi refeito: a pessoa continua nele
     pagina.select_option("#rh-h0-person", str(pessoa))
-    pagina.fill("#rh-h0-hours", "1")
-    pagina.fill("#rh-h0-minutes", "30")
-    pagina.fill("#rh-h0-extra", "50")
-    assert _texto(pagina, "#rh-h0-valor") == "R$ 45,00"  # 1h30 × R$ 20,00 + 50%
-    pagina.click("#rh-guardar-dia")
-    pagina.wait_for_selector("#rh-mes-horas [data-acao=editar-hora]", timeout=20_000)
+    pagina.locator("#rh-h0-hours").press_sequentially("1.30")  # como se anota no papel: o ponto leva para os minutos
+    assert (pagina.input_value("#rh-h0-hours"), pagina.input_value("#rh-h0-minutes")) == ("1", "30")
+    assert _texto(pagina, "#rh-h0-valor") == "R$ 28,13"  # 1h30 ÷ 8 × a diária de R$ 150,00 (2.600 ÷ 26 + 50%)
+    pagina.fill("#rh-h0-reason", "Almoço")
+    pagina.click("#rh-guardar-horas")
+    pagina.wait_for_selector("#rh-mes-horas [data-acao=abrir-folha]", timeout=20_000)
     assert f"{dia:%d/%m/%Y}" in _texto(pagina, "#rh-mes-horas") and "Tereza Inventada Nunes" in _texto(pagina, "#rh-mes-horas")
-    assert "Motorista" in _texto(pagina, "#rh-mes-horas") and "1h30 em 1 dia" in _texto(pagina, "#rh-mes-horas")
-    assert "Tereza Inventada Nunes · Motorista" in _texto(pagina, "#rh-h0-person")
+    assert "Motorista" in _texto(pagina, "#rh-mes-horas") and "em 1 dia" in _texto(pagina, "#rh-mes-horas")
+
+    pagina.locator("#rh-mes-horas [data-acao=abrir-folha]").first.click()
+    pagina.wait_for_selector("#rh-modo-folha.ativo", timeout=20_000)
+    assert "Tereza Inventada Nunes · Motorista" in _texto(pagina, "#rh-folha-de")
+    pagina.click("[data-acao=mais-uma-linha]")
+    pagina.fill("#rh-h1-date", dia.isoformat())
+    pagina.fill("#rh-h1-hours", "14:30")
+    assert _texto(pagina, "#rh-total-horas") == "16h ÷ 8 = 2 dias · 2 × R$ 150,00 = R$ 300,00"
+    pagina.click("#rh-guardar-horas")
+    pagina.wait_for_selector(".toast >> text=1 lançamento guardado", timeout=20_000)
+
+    pagina.locator("[data-acao=pix-do-servico]").first.click()
+    janela = pagina.locator(".modal")
+    assert (janela.locator("[name=valor]").input_value(), janela.locator("[name=centro_custo]").input_value()) == ("300,00", "Prestação de Serviço")
+    janela.locator("[data-tipo=email]").click()
+    janela.locator("[name=chave]").fill("tereza@exemplo.com")
+    janela.locator("[type=submit]").click()
+    pagina.wait_for_selector("#rh-mes-horas >> text=Pix lançado", timeout=20_000)
+    assert pagina.locator("[data-acao=pix-do-servico]").count() == 0
+    _ir(pagina, "gastos?aba=analise")
+    assert "Prestação de Serviço" in _texto(pagina, "#view")
 
     _ir(pagina, "funcionarios?aba=ferias")
     pergunta = f"form[data-enviar=informar-ferias][data-id='{pessoa}']"
