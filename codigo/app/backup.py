@@ -3,8 +3,10 @@
 Uma vez por dia, depois do horário escolhido, o sistema copia para ``<pasta escolhida>/Leitor de Boletos - Backup``
 **tudo o que é preciso para reerguer o Fin Pro em outro computador**:
 
-* ``planilha/``       — uma cópia por dia de cada banco de dados (``boletos``, ``empresas``, ``diesel``, ``transferencias``) e de cada planilha;
+* ``planilha/``       — uma cópia por dia de cada banco de dados (``boletos``, ``empresas``, ``diesel``, ``transferencias``,
+  ``funcionarios``) e de cada planilha;
 * ``arquivos/``       — PDFs, fotos, comprovantes, cupons, canhotos, cheques e notas (só copia o que é novo ou mudou);
+* ``holerites/``      — holerites e comprovantes de pagamento dos funcionários (também só o que é novo ou mudou);
 * ``configuracoes/``  — **todos** os arquivos de configuração da pasta de dados (lembretes, usuários, bots, preços…)
   e o ``.env``;
 * ``codigo/``         — o **código-fonte** inteiro do sistema (espelho da pasta do sistema, sem o ambiente Python);
@@ -48,13 +50,13 @@ INTERVALO_VERIFICACAO = 300
 ESPERA_APOS_FALHA = timedelta(minutes=30)
 ESPERA_APOS_FALHA_PACOTE = timedelta(hours=6)
 DIAS_PARA_ALERTA = 2
-RE_COPIA = re.compile(r"^(?:boletos|empresas|diesel|transferencias)-(\d{4}-\d{2}-\d{2})\.(xlsx|db)$")
+RE_COPIA = re.compile(r"^(?:boletos|empresas|diesel|transferencias|funcionarios)-(\d{4}-\d{2}-\d{2})\.(xlsx|db)$")
 RE_PACOTE = re.compile(r"^Fin Pro - backup completo (\d{4}-\d{2}-\d{2})_(\d{4})\.zip$")
 # O que NÃO é código: ambiente Python (reinstalável), caches, o repositório (vai no bundle) e as pastas de dados.
 PASTAS_FORA_DO_CODIGO = {".venv", "venv", "__pycache__", ".pytest_cache", ".git", "node_modules", NOME_PASTA}
 SUFIXOS_FORA_DO_CODIGO = {".pyc", ".pyo", ".tmp", ".parcial"}
 PACOTES = {"nunca": None, "semanal": 7, "mensal": 30}  # de quantos em quantos dias sai o pacote .zip
-SECOES = ("planilha", "arquivos", "configuracoes", "codigo", "versoes")
+SECOES = ("planilha", "arquivos", "holerites", "configuracoes", "codigo", "versoes")
 NOME_BUNDLE = "finpro.bundle"
 BLOCO = 1024 * 1024
 
@@ -64,16 +66,18 @@ LEIA_ME = """BACKUP COMPLETO DO FIN PRO
 Esta pasta é criada e atualizada automaticamente pelo Fin Pro (uma vez por dia). Ela tem TUDO o que é preciso para
 colocar o sistema para funcionar de novo em outro computador:
 
-  planilha\\         uma cópia por dia de cada banco de dados (boletos, empresas, diesel, transferencias) e de cada planilha
+  planilha\\         uma cópia por dia de cada banco de dados (boletos, empresas, diesel, transferencias, funcionarios)
+                    e de cada planilha
   arquivos\\         PDFs e fotos dos boletos, comprovantes, cupons do caixa, canhotos do diesel, cheques e notas
+  holerites\\        holerites e comprovantes de pagamento dos funcionários
   configuracoes\\    lembretes, usuários, bots do Telegram, preços, e o arquivo .env
   codigo\\           o código-fonte completo do sistema (o programa em si)
   versoes\\          o histórico de todas as versões do sistema (finpro.bundle) e a versão deste backup (VERSAO.txt)
   pacotes\\          tudo isto num único arquivo .zip, gerado de tempos em tempos
   manifesto.json    a lista de tudo o que há aqui, para conferir se nada se perdeu ou se corrompeu
 
-ATENÇÃO: a pasta "configuracoes" guarda os tokens dos bots e as senhas de e-mail. Mantenha este backup num lugar
-de confiança (a sua conta do OneDrive/Google Drive, ou um pen drive guardado).
+ATENÇÃO: a pasta "configuracoes" guarda os tokens dos bots e as senhas de e-mail, e a "holerites" guarda os salários.
+Mantenha este backup num lugar de confiança (a sua conta do OneDrive/Google Drive, ou um pen drive guardado).
 
 COMO RESTAURAR EM OUTRO COMPUTADOR (jeito fácil)
 1. Instale o Python 3.10 ou mais novo (https://www.python.org/downloads/), marcando "Add python.exe to PATH".
@@ -87,8 +91,9 @@ COMO RESTAURAR À MÃO (se preferir)
 3. Em "planilha", pegue a cópia mais recente de cada banco e copie para "dados" com estes nomes:
       boletos-DATA.db  -> dados\\boletos.db       empresas-DATA.db -> dados\\empresas.db
       diesel-DATA.db   -> dados\\diesel.db         transferencias-DATA.db -> dados\\transferencias.db
+      funcionarios-DATA.db -> dados\\funcionarios.db
    (as planilhas Excel são refeitas sozinhas; as cópias .xlsx daqui abrem direto no Excel.)
-4. Copie a pasta "arquivos" inteira para dentro de "dados".
+4. Copie as pastas "arquivos" e "holerites" inteiras para dentro de "dados".
 5. Copie os arquivos .json de "configuracoes" para dentro de "dados", e o ".env" para a pasta do sistema.
 6. Dê dois cliques em iniciar.bat.
 
@@ -178,7 +183,7 @@ def sugerir_pastas(base_usuario: Path | None = None) -> list[dict]:
 class GerenciadorBackup:
     def __init__(self, caminho_config: Path, pasta_dados: Path, planilha: Path, pasta_arquivos: Path, copiar_banco=None,
                  extras: list[dict] | None = None, pasta_codigo: Path | None = None, informar_versao=None,
-                 gerar_bundle=None, verificar_bundle=None, tem_historico=None):
+                 gerar_bundle=None, verificar_bundle=None, tem_historico=None, pasta_holerites: Path | None = None):
         """``copiar_banco(destino)`` faz uma cópia consistente do banco de dados (SQLite).
 
         ``extras``: outros bancos/planilhas a copiar, como ``[{"nome": "empresas", "planilha": Path, "copiar_banco": fn}]``.
@@ -192,7 +197,10 @@ class GerenciadorBackup:
         self.caminho = Path(caminho_config)
         self.pasta_dados = Path(pasta_dados)
         self.planilha = Path(planilha)
-        self.pasta_arquivos = Path(pasta_arquivos)
+        # pastas de arquivos: {nome da pasta no backup: (pasta de origem, como ela aparece na conferência)}
+        self.pastas = {"arquivos": (Path(pasta_arquivos), "Boletos, comprovantes e fotos")}
+        if pasta_holerites:
+            self.pastas["holerites"] = (Path(pasta_holerites), "Holerites dos funcionários")
         self.pasta_codigo = Path(pasta_codigo) if pasta_codigo else None
         self.informar_versao = informar_versao
         self.gerar_bundle = gerar_bundle
@@ -398,10 +406,12 @@ class GerenciadorBackup:
                     antiga.unlink(missing_ok=True)
 
         copiados = 0
-        if self.pasta_arquivos.is_dir():
-            (raiz / "arquivos").mkdir(exist_ok=True)
-            for origem in self.pasta_arquivos.iterdir():
-                if origem.is_file() and self._copiar_se_mudou(origem, raiz / "arquivos" / origem.name):
+        for nome, (pasta, _) in self.pastas.items():
+            if not pasta.is_dir():
+                continue
+            (raiz / nome).mkdir(exist_ok=True)
+            for origem in pasta.iterdir():
+                if origem.is_file() and self._copiar_se_mudou(origem, raiz / nome / origem.name):
                     copiados += 1
 
         (raiz / "configuracoes").mkdir(exist_ok=True)
@@ -418,7 +428,7 @@ class GerenciadorBackup:
             self._escrever_restaurador(raiz)
         (raiz / "LEIA-ME.txt").write_text(LEIA_ME, encoding="utf-8")
         manifesto = self._escrever_manifesto(raiz)
-        total = sum(1 for _ in (raiz / "arquivos").iterdir()) if (raiz / "arquivos").is_dir() else 0
+        total = sum(1 for nome in self.pastas if (raiz / nome).is_dir() for _ in (raiz / nome).iterdir())
         return {"destino": str(raiz), "planilhas": planilhas, "arquivos_copiados": copiados, "arquivos_total": total,
                 "configuracoes": configuracoes, "codigo_copiados": codigo["copiados"], "codigo_total": codigo["total"],
                 "codigo_removidos": codigo["removidos"], "historico_de_versoes": historico,
@@ -696,12 +706,14 @@ class GerenciadorBackup:
         if esperados and len(recentes) < esperados:
             item("Bancos de dados", False, f"{len(recentes)} de {esperados} banco(s) no backup")
 
-        # arquivos (PDFs, fotos, comprovantes): todos estão lá, com o mesmo tamanho?
-        if self.pasta_arquivos.is_dir():
-            origem = {p.name: p.stat().st_size for p in self.pasta_arquivos.iterdir() if p.is_file()}
+        # arquivos (PDFs, fotos, comprovantes, holerites): todos estão lá, com o mesmo tamanho?
+        for nome, (pasta, titulo) in self.pastas.items():
+            if not pasta.is_dir():
+                continue
+            origem = {p.name: p.stat().st_size for p in pasta.iterdir() if p.is_file()}
             faltando = [n for n, tamanho in origem.items()
-                        if not (raiz / "arquivos" / n).is_file() or (raiz / "arquivos" / n).stat().st_size != tamanho]
-            item("Boletos, comprovantes e fotos", not faltando,
+                        if not (raiz / nome / n).is_file() or (raiz / nome / n).stat().st_size != tamanho]
+            item(titulo, not faltando,
                  f"{len(origem)} arquivo(s) no backup" if not faltando else f"{len(faltando)} de {len(origem)} arquivo(s) faltando ou diferentes")
 
         # configurações

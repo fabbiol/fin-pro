@@ -1,0 +1,107 @@
+"""O que todas as partes da aba Funcionários usam: o erro que vai para a tela, a trava das gravações e textos de data e mês."""
+
+from __future__ import annotations
+
+import re
+import threading
+from datetime import date, datetime
+
+from .. import contexto as ctx
+from .. import cost_center
+from ..caixa.servico import MESES
+from ..planilha import RegistroNaoEncontrado
+from .models import DEFAULT_CENTER
+
+lock = threading.RLock()  # dois cliques em "Guardar" não viram dois holerites, nem dois cadastros da mesma pessoa
+
+
+class EmployeeError(ValueError):
+    """Não deu para fazer o que a tela pediu. ``extra`` vai junto na resposta (ex.: as linhas com problema)."""
+
+    def __init__(self, status: int, codigo: str, mensagem: str, **extra):
+        super().__init__(mensagem)
+        self.status, self.codigo, self.extra = status, codigo, extra
+
+
+def rows(sheet: str) -> list[dict]:
+    return ctx.funcionarios.listar(sheet)
+
+
+def get(id_: int | None, sheet: str) -> dict:
+    names = {"funcionarios": "Funcionário não encontrado.", "holerites": "Holerite não encontrado.",
+             "horas": "Lançamento de horas não encontrado.", "ferias": "Férias não encontradas."}
+    try:
+        return ctx.funcionarios.obter(id_, sheet)
+    except RegistroNaoEncontrado:
+        raise EmployeeError(404, "nao_encontrado", f"{names[sheet]} Atualize a página.") from None
+
+
+def write(operations: list[dict], user: str) -> list[dict]:
+    """Grava tudo de uma vez e devolve os registros. ``operations``: ``[(tipo, aba, id, dados), ...]`` já como dicionários."""
+    results = ctx.funcionarios.aplicar_lote([{**operation, "usuario": user} for operation in operations])
+    if not all(result["ok"] for result in results):
+        raise EmployeeError(409, "mudou", "Alguém mudou estes dados agora há pouco. Atualize a página e tente de novo.")
+    return [result["registro"] for result in results]
+
+
+def add(sheet: str, data: dict) -> dict:
+    return {"tipo": "adicionar", "aba": sheet, "dados": data}
+
+
+def change(sheet: str, id_: int, data: dict) -> dict:
+    return {"tipo": "atualizar", "aba": sheet, "id": id_, "dados": data}
+
+
+def remove(sheet: str, id_: int) -> dict:
+    return {"tipo": "excluir", "aba": sheet, "id": id_}
+
+
+def text(value, limit: int = 120) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
+
+
+def as_day(value) -> date | None:
+    """A data de um campo do banco (que pode vir com hora) ou da tela (AAAA-MM-DD)."""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date) or value in (None, ""):
+        return value or None
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def valid_month(value) -> str:
+    """"AAAA-MM" conferido, ou "" se não for um mês."""
+    value = str(value or "").strip()
+    return value if re.fullmatch(r"(?:19|20)\d{2}-(?:0[1-9]|1[0-2])", value) else ""
+
+
+def month_name(month: str) -> str:
+    """"2026-11" vira "novembro de 2026"."""
+    return f"{MESES[int(month[5:7]) - 1]} de {month[:4]}" if valid_month(month) else ""
+
+
+def duration(minutes) -> str:
+    """90 vira "1h30"; 120 vira "2h"."""
+    hours, left = divmod(int(minutes or 0), 60)
+    return f"{hours}h{left:02d}" if left else f"{hours}h"
+
+
+def center(value=None) -> str:
+    """O centro de custo da pessoa: um só, já cadastrado. Vazio = o de Pessoal (é criado, se alguém o apagou)."""
+    name = text(value, cost_center.MAX_NAME + 40)
+    if cost_center.is_marker(name):
+        raise EmployeeError(422, "centro_invalido", cost_center.NOT_CHOSEN)
+    if cost_center.split_parts(name):
+        raise EmployeeError(422, "centro_invalido", "Escolha um centro de custo só para o funcionário, sem dividir o valor.")
+    existing = {c["nome"].lower(): c["nome"] for c in ctx.planilha.listar_centros()}
+    if name:
+        if name.lower() not in existing:
+            raise EmployeeError(422, "centro_invalido", f'O centro de custo "{name}" não está cadastrado.')
+        return existing[name.lower()]
+    if DEFAULT_CENTER.lower() not in existing:
+        ctx.planilha.salvar_centro(DEFAULT_CENTER, "Salários, benefícios e encargos", True)
+        return DEFAULT_CENTER
+    return existing[DEFAULT_CENTER.lower()]

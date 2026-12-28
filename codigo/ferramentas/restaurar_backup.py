@@ -7,8 +7,9 @@
 
 O que ele faz:
   1. copia o código-fonte (pasta ``codigo``) para o destino;
-  2. coloca em ``destino/dados`` a cópia mais recente de cada banco (boletos, empresas, diesel, transferencias), a pasta ``arquivos``
-     (boletos, comprovantes, cupons, canhotos…) e as configurações; o ``.env`` volta para a pasta do sistema;
+  2. coloca em ``destino/dados`` a cópia mais recente de cada banco (boletos, empresas, diesel, transferencias, funcionarios),
+     as pastas ``arquivos`` (boletos, comprovantes, cupons, canhotos…) e ``holerites``, e as configurações; o ``.env`` volta
+     para a pasta do sistema;
   3. se o git estiver instalado, recria o histórico de versões a partir de ``versoes/finpro.bundle``.
 
 Nada é apagado do backup. Se o destino já tiver dados (``dados/boletos.db``), ele para — a menos que você use
@@ -28,7 +29,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-RE_COPIA = re.compile(r"^(boletos|empresas|diesel|transferencias)-(\d{4}-\d{2}-\d{2})\.db$")
+RE_COPIA = re.compile(r"^(boletos|empresas|diesel|transferencias|funcionarios)-(\d{4}-\d{2}-\d{2})\.db$")
 NOME_BUNDLE = "finpro.bundle"
 
 
@@ -56,7 +57,7 @@ def _copiar_arvore(origem: Path, destino: Path) -> int:
 
 
 def bancos_mais_recentes(backup: Path) -> dict[str, Path]:
-    """De cada banco (boletos, empresas, diesel, transferencias), a cópia de data mais nova."""
+    """De cada banco (boletos, empresas, diesel, transferencias, funcionarios), a cópia de data mais nova."""
     melhores: dict[str, Path] = {}
     pasta = backup / "planilha"
     for caminho in pasta.iterdir() if pasta.is_dir() else []:
@@ -114,7 +115,7 @@ def restaurar(backup: Path, destino: Path, forcar: bool = False, sem_codigo: boo
 
     dados = destino / "dados"
     guardado = None
-    if any((dados / f"{nome}.db").exists() for nome in ("boletos", "empresas", "diesel", "transferencias")):
+    if any((dados / f"{nome}.db").exists() for nome in ("boletos", "empresas", "diesel", "transferencias", "funcionarios")):
         if not forcar:
             raise ErroRestauracao(
                 f"A pasta {dados} já tem dados do Fin Pro. Para não apagar nada por engano, a restauração parou.\n"
@@ -131,8 +132,9 @@ def restaurar(backup: Path, destino: Path, forcar: bool = False, sem_codigo: boo
     for nome, copia in sorted(bancos.items()):
         shutil.copy2(copia, dados / f"{nome}.db")
         resumo["bancos"].append(f"{nome}.db (cópia de {RE_COPIA.match(copia.name).group(2)})")
-    if (backup / "arquivos").is_dir():
-        resumo["arquivos"] = _copiar_arvore(backup / "arquivos", dados / "arquivos")
+    for pasta in ("arquivos", "holerites"):
+        if (backup / pasta).is_dir():
+            resumo["arquivos"] += _copiar_arvore(backup / pasta, dados / pasta)
     configuracoes = backup / "configuracoes"
     for caminho in sorted(configuracoes.iterdir()) if configuracoes.is_dir() else []:
         if caminho.is_file():

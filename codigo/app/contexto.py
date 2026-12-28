@@ -15,6 +15,7 @@ from .notificacoes.servico import ServicoNotificacoes
 from .banco import BancoBoletos
 from .empresas.configuracao import ConfigEmpresas
 from .diesel.modelos import ABAS_DIESEL
+from .employees.models import EMPLOYEE_SHEETS
 from .empresas.modelos import ABAS_EMPRESAS
 from .repositorio import FonteLembretes, RepositorioBoletos
 from .transferencias.modelos import ABAS_TRANSFERENCIAS
@@ -46,6 +47,12 @@ diesel_bot = None  # BotDiesel: canhotos e comprovantes de compra pelo Telegram 
 # Transferências de clientes: notas pagas por Pix ou TED/DOC, enviadas pela Operações — banco e planilha próprios
 transferencias = BancoBoletos(config.DADOS_DIR / "transferencias.db", config.TRANSFERENCIAS_PATH, config.BACKUPS_DIR,
                               abas=ABAS_TRANSFERENCIAS, centros=False, nome_backup="transferencias")
+
+# Funcionários: cadastro, holerites, férias e horas extras — banco e planilha próprios. Os holerites ficam numa pasta
+# separada da dos boletos, porque só podem ser abertos por quem tem a permissão da aba.
+funcionarios = BancoBoletos(config.DADOS_DIR / "funcionarios.db", config.FUNCIONARIOS_PATH, config.BACKUPS_DIR,
+                            abas=EMPLOYEE_SHEETS, centros=False, nome_backup="funcionarios")
+holerites = RepositorioArquivos(config.HOLERITES_DIR)
 
 
 def link_notificacao(rota: str) -> str:
@@ -83,7 +90,10 @@ backup = modulo_backup.GerenciadorBackup(config.DADOS_DIR / "backup.json", confi
                                                {"nome": "diesel", "planilha": config.DIESEL_PATH,
                                                 "copiar_banco": diesel.copiar_banco},
                                                {"nome": "transferencias", "planilha": config.TRANSFERENCIAS_PATH,
-                                                "copiar_banco": transferencias.copiar_banco}],
+                                                "copiar_banco": transferencias.copiar_banco},
+                                               {"nome": "funcionarios", "planilha": config.FUNCIONARIOS_PATH,
+                                                "copiar_banco": funcionarios.copiar_banco}],
+                                       pasta_holerites=config.HOLERITES_DIR,
                                        # backup total: também o código-fonte e o histórico de versões
                                        pasta_codigo=config.BASE_DIR, informar_versao=modulo_versao.carimbo,
                                        gerar_bundle=modulo_versao.gerar_bundle,
