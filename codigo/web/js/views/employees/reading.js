@@ -117,7 +117,8 @@ function queueHtml() {
     <div class="acoes">${entry.error
       ? `<button class="btn btn-sm btn-fantasma" data-acao="esquecer-arquivo" data-chave="${entry.key}">${icone("x", 14)} Tirar da lista</button>`
       : `<div class="progresso" role="progressbar" aria-label="Leitura de ${esc(entry.name)}" aria-valuemin="0" aria-valuemax="100"
-          aria-valuenow="${Math.round(entry.progress)}"><div class="progresso-barra" style="width:${entry.progress}%"></div></div>`}</div></li>`).join("")}</ul>`;
+          aria-valuenow="${Math.round(entry.progress)}"><div class="progresso-barra" style="width:${entry.progress}%"></div></div>`}</div></li>`).join("")}</ul>
+    ${!drafts.length && queue.every((entry) => entry.error) ? `<div class="rh-outro">${uploadButton("Enviar outro arquivo", "btn btn-sm")}</div>` : ""}`;
 }
 
 function paintQueue() {
@@ -125,6 +126,7 @@ function paintQueue() {
   if (!box) return;
   box.hidden = !queue.length;
   box.innerHTML = queueHtml();
+  updateTotals(); // enquanto lê, ainda não dá para guardar
 }
 
 function reviewHtml() {
@@ -288,6 +290,7 @@ function payloadOf(d) {
 
 async function save(button) {
   const chosen = kept();
+  const sent = [...drafts];
   drafts.forEach((d) => { d.problem = ""; });
   const lines = chosen.map((d) => {
     try {
@@ -307,7 +310,7 @@ async function save(button) {
       erro.detalhe.linhas.forEach((line) => markProblem(chosen[line.indice], line));
       return showProblems();
     }
-    drafts.length = 0;
+    drafts.splice(0, drafts.length, ...drafts.filter((d) => !sent.includes(d))); // o que chegou enquanto guardava continua na conferência
     onlyDoubts = false;
     Object.assign(payment, { pago: false, data: "" });
     const parts = [count(result.guardados.length, "holerite guardado", "holerites guardados")];

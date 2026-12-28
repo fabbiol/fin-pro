@@ -1906,6 +1906,7 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-lista-simples { max-height: 220px; margin: 0; padding-left: 18px; overflow: auto; }
 .rh-notas { display: flex; flex-direction: column; gap: 8px; }
 .rh-notas:empty { display: none; }
+.rh-notas .chips-situacao { margin-top: 7px; }
 .rh-marcar { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--texto-2); cursor: pointer; }
 .rh-marcar input, .rh-guardar input, .rh-pagamento input[type="radio"] { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--marca); cursor: pointer; }
 .rh-form { display: flex; flex-direction: column; gap: 14px; }
@@ -1922,6 +1923,7 @@ button.diesel-precos:hover { border-color: var(--marca); }
 /* conferência dos holerites lidos */
 .rh-fila { padding: 4px 18px; }
 .rh-fila .progresso { width: 160px; }
+.rh-outro { padding: 2px 0 12px; }
 .rh-conferir .card-corpo { display: flex; flex-direction: column; gap: 12px; padding-top: 8px; }
 .rh-rascunho { display: flex; flex-direction: column; gap: 12px; margin-bottom: 10px; padding: 14px 16px; border-left: 4px solid var(--ok); }
 .rh-rascunho.duvida { border-left-color: var(--aviso); }
@@ -1937,13 +1939,15 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-previa img { max-height: 620px; border: 1px solid var(--borda); border-radius: var(--raio-md); }
 .rh-campos { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .rh-campos h4 { font-size: 13.5px; }
+body:has(.rh-barra) .toasts { bottom: 96px; } /* o aviso não cobre o botão de guardar */
 .rh-barra { position: sticky; bottom: 12px; z-index: 5; display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding: 12px 16px; box-shadow: var(--sombra-lg); }
 
 /* horas do dia */
 .rh-dia { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
 .rh-dia .btn-icone { font-size: 20px; line-height: 1; }
 .rh-dia .input { width: auto; }
-.rh-dia strong::first-letter { text-transform: uppercase; }
+#rh-dia-texto { display: contents; }
+#rh-dia-texto strong::first-letter { text-transform: uppercase; }
 .rh-hora { display: grid; grid-template-columns: minmax(0, 1.5fr) 176px 104px 118px minmax(0, 1.2fr) auto; align-items: end; gap: 8px 12px; padding: 10px 0; border-top: 1px solid var(--borda); }
 .rh-hora.erro .input { border-color: color-mix(in srgb, var(--erro) 55%, var(--borda-forte)); }
 .rh-problema { grid-column: 1 / -1; color: var(--erro); font-size: 13px; }
@@ -1953,6 +1957,7 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-valor.falta { color: var(--aviso); font-size: 12.5px; font-weight: 500; line-height: 1.2; }
 .rh-hora > .btn-icone { margin-bottom: 2px; }
 #rh-dia .rh-notas { margin-top: 12px; }
+#rh-dia-resto > .alerta { margin-bottom: 12px; }
 .rh-pe { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--borda); }
 
 /* férias */

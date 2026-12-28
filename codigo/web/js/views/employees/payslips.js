@@ -5,7 +5,7 @@ import { icone } from "../../icons.js";
 import { brl, confirmar, dataBR, debounce, esc, hojeISO, numeroBR, parseValor, toast } from "../../ui.js";
 import * as reading from "./reading.js";
 import {
-  API, busy, cardLink, count, currentMonth, empty, formModal, INSTALLMENTS, loadPeople, moneyField, monthName, notice, options, PAID,
+  API, busy, cardLink, count, currentMonth, empty, formModal, INSTALLMENTS, isMonth, loadPeople, moneyField, monthName, notice, options, PAID,
   paymentFields, paymentStatus, PAYSLIP_TYPES, PENDING, peopleOptions, readPayment, shortMonth, summaryItem, THIRTEENTH, typeTag,
   uploadButton, view,
 } from "./state.js";
@@ -31,7 +31,7 @@ export const describe = (p) => `${p.tipo}${p.parcela ? ` (${p.parcela.toLowerCas
 export function open(params) {
   if (!["mes", "ano", "tipo", "status"].some((name) => params.has(name))) return;
   Object.assign(filters, {
-    period: params.get("mes") || params.get("ano") || "", kind: params.get("tipo") || "", status: params.get("status") || "", q: "",
+    period: isMonth(params.get("mes")) ? params.get("mes") : params.get("ano") || "", kind: params.get("tipo") || "", status: params.get("status") || "", q: "",
   });
   selected.clear();
 }

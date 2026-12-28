@@ -1,9 +1,9 @@
 // Funcionários · Horas extras: o lançamento de cada dia e o total do mês, comparado com o que o holerite pagou.
 import { api } from "../../api.js";
 import { icone } from "../../icons.js";
-import { brl, confirmar, dataBR, esc, hojeISO, mensagemErro, toast } from "../../ui.js";
+import { brl, confirmar, dataBR, debounce, esc, hojeISO, mensagemErro, toast } from "../../ui.js";
 import {
-  API, busy, cardLink, count, currentMonth, duration, empty, formModal, goTo, keepFocus, loadPeople, monthName, monthNav, notice, PAGE,
+  API, busy, cardLink, count, currentMonth, duration, empty, formModal, goTo, isMonth, keepFocus, loadPeople, monthName, monthNav, notice, PAGE,
   paymentFields, readPayment, shiftDay, summaryItem, view, weekday,
 } from "./state.js";
 
@@ -13,6 +13,8 @@ let totals = null; // o mês, como veio do servidor
 let day = null; // o dia aberto: { data, nota, sugestao, funcionarios, lancamentos }
 let lines = []; // as linhas do dia na tela; `id` = já estava guardada
 let warnings = []; // avisos da lei sobre o último dia guardado
+let brought = false; // as linhas que não estavam guardadas vieram do dia que estava aberto antes
+let seenOn = hojeISO(); // quando esta seção foi aberta pela última vez
 const selected = new Set(); // pessoas marcadas para guardar as horas como holerite
 
 const lineOf = (entry) => ({
@@ -25,19 +27,25 @@ const numberIn = (text) => (/^\d+([.,]\d+)?$/.test(String(text).trim()) ? Number
 const minutesOf = (line) => (line.hours.trim() || line.minutes.trim() ? numberIn(line.hours.trim() || "0") * 60 + numberIn(line.minutes.trim() || "0") : 0);
 const typed = (text) => Boolean(text.trim()) && numberIn(text) !== 0; // "2x" também conta: a linha errada é avisada, não ignorada
 const filled = (line) => Boolean(line.id || typed(line.hours) || typed(line.minutes) || (line.person && !line.optional) || line.note.trim());
-const signature = () => JSON.stringify(lines.filter(filled).map((l) => [l.id, l.person, minutesOf(l), l.extra, l.note]));
+const signature = (list) => JSON.stringify(list.filter(filled).map((l) => [l.id, l.person, minutesOf(l), l.extra, l.note]));
 const removedIds = () => day.lancamentos.map((h) => h.id).filter((id) => !lines.some((l) => l.id === id));
-const changed = () => Boolean(day) && signature() !== day.signature;
+const differs = (list) => Boolean(day) && signature(list) !== signature(day.lancamentos.map(lineOf));
+const changed = () => differs(lines);
 
 function openDay(fresh) {
   day = fresh;
   lines = fresh.lancamentos.map(lineOf);
   if (!lines.length) lines.push(blankLine());
-  day.signature = signature();
+  warnings = [];
+  brought = false;
 }
 
 export function open(params) {
-  if (params.has("mes")) month = params.get("mes");
+  const newDay = seenOn !== hojeISO(); // o Fin Pro ficou aberto de um dia para o outro: recomeça em hoje
+  seenOn = hojeISO();
+  if (newDay) month = currentMonth();
+  if (isMonth(params.get("mes"))) month = params.get("mes");
+  if ((newDay || params.get("dia") === "hoje") && !changed()) day = null; // load() abre o dia de hoje
   warnings = [];
 }
 
@@ -47,7 +55,11 @@ export async function load() {
     loadPeople(), api.get(`${API}/horas`, { mes: month }), keep ? null : api.get(`${API}/horas/dia`, { data: day?.data || hojeISO() }),
   ]);
   totals = fresh;
-  if (ofDay) openDay(ofDay);
+  if (ofDay) {
+    const last = warnings; // os avisos do que acabou de ser guardado continuam na tela
+    openDay(ofDay);
+    warnings = last;
+  }
   return paint;
 }
 
@@ -66,26 +78,43 @@ function paint(target) {
   paintMonth();
 }
 
+/** O campo da data é desenhado uma vez só: refazê-lo no meio da digitação perderia as teclas e abriria outro dia. */
 function paintDay() {
   const box = view.root?.querySelector("#rh-dia");
   if (!box) return;
-  keepFocus(box, () => { box.innerHTML = dayHtml(); });
+  if (!box.firstElementChild) {
+    box.innerHTML = frameHtml();
+    box.querySelector("#rh-data-horas").addEventListener("blur", (e) => settleDate(e.target));
+  }
+  const date = box.querySelector("#rh-data-horas");
+  if (document.activeElement !== date) date.value = day.data;
+  box.querySelector("#rh-dia-antes").dataset.dia = shiftDay(day.data, -1);
+  box.querySelector("#rh-dia-depois").dataset.dia = shiftDay(day.data, 1);
+  box.querySelector("#rh-dia-depois").disabled = day.data >= hojeISO();
+  const name = weekday(day.data);
+  box.querySelector("#rh-dia-texto").innerHTML = `<strong>${esc(name)}</strong>${
+    day.nota && day.nota.toLowerCase() !== name ? `<span class="chip ${day.sugestao > 50 ? "aviso" : "info"}">${esc(day.nota)}</span>` : ""}
+    <span class="sutil">Adicional mais comum neste dia: ${percent(day.sugestao)}%. Quem decide é você.</span>`;
+  const rest = box.querySelector("#rh-dia-resto");
+  keepFocus(rest, () => { rest.innerHTML = dayHtml(); });
   updateDay();
 }
 
+const frameHtml = () => `
+  <div class="card-cabecalho"><h3>${icone("relogio", 17)} Lançar horas extras</h3></div>
+  <form class="card-corpo" data-enviar="guardar-horas" novalidate>
+    <div class="rh-dia">
+      <button type="button" id="rh-dia-antes" class="btn-icone" data-acao="mudar-dia" title="Dia anterior" aria-label="Dia anterior">‹</button>
+      <input type="date" id="rh-data-horas" class="input" max="${hojeISO()}" aria-label="Dia das horas" data-mudar="escolher-dia">
+      <button type="button" id="rh-dia-depois" class="btn-icone" data-acao="mudar-dia" title="Próximo dia" aria-label="Próximo dia">›</button>
+      <span id="rh-dia-texto"></span>
+    </div>
+    <div id="rh-dia-resto"></div>
+  </form>`;
+
 function dayHtml() {
-  const today = hojeISO();
   return `
-    <div class="card-cabecalho"><h3>${icone("relogio", 17)} Lançar horas extras</h3></div>
-    <form class="card-corpo" data-enviar="guardar-horas" novalidate>
-      <div class="rh-dia">
-        <button type="button" id="rh-dia-antes" class="btn-icone" data-acao="mudar-dia" data-dia="${shiftDay(day.data, -1)}" title="Dia anterior" aria-label="Dia anterior">‹</button>
-        <input type="date" id="rh-data-horas" class="input" value="${day.data}" max="${today}" aria-label="Dia das horas" data-mudar="escolher-dia">
-        <button type="button" id="rh-dia-depois" class="btn-icone" data-acao="mudar-dia" data-dia="${shiftDay(day.data, 1)}" title="Próximo dia" aria-label="Próximo dia"
-          ${day.data >= today ? "disabled" : ""}>›</button>
-        <strong>${esc(weekday(day.data))}</strong>${day.nota ? `<span class="chip ${day.sugestao > 50 ? "aviso" : "info"}">${esc(day.nota)}</span>` : ""}
-        <span class="sutil">Adicional mais comum neste dia: ${percent(day.sugestao)}%. Quem decide é você.</span>
-      </div>
+      ${brought ? notice("info", "As horas que você digitou e ainda não guardou vieram junto para este dia.") : ""}
       <div id="rh-linhas">${lines.map(lineHtml).join("")}</div>
       <div class="linha-botoes">
         <button type="button" class="btn btn-sm" data-acao="mais-uma-linha">${icone("mais", 15)} Outra pessoa</button>
@@ -94,8 +123,7 @@ function dayHtml() {
       </div>
       ${warnings.length ? `<div class="rh-notas">${warnings.map((text) => notice("aviso", esc(text))).join("")}</div>` : ""}
       <div class="rh-pe"><span id="rh-total-dia"></span><span class="espaco"></span>
-        <button type="submit" class="btn btn-primario" id="rh-guardar-dia">${icone("check", 16)} Guardar as horas de ${dataBR(day.data)}</button></div>
-    </form>`;
+        <button type="submit" class="btn btn-primario" id="rh-guardar-dia">${icone("check", 16)} Guardar as horas de ${dataBR(day.data)}</button></div>`;
 }
 
 function lineHtml(line, index) {
@@ -203,24 +231,43 @@ const entriesTable = () => `<table class="tabela rh-sem-marcar"><thead><tr><th>D
 
 // ------------------------------------------------------------------ ações
 
+const canOpen = (date) => date >= "2000" && date <= hojeISO(); // vazia ou com o ano pela metade: a data ainda está sendo digitada
+let askedDay = 0;
+
+/** Abre outro dia. O que foi digitado e ainda não foi guardado vai junto; só a mudança no que já estava guardado é que se perde. */
 async function goToDay(date) {
-  if (!date || date > hojeISO()) {
-    if (date) toast("Este dia ainda não chegou. Lance as horas depois de feitas.", "aviso");
-    paintDay();
-    return;
-  }
-  if (changed() && !await confirmar({
-    titulo: "Horas não guardadas", mensagem: `Há mudanças em ${dataBR(day.data)} que ainda não foram guardadas. Trocar de dia e perder o que foi digitado?`,
+  if (date === day.data) return;
+  if (differs(lines.filter((l) => l.id)) && !await confirmar({
+    titulo: "Mudanças não guardadas", mensagem: `Você mudou horas que já estavam guardadas em ${dataBR(day.data)} e ainda não guardou. Trocar de dia e perder essas mudanças?`,
     textoConfirmar: "Trocar de dia", perigo: true,
   })) {
-    paintDay();
+    view.root.querySelector("#rh-data-horas").value = day.data;
     return;
   }
+  const mine = ++askedDay;
   await busy(null, async () => {
-    openDay(await api.get(`${API}/horas/dia`, { data: date }));
-    warnings = [];
+    const fresh = await api.get(`${API}/horas/dia`, { data: date });
+    if (mine !== askedDay) return; // a data mudou de novo enquanto esta vinha
+    const loose = lines.filter((l) => !l.id && filled(l));
+    const usual = percent(day.sugestao);
+    openDay(fresh);
+    if (loose.length) {
+      lines = [...lines.filter(filled), ...loose.map((l) => ({ ...l, problem: "", extra: l.extra === usual ? percent(day.sugestao) : l.extra }))];
+      brought = true;
+    }
     paintDay();
   });
+}
+const goSoon = debounce((input) => { if (canOpen(input.value)) goToDay(input.value); }, 400); // espera a pessoa acabar de digitar
+
+/** Saiu do campo da data: se ela vale, abre o dia; se ficou pela metade ou no futuro, volta a do dia que está aberto. */
+function settleDate(input) {
+  if (canOpen(input.value)) {
+    goToDay(input.value);
+    return;
+  }
+  if (input.value > hojeISO()) toast("Este dia ainda não chegou. Lance as horas depois de feitas.", "aviso");
+  input.value = day.data;
 }
 
 /** Junta as linhas preenchidas. As que tiverem problema ficam marcadas, e nada é enviado. */
@@ -317,12 +364,16 @@ async function reloadDay() {
 
 function keepAsPayslips() {
   const chosen = totals.pessoas.filter((p) => selected.has(p.funcionario_id));
+  const valueOf = (p, rest) => (rest ? p.total : p.valor);
+  const listHtml = (rest) => `${chosen.map((p) => `<li>${esc(p.funcionario)} · ${p.horas} · <strong>${brl(valueOf(p, rest))}</strong></li>`).join("")}
+    ${chosen.length > 1 ? `<li>Total: <strong>${brl(chosen.reduce((sum, p) => sum + valueOf(p, rest), 0))}</strong></li>` : ""}`;
   formModal({
     titulo: "Guardar como holerite de horas extras",
     corpo: `<p>Use quando as horas são pagas <strong>à parte</strong> do salário. O Fin Pro faz o demonstrativo de cada pessoa em PDF, guarda em Holerites e o valor entra em Gastos.</p>
-      <ul class="rh-lista-simples">${chosen.map((p) => `<li>${esc(p.funcionario)} · ${p.horas} · <strong>${brl(p.total)}</strong></li>`).join("")}</ul>
+      <ul class="rh-lista-simples" aria-live="polite">${listHtml(true)}</ul>
       <label class="rh-marcar"><input type="checkbox" name="descanso" checked> Somar o descanso semanal (DSR)</label>${paymentFields("rh-pago-horas")}`,
     salvar: `Guardar ${count(chosen.length, "holerite", "holerites")}`,
+    onReady: (form) => form.elements.descanso.addEventListener("change", (e) => { form.querySelector("ul").innerHTML = listHtml(e.target.checked); }),
     onSave: async (form) => {
       const result = await api.post(`${API}/horas/holerite`, {
         mes: month, funcionarios: chosen.map((p) => p.funcionario_id), descanso: form.elements.descanso.checked, ...readPayment(form),
@@ -336,7 +387,7 @@ function keepAsPayslips() {
 
 export const actions = {
   "mudar-dia": (button) => goToDay(button.dataset.dia),
-  "escolher-dia": (input) => (input.value && input.value < "2000" ? null : goToDay(input.value)), // o ano ainda está sendo digitado
+  "escolher-dia": goSoon,
   "linha-de-horas": (input) => {
     const box = input.closest("[data-linha]");
     const line = lines[Number(box.dataset.linha)];
@@ -364,7 +415,11 @@ export const actions = {
     if (!lines.length) lines.push(blankLine());
     paintDay();
   },
-  "guardar-horas": (form) => saveDay(form.querySelector("#rh-guardar-dia")),
+  "guardar-horas": (form) => {
+    const date = form.querySelector("#rh-data-horas");
+    if (date.value === day.data) saveDay(form.querySelector("#rh-guardar-dia"));
+    else settleDate(date); // a data acabou de mudar: primeiro aparece o dia certo, depois a pessoa guarda
+  },
   "mes-das-horas": (button) => {
     month = button.dataset.mes;
     selected.clear();

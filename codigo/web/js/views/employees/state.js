@@ -71,6 +71,7 @@ export const options = (list, selected) => list.map((item) => {
 
 const noon = (iso) => new Date(`${iso}T12:00`); // meio-dia: o fuso não muda o dia
 export const currentMonth = () => hojeISO().slice(0, 7);
+export const isMonth = (text) => /^20\d\d-(0[1-9]|1[0-2])$/.test(text || "");
 /** "2026-11" vira "novembro de 2026". */
 export const monthName = (month) => (month ? noon(`${month}-15`).toLocaleDateString("pt-BR", { month: "long", year: "numeric" }) : "");
 /** "2026-11" vira "nov/2026". */

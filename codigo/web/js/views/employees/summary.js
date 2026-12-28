@@ -38,7 +38,7 @@ function paint(target) {
       ${kpi(`horas&mes=${hours.mes}`, "marca", "calendario", `Horas extras de ${shortMonth(hours.mes)}`, hours.horas, hours.pessoas ? `${brl(hours.total)} com o descanso · ${count(hours.pessoas, "pessoa", "pessoas")}` : "nenhuma lançada")}
       ${kpi("cadastro", "marca", "usuarios", "Funcionários", String(people.ativos), people.sairam ? `${count(people.sairam, "pessoa saiu", "pessoas saíram")}` : "trabalhando na empresa")}
     </section>
-    <section class="card rh-atalhos">${uploadButton()}<a class="btn" href="${PAGE}?aba=horas">${icone("relogio", 16)} Lançar horas de hoje</a>
+    <section class="card rh-atalhos">${uploadButton()}<a class="btn" href="${PAGE}?aba=horas&dia=hoje">${icone("relogio", 16)} Lançar horas de hoje</a>
       <a class="btn" href="${PAGE}?aba=ferias">${icone("sol", 16)} Marcar férias</a></section>
     <section class="card"><div class="card-cabecalho"><h3>${icone("sino", 17)} Precisa de atenção</h3></div><div class="card-corpo">
         ${data.avisos.length ? `<ul class="rh-avisos">${data.avisos.map((a) => `<li><a class="alerta ${a.nivel}" href="${esc(a.link)}">${icone(LEVEL[a.nivel], 17)}<div><strong>${esc(a.titulo)}</strong><span>${esc(a.detalhe)}</span></div>

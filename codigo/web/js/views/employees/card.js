@@ -36,7 +36,7 @@ function paint(target) {
       ${summaryItem("Salário", brl(p.salario))}
       ${summaryItem("Valor da hora", brl(p.valor_hora), p.tipo_hora === FIXED ? "valor fixo" : "pelo salário")}
       ${summaryItem("Holerites", String(data.registros.holerites), pendingText())}
-      ${summaryItem("Dias de férias a tirar", vacationBalance())}</section>
+      ${left ? summaryItem("Dias de férias a tirar", "—", "acertados na rescisão") : summaryItem("Dias de férias a tirar", vacationBalance())}</section>
     <section class="card tabela-card"><div class="card-cabecalho rh-cabecalho"><h3>${icone("arquivo", 17)} Holerites</h3></div>
       ${data.holerites.length ? `<div class="tabela-wrap"><table class="tabela rh-sem-marcar"><thead><tr><th>Tipo</th><th>Mês</th><th class="num">Líquido</th><th>Situação</th><th>Arquivos</th><th class="col-acoes">Ações</th></tr></thead>
         <tbody>${data.holerites.map((h) => rowHtml(h, { card: true })).join("")}</tbody></table></div>` : `<div class="card-corpo sutil">Nenhum holerite guardado desta pessoa.</div>`}</section>
