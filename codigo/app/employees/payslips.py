@@ -20,14 +20,12 @@ from ..boleto.texto import cnpj_valido
 from . import labor_rules as rules
 from . import payslip_reader, registry, vacation
 from .base import EmployeeError, add, as_day, center, change, get, lock, month_name, remove, rows, text, valid_month, write
-from .models import INSTALLMENTS, OVERTIME, PAID, PAYMENT, PAYSLIP_TYPES, PENDING, THIRTEENTH, VACATION
+from .models import INSTALLMENTS, PAID, PAYMENT, PAYSLIP_TYPES, PENDING, THIRTEENTH, VACATION
 from .payslip_reader import name_parts, plain
 
 SHEET = "holerites"
 AMOUNTS = ("proventos", "descontos", "salario_base", "inss", "irrf", "fgts")
 MAX_AMOUNT = 10_000_000
-RE_OVERTIME = re.compile(r"\bh(?:ora|r|s|e)?s?\.?\s*(?:extra|ext\b|e\b)|\bextras?\s*\d{2,3}\s*%|\bhe\b")
-RE_REST_SHARE = re.compile(r"\bd\.?s\.?r\b|\br\.?s\.?r\b|repouso|descanso")
 
 
 # --------------------------------------------------------------------------- itens do holerite (guardados como texto)
@@ -48,21 +46,6 @@ def items_from_text(stored: str | None) -> list[dict]:
         amounts = [float(cell) if re.fullmatch(r"-?\d+(?:\.\d+)?", cell) else None for cell in cells[2:4]]
         items.append({"descricao": cells[0], "referencia": cells[1], "vencimento": amounts[0], "desconto": amounts[1]})
     return items
-
-
-def overtime_paid(payslip: dict) -> tuple[float, float]:
-    """Quanto este holerite pagou de horas extras e do descanso sobre elas (sem descontos)."""
-    items = payslip.get("itens") if isinstance(payslip.get("itens"), list) else items_from_text(payslip.get("itens"))
-    hours = share = 0.0
-    for item in items:
-        name = plain(item["descricao"])
-        if RE_REST_SHARE.search(name):
-            share += item["vencimento"] or 0
-        elif RE_OVERTIME.search(name):
-            hours += item["vencimento"] or 0
-    if payslip.get("tipo") == OVERTIME and not hours:  # holerite só de horas, sem os itens
-        hours = (payslip.get("proventos") or payslip.get("valor") or 0) - share
-    return rules.money(hours), rules.money(share)
 
 
 # --------------------------------------------------------------------------- lista
@@ -334,11 +317,11 @@ def _write_ready(ready: list[dict], new_people: dict, people: dict[int, dict], u
         if "salario" in update["fields"]:
             new.pop("salario", None)  # já veio de um holerite mais novo
         elif "salario" in new:
-            update["since"] = rules.month_bounds(entry["fields"]["competencia"])[0]
+            update["since"] = rules.period_bounds(entry["fields"]["competencia"])[0]  # a diária do período que fecha neste mês
         update["fields"].update(new)
     for entry in ready:
         employee, fields, old = entry["employee"], entry["fields"], entry["replaces"]
-        fields.update(funcionario_id=employee["id"], funcionario=employee["nome"], centro_custo=employee.get("centro_custo") or center())
+        fields.update(funcionario_id=employee["id"], funcionario=employee["nome"], centro_custo=registry.center_for(employee, fields["tipo"]))
         if old is None:
             operations.append(add(SHEET, fields))
             continue
@@ -380,7 +363,8 @@ def update(id_: int, data: dict, user: str) -> dict:
         fields = clean(data)
         if data.get("funcionario_id") and data["funcionario_id"] != current["funcionario_id"]:
             employee = get(data["funcionario_id"], registry.SHEET)
-            fields.update(funcionario_id=employee["id"], funcionario=employee["nome"], centro_custo=employee.get("centro_custo") or center())
+            fields.update(funcionario_id=employee["id"], funcionario=employee["nome"],
+                          centro_custo=registry.center_for(employee, fields.get("tipo", current["tipo"])))
         if "centro_custo" in data:
             fields["centro_custo"] = center(data["centro_custo"])
         if "pago" in data:

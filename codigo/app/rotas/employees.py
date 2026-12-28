@@ -1,4 +1,4 @@
-"""API da aba Funcionários: cadastro, holerites, horas extras, férias, 13º e o resumo.
+"""API da aba Funcionários: cadastro, holerites, Prestação de Serviço, férias, 13º e o resumo.
 
 Tudo aqui exige a permissão "funcionarios" (veja ``acesso.permissao_da_rota``). Os holerites ficam numa pasta própria, que a
 rota geral dos arquivos não abre. O registro do servidor recebe só os números dos cadastros, nunca nomes ou valores.
@@ -42,13 +42,11 @@ class Person(BaseModel):
 class EmployeeInput(Person):
     desligamento: date | None = None
     salario: float | None = None
-    tipo_hora: str | None = Field(None, max_length=20)
-    hora_fixa: float | None = None
-    jornada_semanal: float | None = None
+    diaria_fixa: float | None = None
     centro_custo: str | None = Field(None, max_length=200)
     ferias_desde: date | None = None
     observacoes: str | None = Field(None, max_length=1000)
-    recalcular_desde: date | None = None  # as horas já lançadas a partir deste dia passam a valer o salário novo
+    recalcular_desde: date | None = None  # as horas já lançadas a partir deste dia passam a valer a diária nova
 
 
 class VacationInput(BaseModel):
@@ -118,37 +116,26 @@ class PayInput(BaseModel):
 class HourLine(BaseModel):
     id: int | None = None
     funcionario_id: int | None = None
+    data: date | None = None
     minutos: int | None = None
-    adicional: float | None = None
     observacoes: str | None = Field(None, max_length=500)
 
 
-class DayInput(BaseModel):
-    data: date
+class HoursInput(BaseModel):
     linhas: list[HourLine] = Field(default_factory=list, max_length=500)
     excluir: list[int] = Field(default_factory=list, max_length=500)
     confirmado: bool = False
 
 
-class HourChange(BaseModel):
-    data: date | None = None
-    minutos: int | None = None
-    adicional: float | None = None
-    observacoes: str | None = Field(None, max_length=500)
-    confirmado: bool = False
-
-
-class HoursAsPayslip(BaseModel):
+class ServicePaid(BaseModel):
     mes: str = Field(..., max_length=7)
     funcionarios: list[int] = Field(..., min_length=1, max_length=500)
-    descanso: bool = True
-    pago: bool = False
-    data: date | None = None
+    data: date
 
 
-def _month(value: str) -> str:
-    """O mês pedido ou, sem ele, o atual."""
-    return valid_month(value) or f"{date.today():%Y-%m}"
+def _period(value: str) -> str:
+    """O período da Prestação de Serviço (o mês em que ele fecha) ou, sem ele, o que está aberto."""
+    return valid_month(value) or rules.period_of(date.today())
 
 
 def _open(path, kind: str, name: str) -> FileResponse:
@@ -306,55 +293,45 @@ def detach_receipt(id_: int, request: Request):
     return payslip
 
 
-# --------------------------------------------------------------------------- horas extras
+# --------------------------------------------------------------------------- Prestação de Serviço
 
 
 @router.get("/horas")
-def hours_of_month(mes: str = "", funcionario_id: int | None = None):
-    return overtime.of_month(_month(mes), funcionario_id)
-
-
-@router.get("/horas/dia")
-def hours_of_day(data: date):
-    return overtime.of_day(data)
+def services(mes: str = ""):
+    return overtime.of_period(_period(mes))
 
 
 @router.post("/horas")
-def save_hours(data: DayInput, request: Request):
-    result = overtime.save_day(data.data, [line.model_dump() for line in data.linhas], data.excluir, autor(request), data.confirmado)
-    log.info("Horas extras de %s: %d gravada(s), %d excluída(s) (%s)", data.data, result["gravados"], result["excluidos"], autor(request))
+def save_hours(data: HoursInput, request: Request):
+    result = overtime.save([line.model_dump() for line in data.linhas], data.excluir, autor(request), data.confirmado)
+    log.info("Prestação de Serviço: %d lançamento(s) gravado(s), %d excluído(s) (%s)", result["gravados"], result["excluidos"], autor(request))
     return result
 
 
 @router.get("/horas/exportar")
-def export_hours(mes: str = ""):
-    month = _month(mes)
-    return anexo(reports.overtime_xlsx(overtime.of_month(month)), XLSX, f"horas-extras-{month}.xlsx")
+def export_services(mes: str = ""):
+    period = _period(mes)
+    return anexo(reports.service_xlsx(overtime.of_period(period)), XLSX, f"prestacao-de-servico-{period}.xlsx")
 
 
-@router.get("/horas/demonstrativo")
-def hours_statement(funcionario_id: int, mes: str = "", descanso: bool = True):
-    month, employee = _month(mes), get(funcionario_id, "funcionarios")
-    data = overtime.of_month(month, funcionario_id)
+@router.get("/horas/recibo")
+def service_receipt(mes: str = "", funcionario_id: int | None = None):
+    """O recibo de uma pessoa ou, sem ela, o de todas do período (uma folha para cada uma)."""
+    period = _period(mes)
+    data, people = overtime.of_period(period, funcionario_id), registry.by_id()
     if not data["pessoas"]:
-        raise erro(404, "sem_horas", "Não há horas extras desta pessoa neste mês.")
-    return _pdf(reports.overtime_pdf(data, employee, descanso), f"horas-extras-{month}-{funcionario_id}.pdf")
+        raise erro(404, "sem_horas", "Não há horas lançadas neste período.")
+    return _pdf(reports.service_pdf(data, [people[p["funcionario_id"]] for p in data["pessoas"]]),
+                f"prestacao-de-servico-{period}{f'-{funcionario_id}' if funcionario_id else ''}.pdf")
 
 
-@router.post("/horas/holerite", status_code=201)
-def hours_as_payslips(data: HoursAsPayslip, request: Request):
+@router.post("/horas/pagar", status_code=201)
+def mark_services_paid(data: ServicePaid, request: Request):
     if not valid_month(data.mes):
-        raise erro(422, "mes_invalido", "Escolha o mês das horas extras.")
-    result = overtime.save_as_payslips(data.mes, data.funcionarios, data.model_dump(), data.descanso, autor(request))
-    log.info("%d holerite(s) de horas extras guardado(s) (%s)", len(result["guardados"]), autor(request))
+        raise erro(422, "mes_invalido", "Escolha o período da Prestação de Serviço.")
+    result = overtime.mark_paid(data.mes, data.funcionarios, data.data, autor(request))
+    log.info("%d recibo(s) de Prestação de Serviço guardado(s) (%s)", len(result["guardados"]), autor(request))
     return result
-
-
-@router.patch("/horas/{id_:int}")
-def change_hours(id_: int, data: HourChange, request: Request):
-    entry = overtime.update(id_, data.model_dump(exclude_unset=True), autor(request))
-    log.info("Lançamento de horas %s alterado (%s)", id_, autor(request))
-    return entry
 
 
 @router.delete("/horas/{id_:int}", status_code=204)
@@ -411,11 +388,3 @@ def vacation_notice(id_: int):
 def thirteenth(ano: int | None = None):
     year = ano if ano and 2000 <= ano <= date.today().year + 1 else date.today().year
     return overview.thirteenth(year)
-
-
-@router.get("/regras")
-def labor_rules():
-    """As regras em vigor hoje, para a tela explicar as contas."""
-    today = date.today()
-    return {"horas_semana": rules.weekly_limit(today), "horas_mes": rules.monthly_hours(None, today),
-            "mudancas": [{"desde": since, "horas_semana": hours, "horas_mes": hours * 5} for since, hours in rules.WEEKLY_LIMITS if since > date.min]}

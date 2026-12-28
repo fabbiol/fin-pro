@@ -184,7 +184,7 @@ function accountHtml(found, body) {
       <div><span>Entregar o aviso até</span><strong>${dataBR(found.aviso_ate)}</strong><small>${found.aviso_ate < hojeISO() ? "já passou" : "30 dias antes"}</small></div>
       <div><span>Pagar até</span><strong>${dataBR(found.pagar_ate)}</strong><small>2 dias antes</small></div></div>
     ${e ? `<table class="rh-calculo"><caption>Quanto deve dar, antes dos descontos (INSS e imposto de renda)</caption><tbody>
-      ${line(`${count(body.dias, "dia", "dias")} de férias${e.media_horas ? ` (com a média de ${brl(e.media_horas)} de horas extras por mês)` : ""}`, e.descanso)}
+      ${line(`${count(body.dias, "dia", "dias")} de férias`, e.descanso)}
       ${e.vendidos ? line(`${count(body.dias_vendidos, "dia vendido", "dias vendidos")}`, e.vendidos) : ""}${line("1/3 a mais", e.terco)}
       <tr class="total"><td>Total</td><td class="num">${brl(e.total)}</td></tr></tbody></table><p class="sutil">É uma estimativa. O valor certo é o do recibo de férias da contabilidade.</p>`
     : notice("info", "Informe o salário no cadastro para ver quanto as férias devem dar.")}`;

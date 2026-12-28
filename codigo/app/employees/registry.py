@@ -1,9 +1,9 @@
-"""Cadastro dos funcionários: dados, situação, valor da hora e o que ainda falta informar.
+"""Cadastro dos funcionários: dados, situação, valor da diária e o que ainda falta informar.
 
 * A situação (Ativo ou Saiu) vem da data de saída, então não tem como ficar errada.
-* O valor da hora é o do salário dividido pelas horas do mês (a lei muda esse número com o tempo) ou um valor fixo.
-* Mudou o salário ou a hora? As horas já lançadas continuam com o valor de quando foram lançadas, a menos que a pessoa
-  peça para recalcular a partir de um dia.
+* A diária da Prestação de Serviço sai do salário (÷ 26, com 50% a mais) ou é a que foi combinada com a pessoa.
+* Mudou o salário ou a diária? As horas já lançadas continuam com a diária de quando foram lançadas, a menos que a
+  pessoa peça para recalcular a partir de um dia.
 * Quem tem holerite, horas ou férias guardados não é excluído: informa-se a data de saída.
 """
 
@@ -15,16 +15,16 @@ from datetime import date, timedelta
 from ..boleto.texto import cnpj_valido
 from ..pix import cpf_valido
 from . import labor_rules as rules
-from .base import EmployeeError, add, as_day, center, change, get, lock, remove, rows, text, write
-from .models import BY_SALARY, FIXED
+from .base import EmployeeError, add, as_day, center, change, get, lock, remove, rows, service_center, text, write
+from .models import OVERTIME
 from .payslip_reader import plain
 
 SHEET = "funcionarios"
 CHILDREN = ("holerites", "horas", "ferias")
 TEXTS = {"codigo": 20, "cargo": 80, "departamento": 60, "empregador": 120, "observacoes": 500}
-LABELS = {"admissao": "a data de admissão", "salario": "o salário", "hora_fixa": "o valor da hora", "cpf": "o CPF",
+LABELS = {"admissao": "a data de admissão", "salario": "o salário", "cpf": "o CPF",
           "ferias_desde": "desde quando as férias estão em aberto"}
-MAX_SALARY = 1_000_000
+MAX_SALARY, MAX_DAILY = 1_000_000, 50_000
 
 
 # --------------------------------------------------------------------------- consultas
@@ -43,11 +43,9 @@ def worked_in(employee: dict, first: date, last: date) -> bool:
     return (admission is None or admission <= last) and (departure is None or departure >= first)
 
 
-def hour_on(employee: dict, day: date) -> float | None:
-    """Quanto vale a hora normal da pessoa nesse dia. ``None`` = falta o salário (ou o valor fixo) no cadastro."""
-    if employee.get("tipo_hora") == FIXED:
-        return employee.get("hora_fixa") or None
-    return rules.hour_value(employee["salario"], employee.get("jornada_semanal"), day) if employee.get("salario") else None
+def daily_of(employee: dict) -> float | None:
+    """A diária da pessoa na Prestação de Serviço: a combinada ou a do salário. ``None`` = falta o salário no cadastro."""
+    return employee.get("diaria_fixa") or (rules.daily_rate(employee["salario"]) if employee.get("salario") else None)
 
 
 def open_since(employee: dict) -> date | None:
@@ -59,24 +57,23 @@ def open_since(employee: dict) -> date | None:
 
 
 def missing(employee: dict) -> list[str]:
-    """O que falta no cadastro para as contas de horas, férias e 13º saírem certas."""
+    """O que falta no cadastro para as contas da Prestação de Serviço, das férias e do 13º saírem certas."""
     if not is_active(employee) and as_day(employee.get("desligamento")):
         return []
     gaps = [key for key in ("cpf", "admissao") if not employee.get(key)]
-    if not hour_on(employee, date.today()):
-        gaps.append("hora_fixa" if employee.get("tipo_hora") == FIXED else "salario")
+    if not daily_of(employee):
+        gaps.append("salario")
     if employee.get("admissao") and open_since(employee) is None:
         gaps.append("ferias_desde")
     return gaps
 
 
 def public(employee: dict) -> dict:
-    """O funcionário como a tela mostra: com a situação, o valor da hora de hoje e o que falta informar."""
+    """O funcionário como a tela mostra: com a situação, a diária e o que falta informar."""
     departure = as_day(employee.get("desligamento"))
     gaps = missing(employee)
     return {**employee, "situacao": "Saiu" if departure and departure < date.today() else "Ativo",
-            "valor_hora": hour_on(employee, date.today()), "horas_mes": rules.monthly_hours(employee.get("jornada_semanal"), date.today()),
-            "falta": gaps, "falta_texto": [LABELS[key] for key in gaps]}
+            "diaria": daily_of(employee), "falta": gaps, "falta_texto": [LABELS[key] for key in gaps]}
 
 
 def employees() -> list[dict]:
@@ -135,22 +132,11 @@ def clean(data: dict, current: dict | None = None) -> dict:
         raise EmployeeError(422, "saida_invalida", "A data de saída não pode ser antes da admissão.")
     fields.update({key: as_day(data[key]) for key in ("admissao", "desligamento") if key in data})
 
-    kind = merged.get("tipo_hora") or BY_SALARY
-    if kind not in (BY_SALARY, FIXED):
-        raise EmployeeError(422, "tipo_hora_invalido", "Escolha se a hora vem do salário ou se tem valor fixo.")
-    if "tipo_hora" in data or current is None:
-        fields["tipo_hora"] = kind
-    for key, label, limit in (("salario", "salário", MAX_SALARY), ("hora_fixa", "valor da hora", 10_000)):
+    for key, label, limit in (("salario", "salário", MAX_SALARY), ("diaria_fixa", "valor da diária", MAX_DAILY)):
         if key in data:
             if data[key] is not None and not 0 <= data[key] <= limit:
                 raise EmployeeError(422, f"{key}_invalido", f"Confira o {label}.")
             fields[key] = data[key] or None
-    if kind == FIXED and not merged.get("hora_fixa"):
-        raise EmployeeError(422, "hora_fixa_obrigatoria", "Informe quanto vale a hora desta pessoa.")
-    if "jornada_semanal" in data:
-        if data["jornada_semanal"] is not None and not 1 <= data["jornada_semanal"] <= 44:
-            raise EmployeeError(422, "jornada_invalida", "As horas por semana vão de 1 a 44.")
-        fields["jornada_semanal"] = data["jornada_semanal"]
     if "centro_custo" in data or current is None:
         fields["centro_custo"] = center(data.get("centro_custo"))
     if "ferias_desde" in data or "admissao" in data:
@@ -165,17 +151,11 @@ def clean(data: dict, current: dict | None = None) -> dict:
 
 
 def hours_again(employee: dict, since: date | None) -> list[dict]:
-    """As horas que mudam junto com o cadastro: as que estavam sem valor e, se pedido, todas a partir de ``since``."""
-    operations = []
-    for entry in rows("horas"):
-        day = as_day(entry.get("data"))
-        if entry["funcionario_id"] != employee["id"] or day is None:
-            continue
-        hour = hour_on(employee, day)
-        if hour and (not entry.get("valor_hora") or (since and day >= since and entry["valor_hora"] != hour)):
-            operations.append(change("horas", entry["id"], {
-                "valor_hora": hour, "valor": rules.overtime_value(entry["minutos"], hour, entry["adicional"])}))
-    return operations
+    """As horas que mudam junto com o cadastro: as que estavam sem a diária e, se pedido, todas a partir de ``since``."""
+    daily = daily_of(employee)
+    return [change("horas", entry["id"], {"diaria": daily}) for entry in rows("horas")
+            if daily and entry["funcionario_id"] == employee["id"] and entry["diaria"] != daily
+            and (not entry["diaria"] or (since and (as_day(entry["data"]) or date.min) >= since))]
 
 
 def save(data: dict, user: str, id_: int | None = None, recalculate_since: date | None = None) -> dict:
@@ -194,10 +174,15 @@ def save(data: dict, user: str, id_: int | None = None, recalculate_since: date 
         return public(saved[0] if fields else current)
 
 
+def center_for(employee: dict, kind: str) -> str:
+    """O centro de custo de um holerite novo: o da pessoa ou, na Prestação de Serviço, o que é separado dos salários."""
+    return service_center() if kind == OVERTIME else employee.get("centro_custo") or center()
+
+
 def rename_center(old: str, new: str, user: str) -> None:
-    """O centro de custo mudou de nome em Gastos: o cadastro e os holerites acompanham."""
+    """O centro de custo mudou de nome em Gastos: o cadastro, os holerites e as horas acompanham."""
     with lock:
-        write([change(sheet, r["id"], {"centro_custo": new}) for sheet in (SHEET, "holerites") for r in rows(sheet)
+        write([change(sheet, r["id"], {"centro_custo": new}) for sheet in (SHEET, "holerites", "horas") for r in rows(sheet)
                if (r.get("centro_custo") or "").lower() == old.lower() and r["centro_custo"] != new], user)
 
 

@@ -363,29 +363,28 @@ def _diesel_de_exemplo(hoje: date, sorteio: random.Random) -> int:
     return total
 
 
-FUNCIONARIOS = [  # nome, CPF (de teste), cargo, meses de casa, salário, valor fixo da hora
+FUNCIONARIOS = [  # nome, CPF (de teste), cargo, meses de casa, salário, diária combinada
     ("Carlos Exemplo Nogueira", "529.982.247-25", "Operador de máquinas", 40, 3200.0, None),
     ("Rita Exemplo Barbosa", "111.444.777-35", "Auxiliar administrativo", 20, 2600.0, None),
     ("Paulo Exemplo Ferreira", "123.456.789-09", "Motorista", 16, 2850.0, None),
     ("Lúcia Exemplo Dias", "390.533.447-05", "Auxiliar de produção", 8, 2310.0, None),
-    ("Diego Exemplo Ramos", "987.654.321-00", "Ajudante geral", 5, 2200.0, 18.0),
+    ("Diego Exemplo Ramos", "987.654.321-00", "Ajudante geral", 5, 2200.0, 140.0),
 ]
 
 
 def _funcionarios_de_exemplo(hoje: date, sorteio: random.Random) -> int:
-    """Cinco pessoas inventadas, com três meses de holerites, horas extras no último mês e meio e férias marcadas."""
+    """Cinco pessoas inventadas, com três meses de holerites, dois meses de Prestação de Serviço e férias marcadas."""
     from . import contexto as ctx
     from .employees import overtime, payslips, registry, vacation
     from .employees import labor_rules as rules
     from .employees.base import month_name
 
     pessoas = []
-    for nome, cpf, cargo, meses, salario, hora_fixa in FUNCIONARIOS:
+    for nome, cpf, cargo, meses, salario, diaria in FUNCIONARIOS:
         admissao = rules.add_months(hoje.replace(day=1), -meses)
         periodos = rules.acquisition_periods(admissao, hoje)
         pessoas.append(registry.save({
-            "nome": nome, "cpf": cpf, "cargo": cargo, "admissao": admissao, "salario": salario, "hora_fixa": hora_fixa,
-            "tipo_hora": "Valor fixo" if hora_fixa else "Salário",
+            "nome": nome, "cpf": cpf, "cargo": cargo, "admissao": admissao, "salario": salario, "diaria_fixa": diaria,
             "ferias_desde": periodos[-2][0] if len(periodos) > 1 else None}, "Demonstração"))
 
     holerites = []
@@ -405,13 +404,29 @@ def _funcionarios_de_exemplo(hoje: date, sorteio: random.Random) -> int:
                 "pago": pagamento <= hoje, "data": pagamento})
     payslips.save_batch(holerites, [], "Demonstração")
 
-    for dias_atras in range(45, 0, -1):
+    overtime.prepare()
+    linhas = []
+    for dias_atras in range(70, 0, -1):
         dia = hoje - timedelta(days=dias_atras)
-        if dia.weekday() == 5 or sorteio.random() > (0.45 if dia.weekday() < 5 else 0.3):
+        if dia.weekday() == 6:
             continue
-        overtime.save_day(dia, [{"funcionario_id": pessoa["id"], "minutos": sorteio.choice((60, 90, 120)),
-                                 "adicional": rules.suggested_extra(dia), "observacoes": "Carregamento"}
-                                for pessoa in sorteio.sample(pessoas, 2)], [], "Demonstração")
+        sabado = dia.weekday() == 5  # no sábado vai mais gente e o dia é maior; nos outros, é quem ficou no almoço
+        for pessoa in sorteio.sample(pessoas, 3) if sabado else sorteio.sample(pessoas, 1) if sorteio.random() < 0.5 else []:
+            linhas.append({"funcionario_id": pessoa["id"], "data": dia, "minutos": sorteio.choice((240, 480) if sabado else (60, 90, 120)),
+                           "observacoes": "Sábado" if sabado else "Almoço"})
+    overtime.save(linhas, [], "Demonstração")
+
+    # o penúltimo período já foi pago por Pix; no último, só a primeira pessoa recebeu
+    fechado = date.fromisoformat(f"{rules.period_of(hoje)}-01")
+    for atras, quantos in ((2, None), (1, 1)):
+        periodo = overtime.of_period(f"{rules.add_months(fechado, -atras):%Y-%m}")
+        for pessoa in periodo["pessoas"][:quantos]:
+            pago_em = min(hoje, periodo["fim"] + timedelta(days=3))
+            ctx.planilha.adicionar({
+                "recebedor": pessoa["funcionario"], "tipo_chave": "cpf_cnpj", "chave": pessoa["cpf"], "valor": pessoa["total"],
+                "vencimento": pago_em, "centro_custo": periodo["centro_custo"], "descricao": f"Prestação de Serviço · {periodo['nome']}",
+                "lancado_por": PESSOAS[1], "status": "Pago", "data_pagamento": pago_em, "valor_pago": pessoa["total"],
+                "pago_por": PESSOAS[1]}, "pix")
 
     inicio = hoje + timedelta(days=42 - hoje.weekday())  # uma segunda-feira, com tempo para o aviso de 30 dias
     vacation.save({"funcionario_id": pessoas[0]["id"], "periodo_inicio": registry.open_since(pessoas[0]), "data_inicio": inicio,

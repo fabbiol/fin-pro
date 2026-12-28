@@ -1,11 +1,10 @@
-// Funcionários · Cadastro: a lista de pessoas e o formulário (salário, valor da hora, admissão, saída e centro de custo).
+// Funcionários · Cadastro: a lista de pessoas e o formulário (salário, diária, admissão, saída e centro de custo).
 import { api } from "../../api.js";
 import { carregarCentros, opcoesCentro, tratarNovoCentro } from "../../centros.js";
 import { icone } from "../../icons.js";
 import { brl, confirmar, dataBR, esc, hojeISO, numeroBR, parseValor, toast } from "../../ui.js";
-import { API, busy, cardLink, count, empty, FIXED, formModal, loadPeople, moneyField, PAGE, personOf, uploadButton, view } from "./state.js";
+import { API, busy, cardLink, count, empty, formModal, loadPeople, moneyField, PAGE, personOf, uploadButton, view } from "./state.js";
 
-const BY_SALARY = "Salário";
 let q = "";
 let showLeft = false; // mostrar também quem saiu
 
@@ -37,22 +36,20 @@ function listHtml() {
   const wanted = simple(q);
   const found = view.people.filter((p) => (showLeft || p.situacao === "Ativo") && simple(`${p.nome} ${p.cpf} ${p.cargo}`).includes(wanted));
   if (!found.length) return empty("busca", "Ninguém encontrado", q ? `Nada com “${esc(q)}”.` : "Todos os cadastros são de pessoas que saíram.");
-  return `<div class="tabela-wrap"><table class="tabela rh-sem-marcar"><thead><tr><th>Funcionário</th><th>Função</th><th>Admissão</th><th class="num">Salário</th><th class="num">Valor da hora</th>
+  return `<div class="tabela-wrap"><table class="tabela rh-sem-marcar"><thead><tr><th>Funcionário</th><th>Função</th><th>Admissão</th><th class="num">Salário</th><th class="num">Diária</th>
     <th>Centro de custo</th><th class="col-acoes">Ações</th></tr></thead><tbody>${found.map((p) => `<tr class="${p.situacao === "Ativo" ? "" : "linha-cancelada"}">
     <td data-rotulo="Funcionário">${cardLink(p.id, p.nome)}<div class="sutil">${esc(p.cpf) || "sem CPF"}</div>${missingHtml(p)}</td>
     <td data-rotulo="Função">${esc(p.cargo)
       || `<button class="btn btn-sm btn-fantasma rh-informar" data-acao="editar-funcionario" data-id="${p.id}" aria-label="Informar a função de ${esc(p.nome)}">Informar</button>`}${p.departamento ? `<div class="sutil">${esc(p.departamento)}</div>` : ""}</td>
     <td data-rotulo="Admissão">${dataBR(p.admissao)}${p.desligamento ? `<div class="sutil">saída em ${dataBR(p.desligamento)}</div>` : ""}</td>
     <td class="num" data-rotulo="Salário">${brl(p.salario)}</td>
-    <td class="num" data-rotulo="Valor da hora">${brl(p.valor_hora)}<div class="sutil">${p.tipo_hora === FIXED ? "valor fixo" : `salário ÷ ${numberText(p.horas_mes)}`}</div></td>
+    <td class="num" data-rotulo="Diária">${brl(p.diaria)}${p.diaria_fixa ? `<div class="sutil">combinada</div>` : ""}</td>
     <td data-rotulo="Centro de custo"><span class="tag-centro">${icone("etiqueta", 11)}${esc(p.centro_custo || "—")}</span></td>
     <td class="col-acoes"><button class="btn-icone" data-acao="editar-funcionario" data-id="${p.id}" title="Editar" aria-label="Editar ${esc(p.nome)}">${icone("editar", 16)}</button>
       <button class="btn-icone perigo" data-acao="excluir-funcionario" data-id="${p.id}" title="Excluir" aria-label="Excluir ${esc(p.nome)}">${icone("lixeira", 16)}</button></td></tr>`).join("")}</tbody></table></div>
-    <div class="rh-rodape-tabela"><span class="sutil">${count(found.length, "pessoa", "pessoas")}. O salário vira valor da hora pela regra da lei: ÷ 220 até 15/12/2026, ÷ 210 desde 16/12/2026 e ÷ 200 a partir de
-      16/12/2027. O Fin Pro troca sozinho em cada data.</span></div>`;
+    <div class="rh-rodape-tabela"><span class="sutil">${count(found.length, "pessoa", "pessoas")}. A diária é a da Prestação de Serviço: o salário ÷ 26 com 50% a mais, ou a que foi combinada com a pessoa.</span></div>`;
 }
 
-const numberText = (value) => String(value).replace(".", ",");
 /** O que falta no cadastro. As férias em aberto são informadas na aba Férias. */
 export const missingHtml = (p) => (p.falta_texto.length ? `<div class="sutil rh-falta">falta ${p.falta_texto.map((text, index) => (p.falta[index] === "ferias_desde"
   ? `<a href="${PAGE}?aba=ferias">${esc(text)}</a>` : esc(text))).join(", ")}</div>` : "");
@@ -61,7 +58,7 @@ export const missingHtml = (p) => (p.falta_texto.length ? `<div class="sutil rh-
 
 export async function edit(person = null) {
   const centers = await carregarCentros().catch(() => []);
-  const p = person || { tipo_hora: BY_SALARY, centro_custo: "Pessoal" };
+  const p = person || { centro_custo: "Pessoal" };
   const text = (name, label, { max = 80, wide = false, required = false, extra = "" } = {}) => `<div class="campo ${wide ? "col-2" : ""}"><label for="rh-c-${name}">${label}${required ? " *" : ""}</label>
     <input id="rh-c-${name}" name="${name}" class="input" maxlength="${max}" autocomplete="off" value="${esc(p[name] || "")}" ${extra}></div>`;
   const date = (name, label, hint = "") => `<div class="campo"><label for="rh-c-${name}">${label}</label><input id="rh-c-${name}" name="${name}" type="date" class="input" value="${p[name] || ""}">
@@ -74,27 +71,23 @@ export async function edit(person = null) {
       ${text("cpf", "CPF", { max: 14, extra: `inputmode="numeric"` })}${text("cargo", "Função")}
       ${date("admissao", "Admissão")}${person ? date("desligamento", "Saída da empresa", "Só quando a pessoa sair.") : ""}
       ${moneyField("salario", "Salário do mês", numeroBR(p.salario))}
-      <div class="campo"><label for="rh-c-tipo_hora">Valor da hora extra vem de</label><select id="rh-c-tipo_hora" name="tipo_hora" class="input">
-        <option value="${BY_SALARY}" ${p.tipo_hora === FIXED ? "" : "selected"}>Salário do mês (conta da lei)</option><option value="${FIXED}" ${p.tipo_hora === FIXED ? "selected" : ""}>Valor fixo por hora</option></select></div>
-      <div data-hora-fixa>${moneyField("hora_fixa", "Quanto vale a hora", numeroBR(p.hora_fixa), { hint: "Sem o adicional: ele entra em cada lançamento." })}</div>
-      <div class="campo" data-jornada><label for="rh-c-jornada_semanal">Horas por semana no contrato</label><input id="rh-c-jornada_semanal" name="jornada_semanal" class="input" inputmode="decimal" maxlength="5"
-        value="${esc(numberText(p.jornada_semanal ?? ""))}" placeholder="Em branco = o máximo da lei"><small class="sutil">Preencha só se for menor, como 36 ou 30.</small></div>
+      ${moneyField("diaria_fixa", "Diária combinada", numeroBR(p.diaria_fixa), { hint: " " })}
       <div class="campo"><label for="rh-c-centro">Centro de custo</label><select id="rh-c-centro" name="centro_custo" class="input" data-centro-select data-vazio="Pessoal (padrão)">
         ${opcoesCentro(centers, p.centro_custo, { vazio: "Pessoal (padrão)" })}</select><small class="sutil">Onde o holerite entra em Gastos, a partir do próximo.</small></div>
       </div>
-      <div class="rh-recalcular" data-recalcular hidden><div class="campo"><label for="rh-c-desde">O valor novo vale para as horas extras desde</label>
-        <input id="rh-c-desde" name="recalcular_desde" type="date" class="input" max="${hojeISO()}"><small class="sutil">Em branco, as horas já lançadas ficam com o valor antigo.</small></div></div>
+      <div class="rh-recalcular" data-recalcular hidden><div class="campo"><label for="rh-c-desde">A diária nova vale para as horas feitas desde</label>
+        <input id="rh-c-desde" name="recalcular_desde" type="date" class="input" max="${hojeISO()}"><small class="sutil">Em branco, as horas já lançadas ficam com a diária antiga.</small></div></div>
       <details class="rh-mais" ${p.departamento || p.codigo || p.observacoes ? "open" : ""}><summary>Outros dados</summary><div class="grade-campos">
         ${text("departamento", "Departamento", { max: 60 })}${text("codigo", "Código na folha", { max: 20 })}
         ${text("empregador", "Empresa que registra", { max: 120 })}${text("empregador_cnpj", "CNPJ da empresa", { max: 20 })}
         ${text("observacoes", "Observações", { max: 500, wide: true })}</div></details>`,
     onReady: (form) => {
       const field = form.elements;
+      const hint = field.diaria_fixa.closest(".campo").querySelector("small");
       const arrange = () => {
-        const fixed = field.tipo_hora.value === FIXED;
-        form.querySelector("[data-hora-fixa]").hidden = !fixed;
-        form.querySelector("[data-jornada]").hidden = fixed;
-        form.querySelector("[data-recalcular]").hidden = !person || !hourChanged(form, person);
+        const { salario } = amounts(form);
+        hint.textContent = `Só se for diferente da conta: ${salario > 0 ? `${brl(dailyRate(salario))} (salário ÷ 26 + 50%)` : "salário ÷ 26 + 50%"}.`;
+        form.querySelector("[data-recalcular]").hidden = !person || !dailyChanged(form, person);
       };
       form.addEventListener("input", arrange);
       arrange();
@@ -110,22 +103,23 @@ export async function edit(person = null) {
   });
 }
 
-const amounts = (form) => ({
-  salario: parseValor(form.elements.salario.value), hora_fixa: parseValor(form.elements.hora_fixa.value), jornada_semanal: parseValor(form.elements.jornada_semanal.value),
-});
-const hourChanged = (form, person) => form.elements.tipo_hora.value !== (person.tipo_hora || BY_SALARY)
-  || Object.entries(amounts(form)).some(([name, value]) => (value || null) !== (person[name] || null));
+const amounts = (form) => ({ salario: parseValor(form.elements.salario.value), diaria_fixa: parseValor(form.elements.diaria_fixa.value) });
+/** A mesma conta do servidor: salário ÷ 26, com 50% a mais. */
+const dailyRate = (salary) => Math.round((Math.round(salary * 100) * 3) / 52) / 100;
+const dailyChanged = (form, person) => {
+  const { salario, diaria_fixa: agreed } = amounts(form);
+  return (agreed || (salario ? dailyRate(salario) : null)) !== person.diaria;
+};
 
 function read(form, person) {
   const field = form.elements;
   const values = amounts(form);
   if (field.nome.value.trim().length < 3) throw new Error("Informe o nome completo.");
-  if (Object.values(values).some(Number.isNaN)) throw new Error("Confira o salário, a hora e a jornada. Use só números, como 1.234,56.");
-  if (field.tipo_hora.value === FIXED && !values.hora_fixa) throw new Error("Informe quanto vale a hora desta pessoa.");
-  const texts = Object.fromEntries(["nome", "cpf", "cargo", "departamento", "codigo", "empregador", "empregador_cnpj", "observacoes", "centro_custo", "tipo_hora"]
+  if (Object.values(values).some(Number.isNaN)) throw new Error("Confira o salário e a diária. Use só números, como 1.234,56.");
+  const texts = Object.fromEntries(["nome", "cpf", "cargo", "departamento", "codigo", "empregador", "empregador_cnpj", "observacoes", "centro_custo"]
     .map((name) => [name, field[name].value.trim()]));
   const body = { ...texts, ...values, admissao: field.admissao.value || null };
-  if (person) Object.assign(body, { desligamento: field.desligamento.value || null }, hourChanged(form, person) ? { recalcular_desde: field.recalcular_desde.value || null } : {});
+  if (person) Object.assign(body, { desligamento: field.desligamento.value || null }, dailyChanged(form, person) ? { recalcular_desde: field.recalcular_desde.value || null } : {});
   return body;
 }
 

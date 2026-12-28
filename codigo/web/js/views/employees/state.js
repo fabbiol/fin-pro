@@ -1,7 +1,7 @@
 // Funcionários · o que as seções da tela compartilham: as abas, os tipos de holerite, textos de mês e de horas e o cadastro.
 import { api } from "../../api.js";
 import { icone } from "../../icons.js";
-import { abrirModal, dataBR, esc, hojeISO, isoDeData, mensagemErro, MESES, toast } from "../../ui.js";
+import { abrirModal, brl, dataBR, esc, hojeISO, isoDeData, mensagemErro, MESES, toast } from "../../ui.js";
 
 export const API = "/api/funcionarios";
 export const PAGE = "#/funcionarios";
@@ -11,7 +11,7 @@ export const TABS = [
   ["holerites", "arquivo", "Holerites"],
   ["ferias", "sol", "Férias"],
   ["decimo", "carteira", "13º salário"],
-  ["horas", "relogio", "Horas extras"],
+  ["horas", "relogio", "Prestação de Serviço"],
   ["cadastro", "usuarios", "Cadastro"],
 ];
 
@@ -19,18 +19,18 @@ export const TABS = [
 export const PAYMENT = "Pagamento";
 export const VACATION = "Férias";
 export const THIRTEENTH = "13º salário";
-export const PAYSLIP_TYPES = [PAYMENT, VACATION, THIRTEENTH, "Horas extras", "Adiantamento", "Rescisão"];
+export const SERVICE = "Prestação de Serviço";
+export const PAYSLIP_TYPES = [PAYMENT, VACATION, THIRTEENTH, SERVICE, "Adiantamento", "Rescisão"];
 export const INSTALLMENTS = ["1ª parcela", "2ª parcela", "Parcela única"];
 export const PENDING = "Pendente";
 export const PAID = "Pago";
-export const FIXED = "Valor fixo";
 
 // Uma cor fixa para cada tipo, na ordem em que foram conferidas (daltonismo e contraste, nos temas claro e escuro)
 export const SERIES = [
   { chave: PAYMENT, rotulo: "Pagamento", cor: "#0d9488" },
   { chave: VACATION, rotulo: "Férias", cor: "#2a62c7" },
   { chave: THIRTEENTH, rotulo: "13º salário", cor: "#d97706" },
-  { chave: "Horas extras", rotulo: "Horas extras", cor: "#8b5cf6" },
+  { chave: SERVICE, rotulo: SERVICE, cor: "#8b5cf6" },
   { chave: "outros", rotulo: "Adiantamento e rescisão", cor: "#db2777" },
 ];
 export const colorOf = (kind) => (SERIES.find((s) => s.chave === kind) || SERIES.at(-1)).cor;
@@ -98,13 +98,20 @@ export function duration(minutes) {
   return `${Math.floor(minutes / 60)}h${left ? String(left).padStart(2, "0") : ""}`;
 }
 
+// O período da Prestação de Serviço fecha todo dia 20 e tem o nome do mês em que fecha: 21/10 a 20/11 é "2026-11"
+export const CLOSING_DAY = 20;
+export const periodOf = (iso) => (Number(iso.slice(8)) > CLOSING_DAY ? shiftMonth(iso.slice(0, 7), 1) : iso.slice(0, 7));
+export const currentPeriod = () => periodOf(hojeISO());
+/** As horas em dias trabalhados (8 horas = 1), sem arredondar o que muda a conta: 2,5 ou 2,6875. */
+export const serviceDays = (value) => value.toLocaleString("pt-BR", { maximumFractionDigits: 4 });
+
 /** ‹ novembro de 2026 › — os botões chamam a ação `action` com o mês em data-mes. */
-export function monthNav(month, action) {
+export function monthNav(month, action, { name = monthName(month), now = currentMonth(), unit = "mês", last = "" } = {}) {
   const button = (by, label, sign) => `<button type="button" class="btn-icone" data-acao="${action}" data-mes="${shiftMonth(month, by)}"
-    title="${label}" aria-label="${label}">${sign}</button>`;
-  return `<div class="caixa-navegar">${button(-1, "Mês anterior", "‹")}<strong aria-live="polite">${esc(monthName(month))}</strong>${
-    button(1, "Próximo mês", "›")}${month === currentMonth() ? "" : `<button type="button" class="btn btn-sm btn-fantasma" data-acao="${action}"
-      data-mes="${currentMonth()}">Este mês</button>`}</div>`;
+    title="${label}" aria-label="${label}" ${by > 0 && month === last ? "disabled" : ""}>${sign}</button>`;
+  return `<div class="caixa-navegar">${button(-1, `${unit === "mês" ? "Mês" : "Período"} anterior`, "‹")}<strong aria-live="polite">${esc(name)}</strong>${
+    button(1, `Próximo ${unit}`, "›")}${month === now ? "" : `<button type="button" class="btn btn-sm btn-fantasma" data-acao="${action}"
+      data-mes="${now}">${unit === "mês" ? "Este mês" : "Período atual"}</button>`}</div>`;
 }
 
 // ------------------------------------------------------------------ partes que se repetem nas seções
@@ -125,6 +132,17 @@ export function paymentStatus(payslip) {
   if (payslip.status === PAID) return `<span class="chip ok">Pago</span><div class="sutil">em&nbsp;${dataBR(payslip.data_pagamento)}</div>`;
   const day = payslip.vencimento ? `<div class="sutil">${payslip.atrasado ? "era&nbsp;para" : "para"}&nbsp;${dataBR(payslip.vencimento)}</div>` : "";
   return `<span class="chip ${payslip.atrasado ? "erro" : "aviso"}">${payslip.atrasado ? "Atrasado" : "A pagar"}</span>${day}`;
+}
+
+/** A situação do pagamento da Prestação de Serviço de uma pessoa: achado em Pix ou no Caixa, ou marcado à mão. */
+export function servicePayment({ situacao, onde, data, diferenca, no_salario: misplaced, competencia }) {
+  if (situacao === "falta") return `<span class="chip aviso">Falta pagar</span>`;
+  if (situacao === "aberto") return `<span class="chip apagado">Em aberto</span>`;
+  const receipt = `<a href="${PAGE}?aba=holerites&mes=${competencia}&tipo=${encodeURIComponent(SERVICE)}">recibo</a>`;
+  const where = situacao === "pago" ? `${onde === "Recibo" ? receipt : esc(onde)} · ${dataBR(data)}` : `para ${dataBR(data)}`;
+  return `<span class="chip ${situacao === "pago" ? "ok" : "info"}">${situacao === "pago" ? "Pago" : "Pix lançado"}</span><div class="sutil rh-junto">${where}</div>${
+    diferenca ? `<div class="sutil rh-falta">${brl(Math.abs(diferenca))} a ${diferenca > 0 ? "menos" : "mais"}</div>` : ""}${
+    misplaced.length ? `<div class="sutil rh-falta">está no centro de custo dos salários</div>` : ""}`;
 }
 
 export const notice = (kind, html) => `<div class="alerta ${kind}">${icone({ erro: "erro", aviso: "alerta", ok: "ok" }[kind] || "info", 16)}<div>${html}</div></div>`;

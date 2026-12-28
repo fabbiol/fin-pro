@@ -2,22 +2,18 @@
 
 from __future__ import annotations
 
-import re
 from datetime import date, datetime, timedelta
 
-from .. import contexto as ctx
-from ..caixa.servico import saidas_para_gastos
 from . import labor_rules as rules
-from . import overtime, payslips, registry, vacation
-from .base import as_day, get, month_name, rows
-from .models import (ADVANCE, FIXED, INSTALLMENTS, OVERTIME, PAID, PAYMENT, PAYSLIP_TYPES, PENDING, TERMINATION, THIRTEENTH, VACATION)
-from .payslip_reader import name_parts, plain
+from . import overtime, payments, payslips, registry, vacation
+from .base import as_day, get, month_name, rows, service_center
+from .models import ADVANCE, INSTALLMENTS, OVERTIME, PAID, PAYMENT, PAYSLIP_TYPES, PENDING, TERMINATION, THIRTEENTH, VACATION
 
 FIRST, SECOND, WHOLE = INSTALLMENTS
-SPENDING_NAMES = {PAYMENT: "Folha de pagamento", VACATION: "Férias", THIRTEENTH: "13º salário", OVERTIME: "Horas extras",
-                  ADVANCE: "Adiantamento de salário", TERMINATION: "Rescisão"}
+# a Prestação de Serviço fica de fora: em Gastos conta o Pix (ou o Caixa) em que ela foi paga
+SPENDING_NAMES = {PAYMENT: "Folha de pagamento", VACATION: "Férias", THIRTEENTH: "13º salário", ADVANCE: "Adiantamento de salário",
+                  TERMINATION: "Rescisão"}
 NO_PAYSLIP, WAITING = "Sem holerite", "Aguardando"  # parcela do 13º que ainda não tem holerite: depois e antes do prazo
-PAYROLL_WORDS = re.compile(r"\b(?:salarios?|holerites?|folha|ferias|13|decimo|adiantamento|vale|horas?|rescisao)\b")
 
 
 def _names(people: list[str], limit: int = 4) -> str:
@@ -44,8 +40,7 @@ def thirteenth(year: int) -> dict:
         admission, departure = as_day(employee.get("admissao")), as_day(employee.get("desligamento"))
         left = departure is not None and departure <= last
         twelfths = rules.thirteenth_twelfths(admission, departure, year)
-        average = vacation.overtime_average(employee["id"], first, last)
-        total = rules.money((employee["salario"] * twelfths / 12) + average) if employee.get("salario") else None
+        total = rules.money(employee["salario"] * twelfths / 12) if employee.get("salario") else None
         half = rules.money(total / 2) if total is not None else None
         mine = [p for p in stored if p["funcionario_id"] == employee["id"]]
         parts = []
@@ -60,7 +55,7 @@ def thirteenth(year: int) -> dict:
                 status = NO_PAYSLIP if overdue else WAITING
             parts.append({"parcela": name, "estimativa": value, "situacao": status, "valor": sum(p["valor"] or 0 for p in slips) or None,
                           "holerites": [p["id"] for p in slips]})
-        people.append({"funcionario_id": employee["id"], "funcionario": employee["nome"], "avos": twelfths, "media_horas": average,
+        people.append({"funcionario_id": employee["id"], "funcionario": employee["nome"], "avos": twelfths,
                        "sem_admissao": admission is None, "saiu": departure if left else None, "total": total, "parcelas": parts})
     return {"ano": year, "prazos": deadlines, "pessoas": people,
             "total": {"estimativa": rules.money(sum(p["total"] or 0 for p in people)), "sem_salario": sum(p["total"] is None for p in people),
@@ -72,48 +67,41 @@ def thirteenth(year: int) -> dict:
 
 
 def _series(today: date) -> list[dict]:
-    """O líquido dos holerites nos últimos 12 meses, por tipo."""
+    """O custo dos últimos 12 meses por tipo: o líquido dos holerites e a Prestação de Serviço do período que fecha em cada mês."""
     months = [f"{rules.add_months(today.replace(day=1), -n):%Y-%m}" for n in range(11, -1, -1)]
-    values = {month: dict.fromkeys(PAYSLIP_TYPES, 0.0) for month in months}
+    services = overtime.totals()
+    values = {month: {**dict.fromkeys(PAYSLIP_TYPES, 0.0), OVERTIME: services.get(month, 0.0)} for month in months}
     for payslip in rows(payslips.SHEET):
-        if payslip["competencia"] in values:
+        if payslip["competencia"] in values and payslip["tipo"] != OVERTIME:  # o recibo repete o que já foi somado das horas
             values[payslip["competencia"]][payslip["tipo"]] += payslip["valor"] or 0
     return [{"mes": month, "nome": month_name(month), "total": rules.money(sum(values[month].values())),
+             "folha": rules.money(sum(value for kind, value in values[month].items() if kind != OVERTIME)),
              "tipos": {kind: rules.money(value) for kind, value in values[month].items() if value}} for month in months]
-
-
-def _is_about(name: str, receiver: str, description: str) -> bool:
-    """Se o lançamento fala desta pessoa: o primeiro nome com um sobrenome, sozinho, ou junto de uma palavra como "salário"."""
-    first, surnames = name_parts(name)
-    found = set(re.findall(r"[a-z0-9]+", plain(f"{receiver} {description}")))
-    return first in found and bool(surnames & found or plain(receiver) == first or PAYROLL_WORDS.search(plain(description)))
 
 
 def _counted_twice(stored: list[dict]) -> list[tuple[str, str]]:
     """Holerites que parecem estar também em Pix ou no Caixa: a mesma pessoa, o mesmo valor e datas próximas. Em Gastos, contariam em dobro.
 
     Devolve ``[(onde está o outro lançamento, texto para o aviso), ...]``."""
-    elsewhere = [("Pix", r.get("recebedor"), r.get("descricao"), r.get("valor"), as_day(r.get("data_pagamento") or r.get("vencimento")))
-                 for r in ctx.repositorio_pix.listar() if r.get("status") != "Cancelado"]
-    elsewhere += [("Caixa", r["pago_por"], f"{r['beneficiario']} {r['descricao']}", r["valor"], as_day(r["data_pagamento"]))
-                  for r in saidas_para_gastos()]
-    by_value: dict[int, list[tuple]] = {}
-    for place, receiver, description, value, when in elsewhere:
-        if value and when:
-            by_value.setdefault(round(value * 100), []).append((place, receiver or "", description or "", when))
+    services, by_value = service_center().lower(), {}
+    for entry in payments.entries():
+        if entry["centro_custo"].lower() != services:
+            by_value.setdefault(round(entry["valor"] * 100), []).append(entry)
     found = []
     for payslip in stored:
+        if payslip["tipo"] not in SPENDING_NAMES:
+            continue
         day = as_day(payslip["data_pagamento"] or payslip["vencimento"]) or rules.month_bounds(payslip["competencia"])[1]
         same_value = by_value.get(round((payslip["valor"] or 0) * 100), [])
-        match = next((e for e in same_value if abs((e[3] - day).days) <= 15 and _is_about(payslip["funcionario"], e[1], e[2])), None)
+        match = next((e for e in same_value if abs((e["data"] - day).days) <= 15 and payments.is_about(payslip["funcionario"], e)), None)
         if match:
             same_value.remove(match)  # cada lançamento explica um holerite só
-            found.append((match[0], f"{payslip['funcionario']} ({match[0]} de {match[3]:%d/%m/%Y})"))
+            found.append((match["onde"], f"{payslip['funcionario']} ({match['onde']} de {match['data']:%d/%m/%Y})"))
     return found
 
 
-def _alerts(people: list[dict], today: date) -> list[dict]:
-    """O que precisa de atenção, do mais urgente para o menos."""
+def _alerts(people: list[dict], today: date, closed: dict) -> list[dict]:
+    """O que precisa de atenção, do mais urgente para o menos. ``closed``: o último período da Prestação de Serviço que já fechou."""
     alerts: list[dict] = []
 
     def alert(level: str, title: str, detail: str, link: str) -> None:
@@ -159,14 +147,13 @@ def _alerts(people: list[dict], today: date) -> list[dict]:
         if without:
             alert("aviso", f"Faltam holerites de {month_name(previous)}", _names(without), f"holerites&mes={previous}")
 
-    no_value = sorted({h["funcionario"] for h in rows(overtime.SHEET) if h["valor"] is None})
+    unpaid = [p["funcionario"] for p in closed["pessoas"] if p["pagamento"]["situacao"] == "falta"]
+    if unpaid:
+        alert("aviso", f"Prestação de Serviço: falta pagar {len(unpaid)} pessoa{'s' if len(unpaid) > 1 else ''}",
+              f"Período de {closed['nome']}, fechado em {closed['fim']:%d/%m/%Y}: {_names(unpaid)}", f"horas&mes={closed['mes']}")
+    no_value = sorted({h["funcionario"] for h in rows(overtime.SHEET) if not h["diaria"]})
     if no_value:
-        alert("aviso", "Horas extras sem valor", f"Falta o salário ou o valor da hora no cadastro: {_names(no_value)}", "cadastro")
-    fixed = [p["nome"] for p in people if p["tipo_hora"] == FIXED]
-    changed = next((since for since, _ in rules.WEEKLY_LIMITS if 0 <= (today - since).days <= 60), None)
-    if fixed and changed:
-        alert("info", f"A semana de trabalho caiu para {rules.weekly_limit(today)} horas em {changed:%d/%m/%Y}",
-              f"Confira com o contador o valor fixo da hora de: {_names(fixed)}", "cadastro")
+        alert("aviso", "Prestação de Serviço sem valor", f"Falta o salário no cadastro: {_names(no_value)}", "cadastro")
     gaps = [p["nome"] for p in people if p["falta"]]
     if gaps:
         alert("info", f"{len(gaps)} cadastro{'s' if len(gaps) > 1 else ''} incompleto{'s' if len(gaps) > 1 else ''}", _names(gaps), "cadastro")
@@ -175,19 +162,19 @@ def _alerts(people: list[dict], today: date) -> list[dict]:
 
 def overview() -> dict:
     today = date.today()
-    month = f"{today:%Y-%m}"
     everyone = registry.employees()
     active = [e for e in everyone if e["situacao"] == "Ativo"]
     series = _series(today)
     # a folha mais nova que já chegou: o 13º e as férias aparecem antes dela, num mês que ainda não fechou
-    latest = next((s for kind in (PAYMENT, None) for s in reversed(series) if (s["tipos"].get(kind) if kind else s["total"])), None)
+    latest = next((s for kind in (PAYMENT, None) for s in reversed(series) if (s["tipos"].get(kind) if kind else s["folha"])), None)
     before = series[series.index(latest) - 1] if latest and series.index(latest) else None
     pending = [p for p in rows(payslips.SHEET) if p["status"] == PENDING]
-    hours = overtime.of_month(month)["total"]
+    current = rules.period_of(today)
+    period, closed = (overtime.of_period(f"{rules.add_months(date.fromisoformat(f'{current}-01'), back):%Y-%m}") for back in (0, -1))
     return {"hoje": today, "funcionarios": {"ativos": len(active), "sairam": len(everyone) - len(active)},
-            "folha": {**latest, "anterior": before["total"] if before else None} if latest else None,
+            "folha": {"mes": latest["mes"], "total": latest["folha"], "anterior": before["folha"] if before else None} if latest else None,
             "a_pagar": {"quantidade": len(pending), "valor": rules.money(sum(p["valor"] or 0 for p in pending))},
-            "horas": {"mes": month, "mes_nome": month_name(month), **hours}, "avisos": _alerts(active, today), "meses": series}
+            "servico": {key: period[key] for key in ("mes", "nome", "fim", "total")}, "avisos": _alerts(active, today, closed), "meses": series}
 
 
 # --------------------------------------------------------------------------- ficha de uma pessoa
@@ -196,11 +183,9 @@ def overview() -> dict:
 def card(id_: int) -> dict:
     """Tudo de um funcionário numa tela só."""
     employee = registry.public(get(id_, registry.SHEET))
-    entries = [h for h in rows(overtime.SHEET) if h["funcionario_id"] == id_]
-    months = sorted({f"{as_day(h['data']):%Y-%m}" for h in entries}, reverse=True)[:12]
-    hours = [{"mes": m, "mes_nome": month_name(m), **{k: v for k, v in p.items() if k in ("horas", "valor", "descanso", "total", "dias")}}
-             for m in months for p in overtime.of_month(m, id_)["pessoas"]]
-    return {"funcionario": employee, "holerites": payslips.search(employee_id=id_)["holerites"], "horas": hours,
+    periods = sorted({rules.period_of(h["data"]) for h in overtime.stored() if h["funcionario_id"] == id_}, reverse=True)[:12]
+    services = [{"mes": period["mes"], "nome": period["nome"], **period["pessoas"][0]} for period in (overtime.of_period(m, id_) for m in periods)]
+    return {"funcionario": employee, "holerites": payslips.search(employee_id=id_)["holerites"], "servicos": services,
             "ferias": vacation.periods(employee), "registros": registry.records_of(id_)}
 
 
@@ -213,7 +198,7 @@ def for_spending() -> list[dict]:
     Quem vê os Gastos pode não ter permissão para ver os salários. O mês fica fora do nome porque Gastos soma por nome."""
     groups: dict[tuple, list[dict]] = {}
     for payslip in rows(payslips.SHEET):
-        if not payslip.get("valor"):
+        if not payslip.get("valor") or payslip["tipo"] not in SPENDING_NAMES:
             continue
         paid_on, stored_on = as_day(payslip.get("data_pagamento")), as_day(payslip.get("data_lancamento"))
         due = as_day(payslip.get("vencimento")) or paid_on or rules.month_bounds(payslip["competencia"])[1]

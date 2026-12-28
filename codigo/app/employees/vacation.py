@@ -61,21 +61,13 @@ def periods(employee: dict, entries: list[dict] | None = None, today: date | Non
     return [p for p in result if p not in unknown[:-1]]  # vários períodos sem informação: basta mostrar o último
 
 
-def overtime_average(employee_id: int, first: date, last: date) -> float:
-    """Média por mês das horas extras do período de 12 meses: entra na conta das férias (CLT, art. 142) e do 13º."""
-    total = sum(h.get("valor") or 0 for h in rows("horas")
-                if h["funcionario_id"] == employee_id and first <= (as_day(h.get("data")) or date.min) <= last)
-    return rules.money(total / 12)
-
-
-def estimate(employee: dict, period_start: date, days: int, sold: int) -> dict | None:
-    """Quanto devem dar as férias, antes dos descontos: salário e média das horas extras, mais 1/3, mais os dias vendidos."""
+def estimate(employee: dict, days: int, sold: int) -> dict | None:
+    """Quanto devem dar as férias, antes dos descontos: o salário dos dias, mais 1/3, mais os dias vendidos."""
     if not employee.get("salario"):
         return None
-    average = overtime_average(employee["id"], period_start, rules.add_months(period_start, 12) - timedelta(days=1))
-    per_day = (employee["salario"] + average) / 30
+    per_day = employee["salario"] / 30
     rest, extra = rules.money(per_day * days), rules.money(per_day * sold)
-    return {"base": rules.money(employee["salario"] + average), "media_horas": average, "descanso": rest, "vendidos": extra,
+    return {"base": employee["salario"], "descanso": rest, "vendidos": extra,
             "terco": rules.money((rest + extra) / 3), "total": rules.money((rest + extra) * 4 / 3)}
 
 
@@ -158,7 +150,7 @@ def save(data: dict, user: str, id_: int | None = None, only_check: bool = False
         employee = get(merged.get("funcionario_id"), "funcionarios")
         entries = entries_of(employee["id"])
         fields, warnings = prepare(merged, employee, entries, id_)
-        result = {"avisos": warnings, "estimativa": estimate(employee, fields["periodo_inicio"], fields["dias"], fields["dias_vendidos"]),
+        result = {"avisos": warnings, "estimativa": estimate(employee, fields["dias"], fields["dias_vendidos"]),
                   "data_fim": fields["data_fim"], "retorno": fields["data_fim"] + timedelta(days=1),
                   "aviso_ate": fields["data_inicio"] - timedelta(days=30),
                   "pagar_ate": pay_until(fields["data_inicio"])}

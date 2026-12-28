@@ -34,7 +34,7 @@
 21. [Plano para colocar o sistema online](#21-plano-para-colocar-o-sistema-online)
 22. [Pendências e próximos passos](#22-pendências-e-próximos-passos)
 23. [Referência rápida](#23-referência-rápida)
-24. [Funcionários (holerites, férias, 13º e horas extras)](#24-funcionários-holerites-férias-13º-e-horas-extras)
+24. [Funcionários (holerites, férias, 13º e Prestação de Serviço)](#24-funcionários-holerites-férias-13º-e-prestação-de-serviço)
 
 ---
 
@@ -49,7 +49,7 @@ O Fin Pro (antes chamado **Leitor de Boletos**) é o sistema financeiro do escri
 | **Dinheiro em espécie** | Caixa: entradas e saídas, com o bot do caixa |
 | **Combustível** | Diesel: compras no posto, abastecimentos de cada máquina, saldo em R$, consumo e relatórios |
 | **Contas a receber** | Empresas que compram a prazo: notas fiscais, cheques pré-datados, Pix/TED, fechamento todo dia 20 |
-| **Funcionários** | Holerites, férias, 13º e horas extras de cada pessoa (seção 24) |
+| **Funcionários** | Holerites, férias, 13º e Prestação de Serviço de cada pessoa (seção 24) |
 | **Análise** | Gastos por centro de custo, fechamento do mês para o contador, relatórios |
 | **Avisos** | Notificações no Windows, Telegram e e-mail; resumos de segunda e sexta |
 
@@ -113,7 +113,7 @@ deixa para alguém só conferir.
 | Relatórios | Central de relatórios (pronta, aguardando liberação) | Todos (cada parte conforme permissão) |
 | Empresas | Vendas a prazo, notas, cheques, recebimentos | Empresas |
 | Transferências de clientes | Notas pagas por Pix ou TED/DOC que a Operações manda (seção 13.6) | Transferências |
-| Funcionários | Holerites, férias, 13º e horas extras (seção 24) | Funcionários (no começo, só o administrador) |
+| Funcionários | Holerites, férias, 13º e Prestação de Serviço (seção 24) | Funcionários (no começo, só o administrador) |
 | Notificações | Lembretes e resumos | Avisos |
 | Configurações | Aplicativo, usuários, backup, integrações, saúde | Configurações / administrador |
 
@@ -143,7 +143,7 @@ pessoas cadastradas no bot dos boletos e no bot de notas.
 | `empresas.db` / `fechamentos.xlsx` | Empresas, notas fiscais, cheques e recebimentos |
 | `diesel.db` / `diesel.xlsx` | Máquinas, compras e abastecimentos de diesel |
 | `transferencias.db` / `transferencias.xlsx` | Notas pagas por Pix ou TED/DOC enviadas pela Operações |
-| `funcionarios.db` / `funcionarios.xlsx` | Cadastro dos funcionários, holerites, férias e horas extras |
+| `funcionarios.db` / `funcionarios.xlsx` | Cadastro dos funcionários, holerites, férias e Prestação de Serviço |
 | `holerites\` | Holerites e comprovantes de pagamento dos funcionários (separados dos outros arquivos) |
 | `diesel_precos.json` | Preço do litro de cada combustível |
 | `arquivos\` | PDFs e fotos originais (boletos, comprovantes, cupons, canhotos, cheques, notas) |
@@ -935,7 +935,7 @@ os botões **Atualizar a planilha agora** e **Limpar os logs**.
 | Caixa | Entradas e saídas em dinheiro |
 | Diesel | Compras, abastecimentos, máquinas e relatórios do diesel |
 | Transferências | Ver as notas pagas por Pix ou TED/DOC que a Operações manda e abrir o PDF |
-| Funcionários | Salários, holerites, férias, 13º e horas extras. Nunca é marcada sozinha: o administrador escolhe quem vê |
+| Funcionários | Salários, holerites, férias, 13º e Prestação de Serviço. Nunca é marcada sozinha: o administrador escolhe quem vê |
 | Avisos | Configurar os lembretes |
 | Configurações | Backup, bots, importação e acesso pela rede |
 
@@ -970,7 +970,7 @@ Regras comuns:
   que o sistema de verdade (porta 8000). A janela mostra o selo *Versão de demonstração*.
 - Dados em `dados_demo`: boletos pagos, pendentes e atrasados (com juros), Pix, caixa, três empresas com notas, cheques e
   recebimentos, centros de custo, **diesel** (5 máquinas, 9 semanas de compras S10 e comum e canhotos), **funcionários**
-  (5 pessoas inventadas, 3 meses de holerites, horas extras e férias marcadas), usuários e permissões, lembretes e resumos
+  (5 pessoas inventadas, 3 meses de holerites, Prestação de Serviço e férias marcadas), usuários e permissões, lembretes e resumos
   ligados.
 - **Nada é enviado para fora**: Telegram e e-mail aparecem configurados, mas o envio é bloqueado.
 - Abre sem senha; para mostrar as permissões, entre com **demo / demo1234** (administrador), **almir / demo1234** ou
@@ -1103,7 +1103,7 @@ A senha do servidor é criada e guardada por você e **nunca deve ser enviada pe
 |---|---|---|
 | 1 | **Menu Relatórios** (central) | Pronto e testado; falta liberar a leitura de `web/js/app.js` para colocar no menu |
 | 2 | **Colocar online** | Aguardando a contratação da VPS; depois, os ajustes do item 21.2 e a instalação |
-| 3 | **Horas extras** | Feito em dezembro de 2026: aba Funcionários (seção 24.3) |
+| 3 | **Horas extras** | Feito em dezembro de 2026: Funcionários → Prestação de Serviço (seção 24.3) |
 | 4 | **Diesel em Gastos** | Decidir se as compras de diesel contam em Gastos ou se o posto já é pago como boleto/Pix |
 | 5 | **Cheque 616** | Continua "Em carteira" nos dados reais; confirmar a baixa |
 | 6 | **Posto da compra de 1.000 L** | Ainda como "Demais telefones" nos dados reais; trocar para "Pereira da Silva & Ferreira da Silva" |
@@ -1152,20 +1152,21 @@ A senha do servidor é criada e guardada por você e **nunca deve ser enviada pe
 
 ---
 
-## 24. Funcionários (holerites, férias, 13º e horas extras)
+## 24. Funcionários (holerites, férias, 13º e Prestação de Serviço)
 
-Menu **Funcionários**. Guarda o holerite de cada pessoa, controla os prazos das férias e do 13º, calcula as horas extras
-lançadas dia a dia e leva o total da folha para **Gastos** e para o **Fechamento do mês**. Permissão: **Funcionários** (24.8).
+Menu **Funcionários**. Guarda o holerite de cada pessoa, controla os prazos das férias e do 13º, calcula a Prestação de
+Serviço lançada dia a dia e leva o total da folha para **Gastos** e para o **Fechamento do mês**. Permissão:
+**Funcionários** (24.8).
 
-Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Horas extras** e **Cadastro**.
+Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Prestação de Serviço** e **Cadastro**.
 
 ### 24.1 Enviar os holerites
 
 1. Em **Funcionários → Holerites**, toque em **Enviar holerites** (ou arraste os arquivos para a tela, ou cole com
    `Ctrl` + `V`). Serve o **PDF com todo mundo junto**, um arquivo por pessoa ou uma foto. Dá para enviar vários de uma vez.
-2. O Fin Pro lê, separa e mostra **uma linha para cada pessoa**: nome, tipo (Pagamento, Férias, 13º salário, Horas extras,
-   Adiantamento ou Rescisão), mês e valor líquido, com o holerite ao lado para comparar. O que ele não conseguiu ler vem
-   vazio e marcado.
+2. O Fin Pro lê, separa e mostra **uma linha para cada pessoa**: nome, tipo (Pagamento, Férias, 13º salário, Prestação
+   de Serviço, Adiantamento ou Rescisão), mês e valor líquido, com o holerite ao lado para comparar. O que ele não
+   conseguiu ler vem vazio e marcado.
 3. Confira, corrija o que precisar, diga se **já pagou** (e o dia) ou se **ainda vai pagar** (e quando) e toque em
    **Guardar**. Antes disso nada é guardado. Se uma linha tiver problema, nenhuma entra e as erradas aparecem em vermelho.
 
@@ -1189,26 +1190,33 @@ Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Horas extras*
   cada um. **Corrigir** e **Excluir** ficam na mesma linha.
 - Botão **Excel**: baixa a planilha com os holerites do filtro.
 
-### 24.3 Horas extras
+### 24.3 Prestação de Serviço
 
-- Lance **por dia, só quando houver hora extra**: escolha o dia, a pessoa, as horas e os minutos e o **adicional (%)**. O
-  Fin Pro sugere 50% em dia comum e 100% em domingo e feriado nacional, mas **quem decide é o financeiro**: o campo aceita
-  qualquer número.
-- A conta: horas × valor da hora × adicional. Exemplo: 1h30 com a hora a R$ 20,00 e 50% dá R$ 45,00.
-- O **valor da hora** vem do cadastro de cada um:
-  - **Salário**: o salário do mês dividido pelas horas do mês. São **220** até 15/12/2026, **210** a partir de 16/12/2026
-    (semana de 42 horas) e **200** a partir de 16/12/2027 (semana de 40 horas). A troca é automática. Quem tem contrato
-    menor (36 horas, por exemplo) usa o próprio número;
-  - **Valor fixo**: o valor que vocês digitarem.
-- Cada lançamento guarda o valor da hora **daquele dia**. Ao mudar o salário, o cadastro pergunta **desde quando** o valor
-  novo vale para as horas já lançadas.
-- O total do mês de cada pessoa mostra as horas, o valor e o **descanso semanal (DSR)** estimado, e compara com o holerite
-  do mesmo mês.
-- **Guardar como holerite**: para horas pagas à parte. Cria um demonstrativo em PDF, com espaço para a assinatura, e um
-  holerite do tipo Horas extras. **Horas lançadas não entram sozinhas em Gastos**: o que conta é o holerite.
-- Botão **Excel**: baixa a planilha do mês.
-- Avisos que não travam: mais de 2 horas no mesmo dia, adicional menor que 50% e domingo ou feriado com menos de 100%.
-- Entram só os feriados nacionais e a Sexta-feira Santa. Em feriado da cidade ou do estado, digite o adicional do dia.
+São as horas a mais (no almoço, no sábado…), pagas por **diária**.
+
+- **A conta:** 8 horas = 1 dia trabalhado. A **diária** é o salário do mês ÷ 26, com 50% a mais, em qualquer dia. Exemplo:
+  com salário de R$ 2.600,00 a diária é R$ 150,00; 20 horas são 2,5 dias, ou R$ 375,00. Se a diária de alguém foi combinada
+  de outro jeito, digite em **Diária combinada**, no Cadastro da pessoa.
+- **O período fecha todo dia 20.** "Outubro/novembro" vai de 21/10 a 20/11 e, no gráfico do Resumo, conta em novembro.
+- **Lançar**, de dois jeitos:
+  - **Por dia:** escolha o dia e preencha uma linha por pessoa. O botão **Uma linha para cada pessoa** abre todos de uma
+    vez, e quem ficar sem horas não é guardado;
+  - **Folha de uma pessoa:** uma linha por dia, como na folha de papel, com o total embaixo.
+- Nas horas dá para digitar **1.30**, **1:30** ou **1h30**. O motivo (Almoço, Sábado, Feriado…) vem sugerido e pode ser trocado.
+- A tela pergunta antes de guardar as mesmas horas duas vezes e antes de perder o que foi digitado.
+- Cada lançamento guarda a diária **daquele dia**. Ao mudar o salário, o cadastro pergunta **desde quando** a diária nova vale.
+- **Quanto cada um recebe:** horas, dias trabalhados, diária, total e pagamento. O botão **Excel** baixa o resumo e o dia a
+  dia; **Recibo** (de uma pessoa) e **Recibos** (de todas) abrem o PDF para assinar.
+- **Quem já recebeu aparece sozinho.** O Fin Pro procura em **Pagamentos Pix** e no **Caixa** o nome da pessoa e o valor
+  exato, pago entre o dia 17 do mês em que o período fecha e o dia 16 do mês seguinte, ou com o período escrito na
+  descrição. Sem o valor exato, ele soma os Pix da pessoa que estão no centro de custo da Prestação de Serviço e mostra a
+  diferença.
+- **Lançar Pix** abre o formulário já preenchido, com a última chave usada para aquela pessoa. Se o Pix for em nome de
+  outra pessoa, use **Marcar como pago**: ele guarda o recibo em Holerites e não lança nada em Gastos.
+- **Em Gastos** vale o Pix (ou a saída do Caixa), no centro de custo **Prestação de Serviço**, criado sozinho e separado do
+  **Pessoal**, que é o dos salários. As horas e os recibos não somam em Gastos, para nada contar duas vezes. Se um desses Pix
+  ficou no centro dos salários, o botão **Mudar o centro** corrige.
+- Entram só os feriados nacionais e a Sexta-feira Santa, para sugerir o motivo.
 
 ### 24.4 Férias
 
@@ -1217,7 +1225,7 @@ Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Horas extras*
 - Quem já tinha mais de um ano de casa quando entrou no Fin Pro precisa dizer **uma vez** desde quando as férias estão em
   aberto. Sem isso, o sistema não acusa férias vencidas à toa.
 - Ao **marcar férias**, a tela calcula a volta ao trabalho, o dia limite para **pagar** (2 dias antes) e para entregar o
-  **aviso** (30 dias antes), e uma **estimativa** do valor, com 1/3 a mais, os dias vendidos e a média das horas extras.
+  **aviso** (30 dias antes), e uma **estimativa** do valor pelo salário, com 1/3 a mais e os dias vendidos.
 - O que a lei não permite é recusado (mais dias do que o direito, vender mais de um terço, férias em cima de outras). O
   que depende de acordo aparece como aviso.
 - **Aviso de férias** em PDF, pronto para a pessoa assinar.
@@ -1230,11 +1238,11 @@ Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Horas extras*
 
 ### 24.6 Cadastro
 
-- Nome, CPF, código, função, admissão, saída, salário, de onde vem o valor da hora, horas por semana e **centro de custo**
-  (sem escolher, é o **Pessoal**).
-- A **função** vem do holerite e aparece embaixo do nome nas listas de holerites, férias, 13º e horas. Vai também para as
-  planilhas, o demonstrativo das horas e o aviso de férias. Para corrigir ou completar, edite a pessoa aqui.
-- **Ficha** da pessoa: holerites, horas, férias e dados numa tela só.
+- Nome, CPF, código, função, admissão, saída, salário, diária combinada (só se for diferente da conta) e **centro de
+  custo** dos holerites (sem escolher, é o **Pessoal**).
+- A **função** vem do holerite e aparece embaixo do nome nas listas de holerites, férias, 13º e Prestação de Serviço. Vai
+  também para as planilhas, o recibo e o aviso de férias. Para corrigir ou completar, edite a pessoa aqui.
+- **Ficha** da pessoa: holerites, férias, Prestação de Serviço e dados numa tela só.
 - Quem tem holerite, horas ou férias não pode ser excluído: informe a **data de saída**. Os registros continuam guardados.
 
 ### 24.7 Gastos, Fechamento e Relatórios
@@ -1264,9 +1272,7 @@ São contas de **conferência**: o valor oficial é sempre o do holerite da cont
 
 | Assunto | Regra | De onde vem |
 |---|---|---|
-| Horas por semana e valor da hora | 44 h (÷ 220) até 15/12/2026; 42 h (÷ 210) desde 16/12/2026; 40 h (÷ 200) desde 16/12/2027 | Emenda Constitucional 141/2026; Decreto 13.173/2026, art. 5º; Portaria MTE 2.041/2026, art. 10; CLT, art. 64 |
-| Horas extras | No mínimo 50% a mais; até 2 horas por dia; domingo e feriado sem folga, em dobro | Constituição, art. 7º, XVI; CLT, art. 59; Lei 605/1949, art. 9º |
-| Descanso semanal (DSR) sobre as horas extras | 1/6 do valor das horas; antes de 16/12/2026, o valor dividido pelos dias úteis e multiplicado pelos domingos e feriados | Portaria MTE 2.041/2026, art. 11, § 7º; Lei 605/1949, art. 7º |
+| Prestação de Serviço | 8 horas = 1 diária; diária = salário ÷ 26, com 50% a mais; fecha todo dia 20 | Conta da empresa |
 | Férias | 30 dias por ano trabalhado, com 1/3 a mais; pagar até 2 dias antes; avisar 30 dias antes; vender até 1/3 | CLT, arts. 129 a 145; Constituição, art. 7º, XVII |
 | 13º | 1/12 por mês com 15 dias ou mais; 1ª parcela até 30/11 e o resto até 20/12 | Leis 4.090/1962 e 4.749/1965; Decreto 10.854/2021, arts. 76 a 80 |
 
@@ -1274,5 +1280,6 @@ São contas de **conferência**: o valor oficial é sempre o do holerite da cont
 
 Pacote `app/employees` (regras em `labor_rules.py`, leitura em `payslip_reader.py`), rotas em `app/rotas/employees.py`
 (`/api/funcionarios`, todas com login e a permissão `funcionarios`) e tela em `web/js/views/employees`. Dados em
-`dados\funcionarios.db`, com a planilha `funcionarios.xlsx` (abas **Funcionários**, **Holerites**, **Horas Extras** e
-**Férias**), histórico e backup. Os holerites dos testes (`tests/payslip_samples.py`) são inventados: não use dados reais.
+`dados\funcionarios.db`, com a planilha `funcionarios.xlsx` (abas **Funcionários**, **Holerites**, **Prestação de
+Serviço** e **Férias**), histórico e backup. Os holerites dos testes (`tests/payslip_samples.py`) são inventados: não use
+dados reais.

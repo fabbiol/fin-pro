@@ -10,7 +10,9 @@ from .. import contexto as ctx
 from .. import cost_center
 from ..caixa.servico import MESES
 from ..planilha import RegistroNaoEncontrado
-from .models import DEFAULT_CENTER
+from . import labor_rules as rules
+from .models import DEFAULT_CENTER, SERVICE_CENTER
+from .payslip_reader import plain
 
 lock = threading.RLock()  # dois cliques em "Guardar" não viram dois holerites, nem dois cadastros da mesma pessoa
 
@@ -83,6 +85,13 @@ def month_name(month: str) -> str:
     return f"{MESES[int(month[5:7]) - 1]} de {month[:4]}" if valid_month(month) else ""
 
 
+def period_name(period: str) -> str:
+    """O período da Prestação de Serviço: "2026-11" (de 21/10 a 20/11) vira "outubro/novembro de 2026"."""
+    first, last = rules.period_bounds(period)
+    start = MESES[first.month - 1] + (f" de {first.year}" if first.year < last.year else "")
+    return f"{start}/{month_name(period)}"
+
+
 def duration(minutes) -> str:
     """90 vira "1h30"; 120 vira "2h"."""
     hours, left = divmod(int(minutes or 0), 60)
@@ -90,7 +99,7 @@ def duration(minutes) -> str:
 
 
 def center(value=None) -> str:
-    """O centro de custo da pessoa: um só, já cadastrado. Vazio = o de Pessoal (é criado, se alguém o apagou)."""
+    """O centro de custo da pessoa: um só, já cadastrado. Vazio = o de Pessoal (é criado, se ainda não existe)."""
     name = text(value, cost_center.MAX_NAME + 40)
     if cost_center.is_marker(name):
         raise EmployeeError(422, "centro_invalido", cost_center.NOT_CHOSEN)
@@ -105,3 +114,11 @@ def center(value=None) -> str:
         ctx.planilha.salvar_centro(DEFAULT_CENTER, "Salários, benefícios e encargos", True)
         return DEFAULT_CENTER
     return existing[DEFAULT_CENTER.lower()]
+
+
+def service_center() -> str:
+    """O centro de custo da Prestação de Serviço: o dos últimos lançamentos (que acompanha a troca de nome em Gastos) ou o padrão."""
+    existing = {plain(c["nome"]): c["nome"] for c in ctx.planilha.listar_centros()}
+    used = next((h["centro_custo"] for h in reversed(rows("horas")) if h["centro_custo"]), "")
+    default = plain(SERVICE_CENTER)
+    return next((existing[name] for name in (plain(used), default, f"{default}s") if name in existing), SERVICE_CENTER)

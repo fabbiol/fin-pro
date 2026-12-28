@@ -1,4 +1,4 @@
-"""Abas do banco dos funcionários (cadastro, holerites, horas extras e férias).
+"""Abas do banco dos funcionários (cadastro, holerites, horas da Prestação de Serviço e férias).
 
 Mesma estrutura das outras partes do sistema: banco SQLite, planilha Excel gerada sozinha (``dados/funcionarios.xlsx``),
 histórico de quem fez cada alteração e backup diário.
@@ -12,13 +12,14 @@ MONEY = '"R$" #,##0.00'
 DAY = "dd/mm/yyyy"
 MOMENT = "dd/mm/yyyy hh:mm"
 
-PAYMENT, VACATION, THIRTEENTH, OVERTIME = "Pagamento", "Férias", "13º salário", "Horas extras"
+# OVERTIME: as horas a mais, que a empresa paga por diária e chama de Prestação de Serviço
+PAYMENT, VACATION, THIRTEENTH, OVERTIME = "Pagamento", "Férias", "13º salário", "Prestação de Serviço"
 ADVANCE, TERMINATION = "Adiantamento", "Rescisão"
 PAYSLIP_TYPES = (PAYMENT, VACATION, THIRTEENTH, OVERTIME, ADVANCE, TERMINATION)
 INSTALLMENTS = ("1ª parcela", "2ª parcela", "Parcela única")  # só no 13º
 PENDING, PAID = "Pendente", "Pago"
-BY_SALARY, FIXED = "Salário", "Valor fixo"  # de onde vem o valor da hora de cada um
 DEFAULT_CENTER = "Pessoal"
+SERVICE_CENTER = "Prestação de Serviço"  # separado dos salários
 
 EMPLOYEE_COLUMNS: list[Coluna] = [
     Coluna("id", "ID", 7, "0"),
@@ -32,9 +33,7 @@ EMPLOYEE_COLUMNS: list[Coluna] = [
     Coluna("admissao", "Admissão", 12, DAY),
     Coluna("desligamento", "Saída", 12, DAY),
     Coluna("salario", "Salário (R$)", 15, MONEY),
-    Coluna("tipo_hora", "Valor da Hora por", 16),
-    Coluna("hora_fixa", "Hora Fixa (R$)", 14, '"R$" #,##0.00##'),
-    Coluna("jornada_semanal", "Horas por Semana", 12, "0.##"),  # vazio = o máximo da lei
+    Coluna("diaria_fixa", "Diária Combinada (R$)", 16, MONEY),  # vazio = salário ÷ 26, com 50% a mais
     Coluna("centro_custo", "Centro de Custo", 24),
     Coluna("ferias_desde", "Férias em Aberto Desde", 16, DAY),  # início do período mais antigo que ainda não foi tirado
     Coluna("observacoes", "Observações", 34),
@@ -46,7 +45,7 @@ EMPLOYEE_COLUMNS: list[Coluna] = [
 PAYSLIP_COLUMNS: list[Coluna] = [
     Coluna("id", "ID", 7, "0"),
     Coluna("competencia", "Mês de Referência", 13, "@"),  # AAAA-MM
-    Coluna("tipo", "Tipo", 14),
+    Coluna("tipo", "Tipo", 20),
     Coluna("parcela", "Parcela (13º)", 14),
     Coluna("funcionario_id", "Nº do Funcionário", 12, "0"),
     Coluna("funcionario", "Funcionário", 38),
@@ -79,10 +78,9 @@ HOUR_COLUMNS: list[Coluna] = [
     Coluna("funcionario_id", "Nº do Funcionário", 12, "0"),
     Coluna("funcionario", "Funcionário", 38),
     Coluna("minutos", "Minutos", 10, "0"),
-    Coluna("adicional", "Adicional (%)", 12, "0.##"),
-    Coluna("valor_hora", "Valor da Hora (R$)", 15, '"R$" #,##0.00##'),  # o da pessoa no dia: não muda com o próximo aumento
-    Coluna("valor", "Valor (R$)", 14, MONEY),
-    Coluna("observacoes", "Observações", 34),
+    Coluna("diaria", "Valor da Diária (R$)", 15, MONEY),  # o da pessoa no dia: não muda com o próximo aumento
+    Coluna("centro_custo", "Centro de Custo", 24),
+    Coluna("observacoes", "Motivo", 34),
     Coluna("data_lancamento", "Lançado em", 19, MOMENT),
     Coluna("lancado_por", "Lançado por", 20),
     Coluna("atualizado_em", "Atualizado em", 19, MOMENT),
@@ -114,15 +112,15 @@ def _editable(columns: list[Coluna]) -> frozenset[str]:
 EMPLOYEE_SHEETS: dict[str, DefinicaoAba] = {
     "funcionarios": DefinicaoAba(
         "funcionarios", "Funcionários", tuple(EMPLOYEE_COLUMNS), _editable(EMPLOYEE_COLUMNS), "nome",
-        frozenset({"nome", "cpf", "codigo", "cargo", "departamento", "empregador", "empregador_cnpj", "tipo_hora", "centro_custo",
+        frozenset({"nome", "cpf", "codigo", "cargo", "departamento", "empregador", "empregador_cnpj", "centro_custo",
                    "observacoes", "lancado_por"}), "4A3F8F", " (Funcionário)", campo_data=""),
     "holerites": DefinicaoAba(
         "holerites", "Holerites", tuple(PAYSLIP_COLUMNS), _editable(PAYSLIP_COLUMNS), "funcionario",
         frozenset({"competencia", "tipo", "parcela", "funcionario", "centro_custo", "observacoes", "arquivo", "arquivo_nome", "itens"})
         | CAMPOS_COMPROVANTE | CAMPOS_AUTORIA, "7A3B69", " (Holerite)", (PENDING, PAID), "vencimento", PAID, ""),
     "horas": DefinicaoAba(
-        "horas", "Horas Extras", tuple(HOUR_COLUMNS), _editable(HOUR_COLUMNS), "funcionario",
-        frozenset({"funcionario", "observacoes", "lancado_por"}), "2F6F5E", " (Horas)", campo_data="data"),
+        "horas", "Prestação de Serviço", tuple(HOUR_COLUMNS), _editable(HOUR_COLUMNS), "funcionario",
+        frozenset({"funcionario", "centro_custo", "observacoes", "lancado_por"}), "2F6F5E", " (Horas)", campo_data="data"),
     "ferias": DefinicaoAba(
         "ferias", "Férias", tuple(VACATION_COLUMNS), _editable(VACATION_COLUMNS), "funcionario",
         frozenset({"funcionario", "observacoes", "lancado_por"}), "9A4B2F", " (Férias)", campo_data="data_inicio"),

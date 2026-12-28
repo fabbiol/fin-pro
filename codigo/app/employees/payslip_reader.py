@@ -39,6 +39,8 @@ _NOT_DIGIT = r"[^0-9\n]"
 RE_TITLE = re.compile(r"^\W*(?:aviso\s+e\s+)?(?:recibo\s+d[eo]|demonstrativo\s+d[eo]\s+pagamento|contra-?\s?cheque|holerite|"
                       r"folha\s+de\s+pagamento|termo\s+de\s+(?:rescisao|quitacao))")
 RE_NET = re.compile(r"\bliquid(?:o\b|\W|$)")  # não pega "importância líquida", da declaração do recibo
+# "outubro/novembro de 2026", da Prestação de Serviço: vale o mês em que o período fecha
+RE_PERIOD = re.compile(rf"\b(?:{'|'.join(MONTHS)})(?: de 20\d\d)? ?/ ?({'|'.join(MONTHS)})(?: de)? (20\d\d)\b")
 RE_MONTH_NAME = re.compile(rf"\b({'|'.join(MONTHS)})\s*(?:/|-|de|\s)\s*(20\d{{2}})\b")
 RE_MONTH_LABEL = re.compile(rf"\b(?:mes|competencia|referencia|ref|periodo|folha)\b{_NOT_DIGIT}{{0,25}}(0[1-9]|1[0-2])\s*/\s*(20\d{{2}})(?!\d)")
 RE_MONTH = re.compile(r"(?<![\d/])(0[1-9]|1[0-2])\s*/\s*(20\d{2})(?![\d/])")
@@ -351,7 +353,8 @@ def _kind(head: str) -> tuple[str, str]:
         return THIRTEENTH, INSTALLMENTS[0] if first else INSTALLMENTS[1] if second else INSTALLMENTS[2] if whole else ""
     if re.search(r"\bferias\b", head):
         return VACATION, ""
-    if re.search(r"horas?\s+extras?", head):
+    # só com "recibo de…" na frente: muita empresa tem "prestação de serviços" no próprio nome
+    if re.search(r"horas?\s+extras?|\b(?:recibo|demonstrativo|resumo)[^\S\n]+(?:d[ae][^\S\n]+)?prestacao\s+de\s+servicos?", head):
         return OVERTIME, ""
     if re.search(r"\badiantamento\b|\bvale\b", head):
         return ADVANCE, ""
@@ -359,7 +362,7 @@ def _kind(head: str) -> tuple[str, str]:
 
 
 def _month(text: str) -> str:
-    match = RE_MONTH_NAME.search(text)
+    match = RE_PERIOD.search(text) or RE_MONTH_NAME.search(text)
     if match:
         return f"{match.group(2)}-{MONTHS.index(match.group(1)) + 1:02d}"
     match = RE_MONTH_LABEL.search(text) or RE_MONTH.search(text)

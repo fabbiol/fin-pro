@@ -135,9 +135,8 @@ DENOMINACOES_CAIXA = (("c200", "R$ 200", 200), ("c100", "R$ 100", 100), ("c50", 
                       ("m50", "R$ 0,50", 0.5), ("m25", "R$ 0,25", 0.25), ("m10", "R$ 0,10", 0.1), ("m5", "R$ 0,05", 0.05))
 # números soltos (quantidade, litros, horímetro, cédulas e moedas da contagem, a ordem na Operações…)
 CAMPOS_NUMERO = ({"quantidade", "litros", "medidor", "preco_litro", "origem_id"} | {d[0] for d in DENOMINACOES_CAIXA}
-                 # funcionários: horas extras (o valor da hora tem 4 casas) e dias de férias
-                 | {"funcionario_id", "holerite_id", "minutos", "adicional", "valor_hora", "hora_fixa", "jornada_semanal", "faltas",
-                    "dias", "dias_vendidos"})
+                 # funcionários: horas da Prestação de Serviço e dias de férias
+                 | {"funcionario_id", "holerite_id", "minutos", "faltas", "dias", "dias_vendidos"})
 # Caixa: dinheiro que entra (venda ou reforço) e que sai (gasto, depósito ou retirada)
 COLUNAS_CAIXA: list[Coluna] = [
     Coluna("id", "ID", 7, "0"),
@@ -182,7 +181,8 @@ CAMPOS_COMPROVANTE = frozenset({"comprovante", "comprovante_nome"})
 TEXTOS_COMUNS = CAMPOS_AUTORIA | CAMPOS_COMPROVANTE
 CAMPOS_PAGAMENTO = frozenset({"valor_pago", "juros_multa", "desconto"})  # preenchidos pelo comprovante ou à mão
 CAMPOS_MOEDA = ({"valor", "valor_unitario", "valor_total", "valor_recebido", "esperado", "diferenca"} | CAMPOS_PAGAMENTO
-                | {"salario", "proventos", "descontos", "salario_base", "inss", "irrf", "fgts"})  # funcionários e holerites
+                # funcionários, holerites e a diária da Prestação de Serviço
+                | {"salario", "diaria", "diaria_fixa", "proventos", "descontos", "salario_base", "inss", "irrf", "fgts"})
 
 
 @dataclass(frozen=True)
