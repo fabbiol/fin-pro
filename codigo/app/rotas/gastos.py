@@ -1,4 +1,4 @@
-"""Centros de custo e análise de gastos (boletos + Pix)."""
+"""Centros de custo e análise de gastos (boletos, Pix, dinheiro do caixa e a folha de pagamento)."""
 
 from __future__ import annotations
 
@@ -8,10 +8,11 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
-from .. import cost_center, fechamento, servicos
+from .. import acesso, cost_center, fechamento, servicos
 from ..arquivos import RepositorioArquivos
 from ..caixa.servico import eh_gasto
 from .. import contexto as ctx
+from ..employees import overview as payroll, registry
 from .comum import XLSX, anexo, autor, erro
 
 router = APIRouter()
@@ -28,17 +29,20 @@ class CentroEdicao(CentroEntrada):
 
 
 @router.get("/api/centros")
-def listar_centros():
+def listar_centros(request: Request):
     uso: dict[str, dict] = {}
-    for origem, repo in (("boletos", ctx.repositorio), ("pix", ctx.repositorio_pix), ("dinheiro", ctx.repositorio_caixa)):
-        for r in repo.listar():
+    origens = [("boletos", ctx.repositorio.listar()), ("pix", ctx.repositorio_pix.listar()), ("dinheiro", ctx.repositorio_caixa.listar())]
+    if acesso.pode(request, "gastos"):  # esta lista aparece para todos na hora de lançar; a soma da folha, só para quem vê os Gastos
+        origens.append(("folha", payroll.for_spending()))
+    for origem, registros in origens:
+        for r in registros:
             if r.get("status") == "Cancelado" or (origem == "dinheiro" and not eh_gasto(r)):
                 continue
             for nome, parte in cost_center.allocate(r.get("centro_custo"), float(r.get("valor") or 0)):
                 if not nome:
                     continue
-                item = uso.setdefault(nome.lower(), {"nome": nome, "boletos": 0, "pix": 0, "dinheiro": 0, "total": 0.0})
-                item[origem] += 1
+                item = uso.setdefault(nome.lower(), {"nome": nome, "boletos": 0, "pix": 0, "dinheiro": 0, "folha": 0, "total": 0.0})
+                item[origem] += r["quantidade"] if origem == "folha" else 1
                 item["total"] += parte
     centros = ctx.planilha.listar_centros()
     conhecidos = {c["nome"].lower() for c in centros}
@@ -46,7 +50,7 @@ def listar_centros():
     saida = []
     for centro in centros:
         u = uso.get(centro["nome"].lower(), {})
-        saida.append({**centro, "boletos": u.get("boletos", 0), "pix": u.get("pix", 0), "dinheiro": u.get("dinheiro", 0),
+        saida.append({**centro, **{chave: u.get(chave, 0) for chave in ("boletos", "pix", "dinheiro", "folha")},
                       "total": round(u.get("total", 0.0), 2)})
     saida.sort(key=lambda c: (not c["ativo"], c["nome"].lower()))
     return {"centros": saida}
@@ -63,13 +67,17 @@ def criar_centro(entrada: CentroEntrada, request: Request):
 @router.put("/api/centros")
 def editar_centro(entrada: CentroEdicao, request: Request):
     try:
-        return ctx.planilha.salvar_centro(entrada.nome, entrada.descricao, entrada.ativo, nome_anterior=entrada.nome_anterior,
-                                      usuario=autor(request))
+        centro = ctx.planilha.salvar_centro(entrada.nome, entrada.descricao, entrada.ativo, nome_anterior=entrada.nome_anterior,
+                                            usuario=autor(request))
     except ValueError as exc:
         raise erro(422, "centro_invalido", str(exc)) from exc
+    registry.rename_center(entrada.nome_anterior.strip(), centro["nome"], autor(request))  # funcionários e holerites ficam em outro banco
+    return centro
 
 
 CampoDataGastos = Literal["vencimento", "data_pagamento", "data_lancamento"]
+ROTULO_TIPO = {"todos": "boletos, Pix, dinheiro e folha", "boleto": "somente boletos", "pix": "somente Pix",
+               "dinheiro": "somente dinheiro (caixa)", "folha": "somente a folha de pagamento"}
 ROTULO_CAMPO_DATA = {"vencimento": "vencimento", "data_pagamento": "pagamento", "data_lancamento": "lançamento"}
 
 
@@ -79,11 +87,11 @@ def analise_gastos(
     ate: date | None = None,
     campo_data: CampoDataGastos = "vencimento",
     situacao: Literal["todos", "pagos", "pendentes"] = "todos",
-    tipo: Literal["todos", "boleto", "pix", "dinheiro"] = "todos",
+    tipo: Literal["todos", "boleto", "pix", "dinheiro", "folha"] = "todos",
 ):
     from ..caixa.servico import saidas_para_gastos
 
-    return servicos.analise_gastos(ctx.repositorio.listar(), ctx.repositorio_pix.listar(), saidas_para_gastos(),
+    return servicos.analise_gastos(ctx.repositorio.listar(), ctx.repositorio_pix.listar(), saidas_para_gastos(), payroll.for_spending(),
                                    de=de, ate=ate, campo_data=campo_data, situacao_filtro=situacao, tipo=tipo)
 
 
@@ -93,13 +101,13 @@ def exportar_gastos(
     ate: date | None = None,
     campo_data: CampoDataGastos = "vencimento",
     situacao: Literal["todos", "pagos", "pendentes"] = "todos",
-    tipo: Literal["todos", "boleto", "pix", "dinheiro"] = "todos",
+    tipo: Literal["todos", "boleto", "pix", "dinheiro", "folha"] = "todos",
 ):
     analise = analise_gastos(de, ate, campo_data, situacao, tipo)
     periodo = (f"{de:%d/%m/%Y} a {ate:%d/%m/%Y}" if de and ate else f"desde {de:%d/%m/%Y}" if de
                else f"até {ate:%d/%m/%Y}" if ate else "todo o período")
     descricao = (f"{periodo} (data de {ROTULO_CAMPO_DATA[campo_data]}) · "
-                 f"{ {'todos': 'boletos, Pix e dinheiro', 'boleto': 'somente boletos', 'pix': 'somente Pix', 'dinheiro': 'somente dinheiro (caixa)'}[tipo] } · "
+                 f"{ROTULO_TIPO[tipo]} · "
                  f"{ {'todos': 'pagos e pendentes', 'pagos': 'somente pagos', 'pendentes': 'somente pendentes'}[situacao] }")
     return anexo(servicos.gerar_xlsx_analise(analise, descricao), XLSX, f"gastos-{date.today():%Y-%m-%d}.xlsx")
 
@@ -117,7 +125,7 @@ def _fechamento(mes: str | None, base: str) -> dict:
     from ..caixa.servico import saidas_para_gastos
 
     return fechamento.montar(ctx.repositorio.listar(), ctx.repositorio_pix.listar(), inicio, base,
-                             caixa=saidas_para_gastos())
+                             caixa=saidas_para_gastos(), folha=payroll.for_spending())
 
 
 @router.get("/api/relatorios/fechamento")

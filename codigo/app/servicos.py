@@ -293,6 +293,7 @@ def analise_gastos(
     boletos: list[dict],
     pix: list[dict],
     caixa: list[dict] | None = None,
+    folha: list[dict] | None = None,
     *,
     de: date | None = None,
     ate: date | None = None,
@@ -301,7 +302,9 @@ def analise_gastos(
     tipo: str = "todos",
     hoje: date | None = None,
 ) -> dict:
-    """Quanto foi gasto em cada centro de custo (boletos + Pix + dinheiro do caixa), por mês e por beneficiário."""
+    """Quanto foi gasto em cada centro de custo (boletos + Pix + dinheiro do caixa + holerites), por mês e por beneficiário.
+
+    ``folha``: os holerites somados, sem o nome de ninguém (``employees.overview.for_spending``)."""
     hoje = hoje or date.today()
     itens = []
     if tipo in ("todos", "boleto"):
@@ -310,6 +313,8 @@ def analise_gastos(
         itens += [("pix", r) for r in pix]
     if tipo in ("todos", "dinheiro"):
         itens += [("dinheiro", r) for r in caixa or []]
+    if tipo in ("todos", "folha"):
+        itens += [("folha", r) for r in folha or []]
 
     def gasto(r: dict) -> float:  # pago: o que saiu de fato; pendente: o valor do lançamento
         return _pago(r) if situacao(r, hoje) == "pago" else _valor(r)
@@ -339,10 +344,10 @@ def analise_gastos(
     por_centro: dict[str, dict] = {}
     for origem, r, _ in selecionados:
         for nome, v in partes_por_centro(r):
-            item = por_centro.setdefault(nome.lower(), {"centro": nome, "total": 0.0, "boletos": 0.0, "pix": 0.0,
-                                                        "dinheiro": 0.0, "quantidade": 0, "pagos": 0.0, "pendentes": 0.0})
+            item = por_centro.setdefault(nome.lower(), {"centro": nome, "total": 0.0, "boletos": 0.0, "pix": 0.0, "dinheiro": 0.0,
+                                                        "folha": 0.0, "quantidade": 0, "pagos": 0.0, "pendentes": 0.0})
             item["total"] += v
-            item[{"boleto": "boletos", "pix": "pix"}.get(origem, "dinheiro")] += v
+            item["boletos" if origem == "boleto" else origem] += v
             item["quantidade"] += 1
             item["pagos" if situacao(r, hoje) == "pago" else "pendentes"] += v
 
@@ -350,7 +355,7 @@ def analise_gastos(
     centros = sorted(por_centro.values(), key=lambda i: i["total"], reverse=True)
     for item in centros:
         item["percentual"] = round(item["total"] / total * 100, 1) if total else 0.0
-        for chave in ("total", "boletos", "pix", "dinheiro", "pagos", "pendentes"):
+        for chave in ("total", "boletos", "pix", "dinheiro", "folha", "pagos", "pendentes"):
             item[chave] = round(item[chave], 2)
 
     principais = [c["centro"] for c in centros[:6]]
@@ -388,6 +393,7 @@ def analise_gastos(
         "total_boletos": round(sum(gasto(r) for o, r, _ in selecionados if o == "boleto"), 2),
         "total_pix": round(sum(gasto(r) for o, r, _ in selecionados if o == "pix"), 2),
         "total_dinheiro": round(sum(gasto(r) for o, r, _ in selecionados if o == "dinheiro"), 2),
+        "total_folha": round(sum(gasto(r) for o, r, _ in selecionados if o == "folha"), 2),
         "juros_multa": round(sum(_juros(r) for o, r, _ in selecionados if situacao(r, hoje) == "pago"), 2),
         "pagos_com_juros": sum(1 for o, r, _ in selecionados if situacao(r, hoje) == "pago" and _juros(r)),
         "sem_centro": round(por_centro.get(SEM_CENTRO.lower(), {}).get("total", 0.0), 2),
@@ -478,27 +484,29 @@ def gerar_xlsx_analise(analise: dict, descricao_filtros: str) -> bytes:
     ws = wb.active
     ws.title = "Por centro de custo"
     ws.cell(row=1, column=1, value=f"Análise de gastos · {descricao_filtros}").font = Font(bold=True, size=13, color="0F3D3E")
-    titulos = ["Centro de custo", "Boletos (R$)", "Pix (R$)", "Total (R$)", "% do total", "Lançamentos", "Pagos (R$)", "Pendentes (R$)"]
-    for i, (titulo, largura) in enumerate(zip(titulos, [32, 16, 16, 16, 12, 13, 16, 16]), start=1):
+    titulos = ["Centro de custo", "Boletos (R$)", "Pix (R$)", "Dinheiro (R$)", "Folha (R$)", "Total (R$)", "% do total", "Lançamentos",
+               "Pagos (R$)", "Pendentes (R$)"]
+    for i, (titulo, largura) in enumerate(zip(titulos, [32, 16, 16, 16, 16, 16, 12, 13, 16, 16]), start=1):
         celula = ws.cell(row=3, column=i, value=titulo)
         celula.font = Font(bold=True, color="FFFFFF")
         celula.fill = PatternFill("solid", fgColor="0F3D3E")
         ws.column_dimensions[get_column_letter(i)].width = largura
     for n, c in enumerate(analise["centros"], start=4):
-        valores = [c["centro"], c["boletos"], c["pix"], c["total"], c["percentual"] / 100, c["quantidade"], c["pagos"], c["pendentes"]]
+        valores = [c["centro"], c["boletos"], c["pix"], c["dinheiro"], c["folha"], c["total"], c["percentual"] / 100, c["quantidade"],
+                   c["pagos"], c["pendentes"]]
         for i, valor in enumerate(valores, start=1):
             celula = ws.cell(row=n, column=i, value=valor)
-            if i in (2, 3, 4, 7, 8):
+            if i in (2, 3, 4, 5, 6, 9, 10):
                 celula.number_format = moeda
-            elif i == 5:
+            elif i == 7:
                 celula.number_format = "0.0%"
     linha_total = len(analise["centros"]) + 4
     ws.cell(row=linha_total, column=1, value="Total").font = Font(bold=True)
-    for i in (2, 3, 4, 6, 7, 8):
+    for i in (2, 3, 4, 5, 6, 8, 9, 10):
         letra = get_column_letter(i)
         celula = ws.cell(row=linha_total, column=i, value=f"=SUM({letra}4:{letra}{max(linha_total - 1, 4)})")
         celula.font = Font(bold=True)
-        if i != 6:
+        if i != 8:
             celula.number_format = moeda
 
     ws_mes = wb.create_sheet("Por mês")

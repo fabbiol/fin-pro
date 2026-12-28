@@ -2,6 +2,7 @@
 
 import io
 import time
+import zipfile
 from datetime import date
 
 import pytest
@@ -9,7 +10,7 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 from payslip_samples import COMPANY, JOAO, MARIA, PEDRO, everyone, pdf, two_copies, vacation_slip
 
-from app import acesso, contexto, main, usuarios
+from app import acesso, contexto, main, relatorio_geral, usuarios
 from app.arquivos import RepositorioArquivos
 from app.banco import BancoBoletos
 from app.boleto import leitores
@@ -514,3 +515,68 @@ def test_para_gastos_vai_so_a_soma_sem_o_nome_de_ninguem(client):
     assert (line["valor"], line["quantidade"], line["centro_custo"], line["vencimento"]) == (round(3 * NET, 2), 3, "Pessoal", date(2026, 12, 7))
     assert line["beneficiario"] == "Folha de pagamento · novembro de 2026" and line["descricao"] == "3 holerites"
     assert not any(p["name"].split()[0] in str(line).upper() for p in (MARIA, JOAO, PEDRO))
+
+
+def test_a_folha_entra_em_gastos_no_fechamento_e_nos_relatorios(client, monkeypatch):
+    for name in ("repositorio", "repositorio_pix", "repositorio_caixa"):
+        monkeypatch.setattr(contexto, name, Empty())
+    found = _read(client, everyone())
+    paid = [_line(f, pago=True, data="2026-12-04") for f in found[:2]]
+    saved = _save(client, [*paid, _line(found[2], data="2026-12-07")]).json()["guardados"]
+    client.post(f"{URL}/holerites/{saved[0]['id']}/comprovante", files={"arquivo": ("pix.pdf", b"%PDF-1.4 recibo", "application/pdf")})
+    two, three = round(2 * NET, 2), round(3 * NET, 2)
+
+    december = {"de": "2026-12-01", "ate": "2026-12-31"}
+    spent = client.get("/api/gastos", params=december).json()
+    assert (spent["total"], spent["total_folha"], spent["total_pix"]) == (three, three, 0)
+    assert [(c["centro"], c["folha"], c["pagos"], c["pendentes"]) for c in spent["centros"]] == [("Pessoal", three, two, NET)]
+    assert spent["maiores"][0]["nome"] == "Folha de pagamento · novembro de 2026"
+    assert client.get("/api/gastos", params={**december, "tipo": "folha", "situacao": "pagos"}).json()["total"] == two
+    assert client.get("/api/gastos", params={**december, "tipo": "pix"}).json()["total"] == 0
+    sheet = load_workbook(io.BytesIO(client.get("/api/gastos/exportar", params=december).content))["Por centro de custo"]
+    assert [c.value for c in sheet[3]][3:6] == ["Dinheiro (R$)", "Folha (R$)", "Total (R$)"] and sheet["E4"].value == three
+
+    closing = client.get("/api/relatorios/fechamento", params={"mes": "2026-12"}).json()
+    totals = closing["totais"]
+    assert (totals["pago"], totals["em_aberto"], totals["folha"], totals["sem_comprovante"]) == (two, NET, 2, 0)
+    files = client.get("/api/relatorios/fechamento/arquivo", params={"mes": "2026-12", "formato": "zip"}).content
+    with zipfile.ZipFile(io.BytesIO(files)) as package:
+        assert sorted(package.namelist()) == ["fechamento-2026-12.pdf", "fechamento-2026-12.xlsx"]  # sem holerite nem comprovante da folha
+        paid_sheet = load_workbook(io.BytesIO(package.read("fechamento-2026-12.xlsx")))["Pagos"]
+        texts = " ".join(str(c.value) for row in paid_sheet.iter_rows() for c in row)
+        pages, _ = leitores.ler_pdf(package.read("fechamento-2026-12.pdf"))
+        texts += " ".join(s.texto for page in pages for s in page.segmentos)
+    assert "Folha de pagamento" in texts and "Em Funcionários" in texts
+    everything = f"{spent} {closing} {texts}".upper()
+    assert not any(p["name"].split()[0] in everything for p in (MARIA, JOAO, PEDRO))
+
+    month = relatorio_geral.montar(date(2026, 12, 1), lambda permission: permission == "gastos", TODAY)
+    assert month["contas"]["por_tipo"]["Folha"] == {"valor": two, "quantidade": 1}
+    assert month["contas"]["pago"] == two == month["historico"][-1]["folha"] and month["contas"]["vencimento"]["em_aberto"] == NET
+    book = load_workbook(io.BytesIO(relatorio_geral.gerar_xlsx(month)))
+    assert [c.value for c in book["Últimos 12 meses"][4]][:6] == ["Mês", "Boletos", "Pix", "Dinheiro", "Folha", "Total pago"]
+
+
+class Empty:
+    """Boletos, Pix e caixa sem nada: neste teste só a folha conta."""
+
+    def listar(self):
+        return []
+
+
+def test_centro_de_custo_renomeado_acompanha_o_cadastro_e_os_holerites(client, accounts):
+    _read_as_owner(client)
+    _save(client, [_line(f, pago=True, data="2026-12-04") for f in _read(client, everyone())])
+    center = next(c for c in client.get("/api/centros").json()["centros"] if c["nome"] == "Pessoal")
+    assert (center["folha"], center["total"]) == (3, round(3 * NET, 2))
+
+    accounts.alterar(next(u["id"] for u in accounts.listar() if u["login"] == "almir"), permissoes=["lancar"])
+    with TestClient(main.app, client=("192.168.0.50", 50000)) as phone:  # quem só lança vê a lista de centros, mas não a soma da folha
+        phone.post("/api/usuarios/entrar", json={"login": "almir", "senha": "almir-2026"})
+        center = next(c for c in phone.get("/api/centros").json()["centros"] if c["nome"] == "Pessoal")
+        assert (center["folha"], center["total"]) == (0, 0)
+
+    assert client.put("/api/centros", json={"nome_anterior": "Pessoal", "nome": "Equipe"}).status_code == 200
+    assert {e["centro_custo"] for e in client.get(URL).json()["funcionarios"]} == {"Equipe"}
+    assert {p["centro_custo"] for p in client.get(f"{URL}/holerites").json()["holerites"]} == {"Equipe"}
+    assert [c["nome"] for c in client.get("/api/centros").json()["centros"] if c["folha"]] == ["Equipe"]

@@ -194,6 +194,13 @@ def save(data: dict, user: str, id_: int | None = None, recalculate_since: date 
         return public(saved[0] if fields else current)
 
 
+def rename_center(old: str, new: str, user: str) -> None:
+    """O centro de custo mudou de nome em Gastos: o cadastro e os holerites acompanham."""
+    with lock:
+        write([change(sheet, r["id"], {"centro_custo": new}) for sheet in (SHEET, "holerites") for r in rows(sheet)
+               if (r.get("centro_custo") or "").lower() == old.lower() and r["centro_custo"] != new], user)
+
+
 def records_of(id_: int) -> dict[str, int]:
     return {sheet: sum(1 for r in rows(sheet) if r["funcionario_id"] == id_) for sheet in CHILDREN}
 
