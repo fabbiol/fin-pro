@@ -30,8 +30,7 @@ def rows(sheet: str) -> list[dict]:
 
 
 def get(id_: int | None, sheet: str) -> dict:
-    names = {"funcionarios": "Funcionário não encontrado.", "holerites": "Holerite não encontrado.",
-             "horas": "Lançamento de horas não encontrado.", "ferias": "Férias não encontradas."}
+    names = {"funcionarios": "Funcionário não encontrado.", "holerites": "Holerite não encontrado.", "ferias": "Férias não encontradas."}
     try:
         return ctx.funcionarios.obter(id_, sheet)
     except RegistroNaoEncontrado:
@@ -92,10 +91,14 @@ def period_name(period: str) -> str:
     return f"{start}/{month_name(period)}"
 
 
-def duration(minutes) -> str:
-    """90 vira "1h30"; 120 vira "2h"."""
-    hours, left = divmod(int(minutes or 0), 60)
-    return f"{hours}h{left:02d}" if left else f"{hours}h"
+def number(value: float, places: int = 4) -> str:
+    """2.5 vira "2,5" e 2.1875 vira "2,1875": as casas que tem, para a conta fechar na calculadora."""
+    return f"{value:.{places}f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
+def hours_text(minutes: float) -> str:
+    """As horas em número, como na planilha da empresa: 90 minutos são "1,5"."""
+    return number(minutes / 60, 2)
 
 
 def center(value=None) -> str:

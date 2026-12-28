@@ -4,7 +4,7 @@ import { icone } from "../../icons.js";
 import { brl, dataBR, esc } from "../../ui.js";
 import { remember, rowHtml } from "./payslips.js";
 import { missingHtml } from "./registry.js";
-import { API, count, loadPeople, PAGE, serviceDays, servicePayment, summaryItem } from "./state.js";
+import { API, count, hoursText, loadPeople, PAGE, serviceDays, servicePayment, summaryItem } from "./state.js";
 import * as vacations from "./vacations.js";
 
 let id = 0;
@@ -34,7 +34,7 @@ function paint(target) {
       <dl class="rh-dados">${facts.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>${missingHtml(p)}</section>
     <section class="resumo-lista rh-quatro">
       ${summaryItem("Salário", brl(p.salario))}
-      ${summaryItem("Diária", brl(p.diaria), p.diaria_fixa ? "combinada" : "salário ÷ 26 + 50%")}
+      ${summaryItem("Diária", brl(p.diaria), p.diaria_fixa ? "valor digitado" : "salário ÷ 26 + 50%")}
       ${summaryItem("Holerites", String(data.registros.holerites), pendingText())}
       ${left ? summaryItem("Dias de férias a tirar", "—", "acertados na rescisão") : summaryItem("Dias de férias a tirar", vacationBalance())}</section>
     <section class="card tabela-card"><div class="card-cabecalho rh-cabecalho"><h3>${icone("arquivo", 17)} Holerites</h3></div>
@@ -47,9 +47,9 @@ function paint(target) {
         <tbody>${data.servicos.map((s) => serviceHtml(p, s)).join("")}</tbody></table></div>` : `<div class="card-corpo sutil">Nenhuma hora lançada.</div>`}</section>`;
 }
 
-const serviceHtml = (p, s) => `<tr><td data-rotulo="Período"><a class="rh-nome" href="${PAGE}?aba=horas&mes=${s.mes}&pessoa=${p.id}" title="Abrir a folha deste período">${esc(s.nome)}</a></td>
-  <td data-rotulo="Horas">${s.horas}<div class="sutil rh-junto">em ${count(s.datas, "dia", "dias")}</div></td><td class="num" data-rotulo="Dias trabalhados">${serviceDays(s.diarias)}</td>
-  <td class="num" data-rotulo="Total">${s.total ? brl(s.total) : "—"}${s.sem_valor ? `<div class="sutil rh-falta">falta o salário</div>` : ""}</td><td data-rotulo="Pagamento">${servicePayment({ ...s.pagamento, competencia: s.mes })}</td>
+const serviceHtml = (p, s) => `<tr><td data-rotulo="Período"><a class="rh-nome" href="${PAGE}?aba=horas&mes=${s.mes}&pessoa=${p.id}" title="Abrir a planilha deste período">${esc(s.nome)}</a></td>
+  <td data-rotulo="Horas">${hoursText(s.minutos)}<div class="sutil rh-junto">em ${count(s.datas, "dia", "dias")}</div></td><td class="num" data-rotulo="Dias trabalhados">${serviceDays(s.diarias)}</td>
+  <td class="num" data-rotulo="Total">${s.total ? brl(s.total) : "—"}${s.sem_valor ? `<div class="sutil rh-falta">falta o valor da diária</div>` : ""}</td><td data-rotulo="Pagamento">${servicePayment({ ...s.pagamento, competencia: s.mes })}</td>
   <td class="col-acoes"><a class="btn btn-sm btn-fantasma" target="_blank" rel="noopener" href="${API}/horas/recibo?mes=${s.mes}&funcionario_id=${p.id}">${icone("arquivo", 14)} Recibo</a></td></tr>`;
 
 function vacationBalance() {

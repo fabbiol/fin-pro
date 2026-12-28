@@ -153,7 +153,7 @@ def _alerts(people: list[dict], today: date, closed: dict) -> list[dict]:
               f"Período de {closed['nome']}, fechado em {closed['fim']:%d/%m/%Y}: {_names(unpaid)}", f"horas&mes={closed['mes']}")
     no_value = sorted({h["funcionario"] for h in rows(overtime.SHEET) if not h["diaria"]})
     if no_value:
-        alert("aviso", "Prestação de Serviço sem valor", f"Falta o salário no cadastro: {_names(no_value)}", "cadastro")
+        alert("aviso", "Prestação de Serviço sem valor", f"Falta a diária ou o salário no cadastro: {_names(no_value)}", "cadastro")
     gaps = [p["nome"] for p in people if p["falta"]]
     if gaps:
         alert("info", f"{len(gaps)} cadastro{'s' if len(gaps) > 1 else ''} incompleto{'s' if len(gaps) > 1 else ''}", _names(gaps), "cadastro")

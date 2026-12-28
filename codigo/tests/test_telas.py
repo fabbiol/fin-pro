@@ -358,53 +358,53 @@ def test_funcionarios_le_a_folha_guarda_e_marca_o_pagamento(pagina, tmp_path_fac
 
 
 def test_funcionarios_prestacao_de_servico_e_ferias(pagina, sistema):
-    """As horas por dia e na folha da pessoa, até o Pix no centro de custo próprio; as férias mostram os prazos antes de marcar."""
+    """A planilha das horas e o resumo com a diária, até o Pix no centro de custo próprio; as férias mostram os prazos antes de marcar."""
     url, _ = sistema
     hoje = date.today()
-    dia, outro = hoje - timedelta(days=3), hoje - timedelta(days=2)
+    fecha = (hoje if hoje.day > 20 else hoje.replace(day=1) - timedelta(days=1)).replace(day=20)  # o fim do último período fechado
+    vespera = fecha - timedelta(days=1)
     pessoa = pagina.request.post(f"{url}/api/funcionarios", data={
         "nome": "Tereza Inventada Nunes", "cargo": "Motorista", "admissao": f"{hoje - timedelta(days=800)}", "salario": 2600,
     }).json()["id"]
-    _ir(pagina, "funcionarios?aba=horas&dia=hoje")
-    pagina.focus("#rh-data-horas")
-    pagina.evaluate("""(datas) => datas.forEach((valor) => {
-      const campo = document.getElementById("rh-data-horas");
-      campo.value = valor;
-      campo.dispatchEvent(new Event("change", { bubbles: true }));
-    })""", ["0002-01-05", outro.isoformat(), dia.isoformat()])  # o navegador avisa a cada tecla: só a última data vale
-    guardar = f"Guardar as horas de {dia:%d/%m/%Y}"
-    pagina.wait_for_function("(texto) => document.getElementById('rh-guardar-horas').textContent.includes(texto)", arg=guardar, timeout=20_000)
-    assert pagina.evaluate("document.activeElement.id") == "rh-data-horas"  # o campo não foi refeito: a pessoa continua nele
-    pagina.select_option("#rh-h0-person", str(pessoa))
-    pagina.locator("#rh-h0-hours").press_sequentially("1.30")  # como se anota no papel: o ponto leva para os minutos
-    assert (pagina.input_value("#rh-h0-hours"), pagina.input_value("#rh-h0-minutes")) == ("1", "30")
-    assert _texto(pagina, "#rh-h0-valor") == "R$ 28,13"  # 1h30 ÷ 8 × a diária de R$ 150,00 (2.600 ÷ 26 + 50%)
-    pagina.fill("#rh-h0-reason", "Almoço")
-    pagina.click("#rh-guardar-horas")
-    pagina.wait_for_selector("#rh-mes-horas [data-acao=abrir-folha]", timeout=20_000)
-    assert f"{dia:%d/%m/%Y}" in _texto(pagina, "#rh-mes-horas") and "Tereza Inventada Nunes" in _texto(pagina, "#rh-mes-horas")
-    assert "Motorista" in _texto(pagina, "#rh-mes-horas") and "em 1 dia" in _texto(pagina, "#rh-mes-horas")
+    linha, resumo = f".rh-grade tr[data-id='{pessoa}']", f"#rh-resumo tr:has(#rh-diaria-{pessoa})"
+    _ir(pagina, f"funcionarios?aba=horas&dia=hoje&pessoa={pessoa}")
+    assert pagina.evaluate("document.activeElement.id") == f"rh-{pessoa}|{hoje}"  # pronto para digitar as horas de hoje
 
-    pagina.locator("#rh-mes-horas [data-acao=abrir-folha]").first.click()
-    pagina.wait_for_selector("#rh-modo-folha.ativo", timeout=20_000)
-    assert "Tereza Inventada Nunes · Motorista" in _texto(pagina, "#rh-folha-de")
-    pagina.click("[data-acao=mais-uma-linha]")
-    pagina.fill("#rh-h1-date", dia.isoformat())
-    pagina.fill("#rh-h1-hours", "14:30")
-    assert _texto(pagina, "#rh-total-horas") == "16h ÷ 8 = 2 dias · 2 × R$ 150,00 = R$ 300,00"
-    pagina.click("#rh-guardar-horas")
-    pagina.wait_for_selector(".toast >> text=1 lançamento guardado", timeout=20_000)
+    _ir(pagina, f"funcionarios?aba=horas&mes={fecha:%Y-%m}")
+    assert "Tereza Inventada Nunes\nMotorista" in _texto(pagina, linha)
+    pagina.click(f"[id='rh-{pessoa}|{vespera}']")
+    pagina.keyboard.type("1.30")  # como se anota no papel: o ponto separa os minutos
+    pagina.keyboard.press("ArrowRight")
+    assert pagina.input_value(f"[id='rh-{pessoa}|{vespera}']") == "1,5"
+    pagina.keyboard.type("14:30")
+    assert (_texto(pagina, f"{linha} .soma"), _texto(pagina, f"{linha} .dias")) == ("16", "2")  # 16 horas ÷ 8 = 2 dias
+    assert (_texto(pagina, f"#rh-conta-{pessoa}"), _texto(pagina, f"#rh-total-{pessoa}")) == ("pelo salário", "R$ 300,00")  # 2.600 ÷ 26 + 50%
+    pagina.fill("[data-digitar=motivo-da-celula]", "Feriado")
+    pagina.click(f"[id='rh-{pessoa}|{vespera}']")
+    pagina.keyboard.type("1,5")
+    pagina.click(f"#rh-diaria-{pessoa}")  # da célula direto para o resumo: o clique não se perde
+    pagina.keyboard.type("163,37")
+    assert _texto(pagina, f"#rh-total-{pessoa}") == "R$ 326,74"
+    assert "3 mudanças para guardar" in _texto(pagina, "#rh-guardar")
+    pagina.click("[data-acao=guardar-planilha]")
+    pagina.wait_for_selector(".toast >> text=Planilha guardada", timeout=20_000)
+    pagina.wait_for_selector(f"{resumo} >> text=Falta pagar", timeout=20_000)
+    guardado = pagina.request.get(f"{url}/api/funcionarios/horas?mes={fecha:%Y-%m}").json()["lancamentos"]
+    assert [(h["data"], h["minutos"], h["diaria"], h["observacoes"]) for h in guardado] == [
+        (f"{vespera}", 90, 163.37, ""), (f"{fecha}", 870, 163.37, "Feriado")]
 
-    pagina.locator("[data-acao=pix-do-servico]").first.click()
+    pagina.click(f"{resumo} [data-acao=pix-do-servico]")
     janela = pagina.locator(".modal")
-    assert (janela.locator("[name=valor]").input_value(), janela.locator("[name=centro_custo]").input_value()) == ("300,00", "Prestação de Serviço")
+    assert (janela.locator("[name=valor]").input_value(), janela.locator("[name=centro_custo]").input_value()) == ("326,74", "Prestação de Serviço")
     janela.locator("[data-tipo=email]").click()
     janela.locator("[name=chave]").fill("tereza@exemplo.com")
     janela.locator("[type=submit]").click()
-    pagina.wait_for_selector("#rh-mes-horas >> text=Pix lançado", timeout=20_000)
+    pagina.wait_for_selector(f"{resumo} >> text=Pix lançado", timeout=20_000)
     assert pagina.locator("[data-acao=pix-do-servico]").count() == 0
     _ir(pagina, "gastos?aba=analise")
     assert "Prestação de Serviço" in _texto(pagina, "#view")
+    _ir(pagina, "funcionarios?aba=cadastro")
+    assert "R$ 163,37" in _texto(pagina, "#rh-cadastro")  # a diária digitada fica para os próximos períodos
 
     _ir(pagina, "funcionarios?aba=ferias")
     pergunta = f"form[data-enviar=informar-ferias][data-id='{pessoa}']"

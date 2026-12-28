@@ -98,10 +98,32 @@ export function duration(minutes) {
   return `${Math.floor(minutes / 60)}h${left ? String(left).padStart(2, "0") : ""}`;
 }
 
+/** As horas em número, como na planilha da empresa: 90 minutos são "1,5". */
+export const hoursText = (minutes) => (minutes / 60).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+/** O que aparece numa célula: "1,5" ou "10". O que não é uma parte redonda da hora fica em horas e minutos: "1h20". */
+export const cellText = (minutes) => (!minutes ? "" : minutes % 15 && minutes % 6 ? duration(minutes) : hoursText(minutes));
+
+/**
+ * Os minutos do que foi digitado numa célula. "1,5" é uma hora e meia, como na planilha; "1h30", "1:30" e "1.30", como na folha de
+ * papel, também: com duas casas, só 00, 25, 50 e de 60 em diante são partes da hora. Vazio = 0; NaN = não deu para entender.
+ */
+export function minutesIn(text) {
+  const clean = text.trim().toLowerCase().replace(/\s*(h|:|min)\s*/g, "$1");
+  if (!clean) return 0;
+  const clock = /^(\d{0,2})[:h]([0-5]\d)?(?:min)?$/.exec(clean);
+  if (clock) return clock[1] || clock[2] ? Number(clock[1]) * 60 + Number(clock[2] || 0) : NaN;
+  const decimal = /^(\d{0,2})(?:[.,](\d*))?$/.exec(clean);
+  if (!decimal?.[1] && !decimal?.[2]) return NaN;
+  const [, hours, part = ""] = decimal;
+  const inMinutes = /^[0-5]\d$/.test(part) && !["00", "25", "50"].includes(part);
+  return Number(hours) * 60 + (inMinutes ? Number(part) : Math.round(Number(`0.${part || 0}`) * 60));
+}
+
 // O período da Prestação de Serviço fecha todo dia 20 e tem o nome do mês em que fecha: 21/10 a 20/11 é "2026-11"
-export const CLOSING_DAY = 20;
-export const periodOf = (iso) => (Number(iso.slice(8)) > CLOSING_DAY ? shiftMonth(iso.slice(0, 7), 1) : iso.slice(0, 7));
+const CLOSING_DAY = 20;
+const periodOf = (iso) => (Number(iso.slice(8)) > CLOSING_DAY ? shiftMonth(iso.slice(0, 7), 1) : iso.slice(0, 7));
 export const currentPeriod = () => periodOf(hojeISO());
+export const periodStart = (period) => shiftDay(`${shiftMonth(period, -1)}-${CLOSING_DAY}`, 1);
 /** As horas em dias trabalhados (8 horas = 1), sem arredondar o que muda a conta: 2,5 ou 2,6875. */
 export const serviceDays = (value) => value.toLocaleString("pt-BR", { maximumFractionDigits: 4 });
 

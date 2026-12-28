@@ -1,9 +1,9 @@
 """Cadastro dos funcionários: dados, situação, valor da diária e o que ainda falta informar.
 
 * A situação (Ativo ou Saiu) vem da data de saída, então não tem como ficar errada.
-* A diária da Prestação de Serviço sai do salário (÷ 26, com 50% a mais) ou é a que foi combinada com a pessoa.
-* Mudou o salário ou a diária? As horas já lançadas continuam com a diária de quando foram lançadas, a menos que a
-  pessoa peça para recalcular a partir de um dia.
+* A diária da Prestação de Serviço é a digitada (aqui ou no resumo do período) ou, sem ela, a do salário (÷ 26, com 50% a mais).
+* Mudou o salário ou a diária? As horas já lançadas continuam com a diária que tinham, a menos que a pessoa peça para
+  recalcular a partir de um período.
 * Quem tem holerite, horas ou férias guardados não é excluído: informa-se a data de saída.
 """
 
@@ -44,7 +44,7 @@ def worked_in(employee: dict, first: date, last: date) -> bool:
 
 
 def daily_of(employee: dict) -> float | None:
-    """A diária da pessoa na Prestação de Serviço: a combinada ou a do salário. ``None`` = falta o salário no cadastro."""
+    """A diária da pessoa na Prestação de Serviço: a digitada ou a do salário. ``None`` = não há nenhum dos dois no cadastro."""
     return employee.get("diaria_fixa") or (rules.daily_rate(employee["salario"]) if employee.get("salario") else None)
 
 

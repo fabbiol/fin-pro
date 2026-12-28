@@ -3,7 +3,7 @@
 import io
 import time
 import zipfile
-from datetime import date, timedelta
+from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
@@ -189,7 +189,8 @@ def test_holerite_completa_so_o_que_falta_no_cadastro(client):
     after = client.get(f"{URL}/{maria['id']}").json()["funcionario"]
     assert (after["cpf"], after["cargo"], after["salario"], after["empregador"]) == (MARIA["cpf"], "Secretária", 2000, COMPANY)
     # só com o pedido da pessoa o salário muda; e a diária é refeita do período que fecha no mês do holerite em diante
-    _hours(client, (maria["id"], "2026-10-20", 480), (maria["id"], "2026-10-21", 480))
+    _sheet(client, "2026-10", (maria["id"], "2026-10-20", 480))
+    _sheet(client, "2026-11", (maria["id"], "2026-10-21", 480))
     again = _read(client, pdf([two_copies(MARIA)]))[0]
     assert _save(client, [_line(again, substitui=again["repetido"]["id"], atualizar_salario=True)]).status_code == 201
     assert client.get(f"{URL}/{maria['id']}").json()["funcionario"]["salario"] == 2310
@@ -261,10 +262,12 @@ def test_pagar_corrigir_e_comprovante(client):
 # --------------------------------------------------------------------------- Prestação de Serviço
 
 
-def _hours(client, *lines, **extra):
-    """Lança as horas. Cada linha: ``(funcionário, dia, minutos, motivo)``."""
-    fields = ("funcionario_id", "data", "minutos", "observacoes")
-    return client.post(f"{URL}/horas", json={"linhas": [dict(zip(fields, line, strict=False)) for line in lines], **extra})
+def _sheet(client, month: str, *cells, dailies=()):
+    """Guarda a planilha de um período. Cada célula: ``(funcionário, dia, minutos, antes, motivo)``; ``antes`` começa em 0, vazia."""
+    fields = ("funcionario_id", "data", "minutos", "antes", "observacoes")
+    return client.post(f"{URL}/horas", json={
+        "mes": month, "celulas": [{"antes": 0, **dict(zip(fields, cell, strict=False))} for cell in cells],
+        "diarias": [{"funcionario_id": id_, "diaria": value} for id_, value in dailies]})
 
 
 def _services(client, month: str) -> dict:
@@ -275,105 +278,128 @@ def _person(client, month: str, name: str) -> dict:
     return next(p for p in _services(client, month)["pessoas"] if p["funcionario"] == name)
 
 
-def test_as_horas_viram_diarias_no_periodo_que_fecha_no_dia_20(client):
+def test_a_soma_das_horas_dividida_por_8_vezes_a_diaria(client):
     maria, joao = _employee(client, salario=2600), _employee(client, nome=JOAO["name"], cpf=JOAO["cpf"], salario=2000, diaria_fixa=100)
-    assert (maria["diaria"], joao["diaria"]) == (150, 100)  # a combinada vale no lugar da conta
-    saved = _hours(client, (maria["id"], "2026-11-21", 240, "Sábado"), (maria["id"], "2026-12-20", 480, "Domingo"),
-                   (joao["id"], "2026-12-10", 90, "Almoço"), (maria["id"], "2026-12-21", 60, "Almoço"))
-    assert saved.json() == {"gravados": 4, "excluidos": 0}
+    assert (maria["diaria"], joao["diaria"]) == (150, 100)  # a digitada vale no lugar da conta do salário
+    assert _sheet(client, "2026-12", (maria["id"], "2026-11-21", 210), (maria["id"], "2026-12-20", 660, 0, "Domingo"),
+                  (maria["id"], "2026-12-10", 90, 0, "Almoço"), (joao["id"], "2026-12-10", 90)).status_code == 204
+    assert _sheet(client, "2027-01", (maria["id"], "2026-12-21", 60)).status_code == 204
 
     period = _services(client, "2026-12")
     assert (period["nome"], period["inicio"], period["fim"], period["fechado"]) == ("novembro/dezembro de 2026", "2026-11-21", "2026-12-20", True)
-    assert [(p["funcionario"], p["horas"], p["datas"], p["diarias"], p["total"]) for p in period["pessoas"]] == [
-        (JOAO["name"], "1h30", 1, 0.1875, 18.75), (MARIA["name"], "12h", 2, 1.5, 225)]  # domingo vale a mesma diária
+    # 3,5 + 1,5 + 11 = 16 horas = 2 dias; domingo vale a mesma diária
+    assert [(p["funcionario"], p["minutos"] / 60, p["datas"], p["diarias"], p["diaria"], p["total"]) for p in period["pessoas"]] == [
+        (JOAO["name"], 1.5, 1, 0.1875, 100, 18.75), (MARIA["name"], 16, 3, 2, 150, 300)]
     total = period["total"]
-    assert (total["horas"], total["diarias"], total["total"], total["falta"], total["sem_pagamento"]) == ("13h30", 1.6875, 243.75, 243.75, 2)
-    assert [(h["data"], h["horas"], h["observacoes"]) for h in period["lancamentos"]] == [
-        ("2026-12-20", "8h", "Domingo"), ("2026-12-10", "1h30", "Almoço"), ("2026-11-21", "4h", "Sábado")]
+    assert (total["minutos"] / 60, total["diarias"], total["total"], total["falta"], total["sem_pagamento"]) == (17.5, 2.1875, 318.75, 318.75, 2)
+    assert [(h["funcionario_id"], h["data"], h["minutos"], h["observacoes"]) for h in period["lancamentos"]] == [
+        (maria["id"], "2026-11-21", 210, ""), (maria["id"], "2026-12-10", 90, "Almoço"), (joao["id"], "2026-12-10", 90, ""),
+        (maria["id"], "2026-12-20", 660, "Domingo")]
 
     now = client.get(f"{URL}/horas").json()  # sem dizer o período, vale o de hoje
     assert (now["mes"], now["nome"], now["fechado"]) == ("2027-01", "dezembro de 2026/janeiro de 2027", False)
-    assert now["feriados"] == {"2026-12-25": "Natal", "2027-01-01": "Ano-Novo"} and now["total"]["horas"] == "1h"
+    assert now["feriados"] == {"2026-12-25": "Natal", "2027-01-01": "Ano-Novo"} and now["total"]["minutos"] == 60
     assert now["pessoas"][0]["pagamento"]["situacao"] == "aberto"
 
 
-def test_se_uma_linha_das_horas_tem_problema_nada_e_guardado(client):
+def test_se_uma_celula_tem_problema_nada_e_guardado(client):
     maria = _employee(client, admissao="2026-12-01", desligamento="2026-12-22")
     good = (maria["id"], "2026-12-10", 60)
-    for line, code in (((maria["id"], "2026-12-29", 60), "data_futura"), ((maria["id"], "2026-11-30", 60), "fora_da_empresa"),
-                       ((maria["id"], "2026-12-23", 60), "fora_da_empresa"), ((maria["id"], "2026-12-11", 0), "horas_invalidas"),
-                       ((maria["id"], "2026-12-11", 1441), "horas_invalidas"), ((maria["id"], None, 60), "sem_data"),
-                       ((999, "2026-12-11", 60), "sem_funcionario")):
-        detail = _error(_hours(client, good, line), 422, "conferir_linhas")
-        assert [(p["indice"], p["codigo"]) for p in detail["linhas"]] == [(1, code)]
-    too_much = _error(_hours(client, (maria["id"], "2026-12-10", 900), (maria["id"], "2026-12-10", 600)), 422, "conferir_linhas")
-    assert {p["codigo"] for p in too_much["linhas"]} == {"horas_demais"}
+    for month, day, minutes, code in (("2027-01", "2026-12-29", 60, "data_futura"), ("2026-12", "2026-11-30", 60, "fora_da_empresa"),
+                                      ("2027-01", "2026-12-23", 60, "fora_da_empresa"), ("2026-12", "2026-12-11", 1441, "horas_invalidas"),
+                                      ("2026-12", "2026-12-11", -30, "horas_invalidas"), ("2026-12", "2026-12-21", 60, "fora_do_periodo")):
+        detail = _error(_sheet(client, month, (maria["id"], day, minutes)), 422, "conferir_celulas")
+        assert [(p["indice"], p["codigo"]) for p in detail["celulas"]] == [(0, code)]
+    detail = _error(_sheet(client, "2026-12", good, (999, "2026-12-11", 60)), 422, "conferir_celulas")
+    assert [(p["indice"], p["codigo"]) for p in detail["celulas"]] == [(1, "sem_funcionario")]
+    _error(_sheet(client, "2026-12", good, dailies=[(maria["id"], 0)]), 422, "diaria_fixa_invalido")
+    _error(_sheet(client, "2026-13", good), 422, "mes_invalido")
     assert _services(client, "2026-12")["lancamentos"] == []
-    assert client.post(f"{URL}/horas", json={"linhas": []}).status_code == 200  # nada na tela: nada para guardar
 
 
-def test_corrigir_repetir_e_excluir_horas(client):
+def test_corrigir_uma_celula_guarda_o_motivo_e_nao_passa_por_cima_de_outra_pessoa(client):
     maria = _employee(client)
-    line = (maria["id"], "2026-12-10", 60, "Almoço")
-    _hours(client, line)
-    _error(_hours(client, line), 409, "horas_repetidas")
-    _error(_hours(client, line[:3]), 409, "horas_repetidas")  # sem o motivo também pode ser engano
-    assert _hours(client, (*line[:3], "Depois do expediente")).status_code == 200  # com outro motivo é outro serviço
-    assert _hours(client, line, confirmado=True).json()["gravados"] == 1
+    _sheet(client, "2026-12", (maria["id"], "2026-12-10", 60, 0, "Almoço"), (maria["id"], "2026-12-11", 60))
+    assert _sheet(client, "2026-12", (maria["id"], "2026-12-10", 90, 60), (maria["id"], "2026-12-11", 0, 60)).status_code == 204
+    cells = [(h["data"], h["minutos"], h["observacoes"]) for h in _services(client, "2026-12")["lancamentos"]]
+    assert cells == [("2026-12-10", 90, "Almoço")]  # a que ficou vazia saiu
 
-    first, second, third = sorted(_services(client, "2026-12")["lancamentos"], key=lambda h: h["id"])
-    fields = {"funcionario_id": maria["id"], "data": "2026-12-11", "minutos": 90, "observacoes": "carga atrasada"}
-    changed = client.post(f"{URL}/horas", json={"linhas": [{"id": first["id"], **fields}], "excluir": [second["id"]]})
-    assert changed.json() == {"gravados": 1, "excluidos": 1}
-    left = _services(client, "2026-12")["lancamentos"]
-    assert [(h["id"], h["data"], h["horas"], h["observacoes"]) for h in left] == [
-        (first["id"], "2026-12-11", "1h30", "carga atrasada"), (third["id"], "2026-12-10", "1h", "Almoço")]
-    # outra pessoa já tinha excluído: nada muda, para ninguém gravar por cima do que não viu
-    _error(client.post(f"{URL}/horas", json={"excluir": [second["id"]]}), 409, "mudou")
-    _error(client.post(f"{URL}/horas", json={"linhas": [{"id": second["id"], **fields}]}), 409, "mudou")
-    assert client.delete(f"{URL}/horas/{first['id']}").status_code == 204
+    # a tela de outra pessoa ainda mostrava 1 hora no dia 10 e nada no dia 11: a mudança dela não apaga a que já foi feita
+    detail = _error(_sheet(client, "2026-12", (maria["id"], "2026-12-11", 120), (maria["id"], "2026-12-10", 120, 60)), 409, "mudou")
+    assert [(c["indice"], c["mensagem"]) for c in detail["celulas"]] == [(1, "Outra pessoa mudou este dia para 1,5. Confira e guarde de novo.")]
     assert len(_services(client, "2026-12")["lancamentos"]) == 1
+    _sheet(client, "2026-12", (maria["id"], "2026-12-10", 90, 90, "Carga atrasada"))
+    assert _services(client, "2026-12")["lancamentos"][0]["observacoes"] == "Carga atrasada"
 
 
-def test_trocar_as_horas_de_duas_linhas_nao_e_repeticao(client):
-    maria = _employee(client)
-    _hours(client, (maria["id"], "2026-12-10", 60), (maria["id"], "2026-12-10", 120))
-    lines = [{"id": h["id"], "funcionario_id": maria["id"], "data": "2026-12-10", "minutos": 180 - h["minutos"]}
-             for h in _services(client, "2026-12")["lancamentos"]]
-    assert client.post(f"{URL}/horas", json={"linhas": lines}).json()["gravados"] == 2
-    twins = [{**line, "minutos": 90} for line in lines]
-    detail = _error(client.post(f"{URL}/horas", json={"linhas": twins}), 409, "horas_repetidas")
-    assert [p["indice"] for p in detail["linhas"]] == [0, 1]
-    assert client.post(f"{URL}/horas", json={"linhas": twins, "confirmado": True}).json()["gravados"] == 2
-    # já confirmadas: mandar as duas de novo, sem mudar nada, não pergunta outra vez
-    assert client.post(f"{URL}/horas", json={"linhas": twins}).json()["gravados"] == 0
-
-
-def test_um_aumento_so_muda_a_diaria_do_dia_que_a_pessoa_pedir(client):
+def test_o_dia_lancado_em_partes_vira_uma_celula_so(client):
     maria = _employee(client, salario=2600)
-    _hours(client, (maria["id"], "2026-12-01", 480), (maria["id"], "2026-12-05", 240))
+    entry = {"funcionario": MARIA["name"], "funcionario_id": maria["id"], "data": date(2026, 12, 10), "diaria": 150.0}
+    with base.lock:  # era possível até a versão anterior: o almoço e o fim do dia em dois lançamentos
+        base.write([base.add("horas", {**entry, "minutos": 60, "observacoes": "Almoço"}),
+                    base.add("horas", {**entry, "minutos": 120, "observacoes": "Carga atrasada"})], "teste")
+    [cell] = _services(client, "2026-12")["lancamentos"]
+    assert (cell["minutos"], cell["observacoes"]) == (180, "Almoço, Carga atrasada")
+    _sheet(client, "2026-12", (maria["id"], "2026-12-10", 240, 180))
+    [stored] = [h for h in base.rows("horas")]
+    assert (stored["minutos"], stored["observacoes"], stored["diaria"]) == (240, "Almoço, Carga atrasada", 150)
+
+
+def test_a_diaria_digitada_vale_daquele_periodo_em_diante_menos_no_que_ja_foi_pago(client, monkeypatch):
+    maria = _employee(client, salario=2600)
+    for month, day in (("2026-10", "2026-10-10"), ("2026-11", "2026-11-10"), ("2026-12", "2026-12-10"), ("2027-01", "2026-12-22")):
+        _sheet(client, month, (maria["id"], day, 480))
+    _paid_with(monkeypatch, {"recebedor": MARIA["name"], "valor": 150, "data_pagamento": "2026-12-22", "descricao": "diária",
+                             "centro_custo": OVERTIME})
+    _sheet(client, "2026-11", (maria["id"], "2026-11-11", 240), dailies=[(maria["id"], 163.37)])  # as horas novas também
+    values = {month: (person := _person(client, month, MARIA["name"]))["diaria"] and (person["diaria"], person["total"])
+              for month in ("2026-10", "2026-11", "2026-12", "2027-01")}
+    assert values == {"2026-10": (150, 150), "2026-11": (163.37, 245.06), "2026-12": (150, 150), "2027-01": (163.37, 163.37)}
+    assert client.get(f"{URL}/{maria['id']}").json()["funcionario"]["diaria_fixa"] == 163.37  # e as dos próximos períodos
+
+    # corrigir o que é antigo não desfaz a diária nova; no período atual, a digitada é sempre a de agora em diante
+    _sheet(client, "2026-10", dailies=[(maria["id"], 155)])
+    assert _person(client, "2026-10", MARIA["name"])["total"] == 155 and _person(client, "2027-01", MARIA["name"])["diaria"] == 163.37
+    _sheet(client, "2027-01", dailies=[(maria["id"], 170)])
+    assert client.get(f"{URL}/{maria['id']}").json()["funcionario"]["diaria"] == 170
+
+
+def test_um_aumento_no_cadastro_nao_mistura_duas_diarias_no_mesmo_periodo(client):
+    maria = _employee(client, salario=2600)
+    _sheet(client, "2026-12", (maria["id"], "2026-12-01", 480))
     client.patch(f"{URL}/{maria['id']}", json={"salario": 3120})
-    _hours(client, (maria["id"], "2026-12-08", 480))
+    _sheet(client, "2026-12", (maria["id"], "2026-12-08", 480))
+    _sheet(client, "2027-01", (maria["id"], "2026-12-28", 480))
+    assert [_person(client, month, MARIA["name"])["diaria"] for month in ("2026-12", "2027-01")] == [150, 180]
+    client.patch(f"{URL}/{maria['id']}", json={"recalcular_desde": "2026-12-05"})  # no meio do período, por quem usa a API
     person = _person(client, "2026-12", MARIA["name"])
-    assert [(part["diaria"], part["diarias"], part["valor"]) for part in person["partes"]] == [(150, 1.5, 225), (180, 1, 180)]
-    assert (person["diarias"], person["total"]) == (2.5, 405)
-    # corrigir as horas não troca a diária do dia em que foram feitas
-    first = _services(client, "2026-12")["lancamentos"][-1]
-    client.post(f"{URL}/horas", json={"linhas": [{"id": first["id"], "funcionario_id": maria["id"], "data": "2026-12-01", "minutos": 60}]})
-    assert _services(client, "2026-12")["lancamentos"][-1]["diaria"] == 150
-    client.patch(f"{URL}/{maria['id']}", json={"recalcular_desde": "2026-12-05"})
-    assert [h["diaria"] for h in _services(client, "2026-12")["lancamentos"]] == [180, 180, 150]
+    assert [(part["diaria"], part["diarias"], part["valor"]) for part in person["partes"]] == [(150, 1, 150), (180, 1, 180)]
+    assert (person["diaria"], person["total"]) == (180, 330)
+    _sheet(client, "2026-12", dailies=[(maria["id"], 200)])  # a digitada no resumo junta tudo numa só
+    assert [part["valor"] for part in _person(client, "2026-12", MARIA["name"])["partes"]] == [400]
 
 
 def test_horas_sem_salario_ganham_a_diaria_quando_o_cadastro_e_completado(client):
     maria = _employee(client, salario=None)
     assert "salario" in client.get(f"{URL}/{maria['id']}").json()["funcionario"]["falta"]
-    _hours(client, (maria["id"], "2026-12-10", 240))
+    _sheet(client, "2026-12", (maria["id"], "2026-12-10", 240))
     person = _person(client, "2026-12", MARIA["name"])
-    assert (person["sem_valor"], person["total"], person["partes"][0]["diaria"]) == (True, 0, None)
+    assert (person["sem_valor"], person["total"], person["diaria"]) == (True, 0, None)
     assert "Prestação de Serviço sem valor" in " ".join(a["titulo"] for a in client.get(f"{URL}/resumo").json()["avisos"])
     client.patch(f"{URL}/{maria['id']}", json={"salario": 2600})
     assert _person(client, "2026-12", MARIA["name"])["total"] == 75
+
+
+def test_quem_aparece_na_planilha(client):
+    maria, joao, pedro = (_employee(client, nome=p["name"], cpf=p["cpf"]) for p in (MARIA, JOAO, PEDRO))
+    gone = _employee(client, nome="Antiga Exemplo", cpf="", desligamento="2025-01-31")
+    assert _services(client, "2026-11")["equipe"] == [joao["id"], maria["id"], pedro["id"]]  # ninguém tem horas: todos, menos quem já saiu
+    _sheet(client, "2026-11", (pedro["id"], "2026-11-10", 60))
+    _sheet(client, "2026-12", (maria["id"], "2026-12-10", 60))
+    assert [_services(client, month)["equipe"] for month in ("2026-11", "2026-12", "2027-01")] == [
+        [pedro["id"]], [maria["id"], pedro["id"]], [maria["id"]]]  # as do período e as do anterior
+    client.patch(f"{URL}/{pedro['id']}", json={"desligamento": "2026-11-20"})
+    assert _services(client, "2026-12")["equipe"] == [maria["id"]] and gone["id"] not in _services(client, "2025-03")["equipe"]
 
 
 class Entries:
@@ -395,7 +421,7 @@ def _paid_with(monkeypatch, *pix, cash=()):
 def team(client):
     """Três pessoas com R$ 300,00 a receber do período que fechou em 20/12/2026 (16h com a diária de R$ 150,00)."""
     people = [_employee(client, nome=p["name"], cpf=p["cpf"], salario=2600) for p in (MARIA, JOAO, PEDRO)]
-    assert _hours(client, *((p["id"], day, 480, "Sábado") for p in people for day in ("2026-12-05", "2026-12-12"))).status_code == 200
+    assert _sheet(client, "2026-12", *((p["id"], day, 480) for p in people for day in ("2026-12-05", "2026-12-12"))).status_code == 204
     return people
 
 
@@ -438,7 +464,7 @@ def test_cada_pix_paga_uma_pessoa_e_dois_pix_podem_somar(client, monkeypatch):
     one, other = "José Exemplo da Silva", "José Modelo da Silva"
     for name in (one, other):
         person = _employee(client, nome=name, cpf="", salario=2600)
-        _hours(client, (person["id"], "2026-12-05", 480))
+        _sheet(client, "2026-12", (person["id"], "2026-12-05", 480))
     day = {"data_pagamento": date(2026, 12, 23), "centro_custo": OVERTIME}
     _paid_with(monkeypatch, {"recebedor": "José", "valor": 150, **day})  # serve para os dois: vale para um só
     assert sorted(p["pagamento"]["situacao"] for p in _services(client, "2026-12")["pessoas"]) == ["falta", "pago"]
@@ -487,7 +513,7 @@ def test_o_centro_de_custo_da_prestacao_de_servico_e_separado_do_salario(client,
     period = _services(client, "2026-12")
     assert period["centro_custo"] == "Diárias" and {h["centro_custo"] for h in period["lancamentos"]} == {"Diárias"}
     assert client.get(f"{URL}/holerites").json()["holerites"][0]["centro_custo"] == "Diárias"
-    _hours(client, (team[0]["id"], "2026-12-28", 60))  # não cria de novo o centro com o nome antigo
+    _sheet(client, "2027-01", (team[0]["id"], "2026-12-28", 60))  # não cria de novo o centro com o nome antigo
     assert OVERTIME not in [c["nome"] for c in client.get("/api/centros").json()["centros"]]
 
 
@@ -547,7 +573,7 @@ def test_ferias_periodos_prazos_e_marcacao(client):
 
 def test_decimo_terceiro_do_ano(client):
     maria, joao = _employee(client, salario=2400), _employee(client, nome=JOAO["name"], cpf=JOAO["cpf"], admissao="2026-07-01", salario=1200)
-    _hours(client, (maria["id"], "2026-12-10", 60))  # a estimativa do 13º usa só o salário
+    _sheet(client, "2026-12", (maria["id"], "2026-12-10", 60))  # a estimativa do 13º usa só o salário
     found = _read(client, pdf([two_copies(MARIA, title="Recibo de 13º Salário - 1ª Parcela", month="Novembro/2026",
                                           items=[("0200", "13 SALARIO 1 PARCELA", "12/12", 1200.0, None)])]))[0]
     assert (found["tipo"], found["parcela"]) == ("13º salário", "1ª parcela")
@@ -587,12 +613,12 @@ def test_cadastro_confere_os_dados(client):
 
 def test_quem_tem_registros_nao_e_excluido_e_o_nome_novo_vai_para_todos(client):
     maria = _employee(client)
-    _hours(client, (maria["id"], "2026-12-10", 60))
+    _sheet(client, "2026-12", (maria["id"], "2026-12-10", 60))
     _error(client.delete(f"{URL}/{maria['id']}"), 409, "tem_registros")
     client.patch(f"{URL}/{maria['id']}", json={"nome": "Maria Exemplo Souza"})
     card = client.get(f"{URL}/{maria['id']}").json()
     assert card["registros"] == {"holerites": 0, "horas": 1, "ferias": 0}
-    assert [(s["mes"], s["nome"], s["horas"]) for s in card["servicos"]] == [("2026-12", "novembro/dezembro de 2026", "1h")]
+    assert [(s["mes"], s["nome"], s["minutos"]) for s in card["servicos"]] == [("2026-12", "novembro/dezembro de 2026", 60)]
     assert _services(client, "2026-12")["pessoas"][0]["funcionario"] == "Maria Exemplo Souza"
     left = client.patch(f"{URL}/{maria['id']}", json={"desligamento": "2026-12-20"}).json()
     assert left["situacao"] == "Saiu" and left["falta"] == []
@@ -623,7 +649,7 @@ def test_resumo_mostra_numeros_e_o_que_precisa_de_atencao(client):
 def test_planilhas_para_o_contador(client):
     _save(client, [_line(f) for f in _read(client, everyone())])
     maria = next(e for e in client.get(URL).json()["funcionarios"] if e["nome"] == MARIA["name"])
-    _hours(client, (maria["id"], "2026-11-10", 90, "Almoço"), (maria["id"], "2026-11-14", 240, "Sábado"))
+    _sheet(client, "2026-11", (maria["id"], "2026-11-10", 90, 0, "Almoço"), (maria["id"], "2026-11-14", 240))
     answer = client.get(f"{URL}/holerites/exportar", params={"mes": "2026-11", "funcionario_id": maria["id"]})
     rows = list(load_workbook(io.BytesIO(answer.content)).active.iter_rows(values_only=True))
     assert "novembro de 2026" in rows[1][0] and MARIA["name"] in rows[1][0]
@@ -632,15 +658,17 @@ def test_planilhas_para_o_contador(client):
     book = load_workbook(io.BytesIO(client.get(f"{URL}/horas/exportar", params={"mes": "2026-11"}).content))
     summary = list(book["Resumo"].iter_rows(values_only=True))
     assert summary[0][0] == "RESUMO PRESTAÇÃO DE SERVIÇO / OUTUBRO/NOVEMBRO DE 2026"
-    assert summary[3] == ("Nº", "Nome", "Função", "Horas", "Dias trabalhados", "Valor da diária", "Total", "Pagamento")
-    assert summary[4] == (1, MARIA["name"], MARIA["role"], timedelta(hours=5, minutes=30), 0.6875, 133.27, 91.62, "Falta pagar")
-    assert summary[5][3:7] == (timedelta(hours=5, minutes=30), 0.6875, None, 91.62)
-    daily = list(book["Dia a dia"].iter_rows(values_only=True))
-    assert [(r[1], r[2], r[5]) for r in daily[4:6]] == [("Terça-feira", MARIA["name"], "Almoço"), ("Sábado", MARIA["name"], "Sábado")]
+    assert summary[3] == ("Nº", "Nome", "Dias trabalhados", "Valor da diária", "Total", "Função", "Pagamento")
+    assert summary[4] == (1, MARIA["name"], 0.6875, 133.27, 91.62, MARIA["role"], "Falta pagar")
+    assert summary[5][2:5] == (0.6875, None, 91.62)
+    grid = list(book["Horas"].iter_rows(values_only=True))  # só os dias em que alguém trabalhou, como na planilha da empresa
+    assert grid[3:6] == [("Nome", "10/nov", "14/nov", "Soma total", "Conversão para dias"), (MARIA["name"], 1.5, 4, 5.5, 0.6875),
+                         ("Total", None, None, 5.5, 0.6875)]
 
     receipt = client.get(f"{URL}/horas/recibo", params={"mes": "2026-11", "funcionario_id": maria["id"]})
     text = " ".join(s.texto for s in leitores.ler_pdf(receipt.content)[0][0].segmentos)
     assert MARIA["name"] in text and "0,6875" in text and "R$ 91,62" in text and COMPANY in text
+    assert "1,5 (1h30)" in text and "5,5 (5h30)" in text and "Almoço" in text
     _error(client.get(f"{URL}/horas/recibo", params={"mes": "2026-10"}), 404, "sem_horas")
 
 
