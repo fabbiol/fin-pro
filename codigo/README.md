@@ -199,6 +199,17 @@ combustível). A compra da semana serve para S10 e comum; o painel mostra quanto
 - Os dados ficam em `dados\diesel.db` e na planilha `dados\diesel.xlsx` (abas Máquinas, Compras e Abastecimentos), com
   histórico e backup. Canhotos e comprovantes aparecem na busca de **Comprovantes**. Permissão: **Diesel**.
 
+## Funcionários (holerites, férias, 13º e horas extras)
+
+Menu **Funcionários**. Envie o PDF da contabilidade (com todo mundo junto, um por pessoa ou foto): o sistema separa o
+holerite de cada um, mostra para conferir e guarda. As **horas extras** são lançadas por dia, com o adicional que o
+financeiro escolher, e as **férias** e o **13º** aparecem com os prazos da lei.
+
+- O total dos holerites entra em **Gastos** e no **Fechamento do mês**, somado e sem o nome de ninguém.
+- Os dados ficam em `dados\funcionarios.db` (planilha `funcionarios.xlsx`) e os holerites em `dados\holerites`.
+- Permissão: **Funcionários**. No começo, só o administrador vê. Detalhes na seção 24 da
+  [documentação](DOCUMENTACAO_FIN_PRO.md#24-funcionários-holerites-férias-13º-e-horas-extras).
+
 ## Comprovantes (buscar e baixar)
 
 No menu **Comprovantes** ficam os arquivos de todas as partes do sistema num lugar só: comprovantes de **boletos** e
@@ -306,8 +317,9 @@ ligar, se passou da hora), o sistema copia **tudo** para a pasta `Leitor de Bole
 
 | Pasta / arquivo | O que guarda |
 |---|---|
-| `planilha\` | os três bancos de dados (boletos, empresas, diesel) e as planilhas — uma cópia por dia (30 dias, ajustável) |
+| `planilha\` | os bancos de dados (boletos, empresas, diesel, transferências, funcionários) e as planilhas — uma cópia por dia (30 dias, ajustável) |
 | `arquivos\` | PDFs, fotos, comprovantes, cupons e canhotos (só o que é novo ou mudou) |
+| `holerites\` | holerites e comprovantes de pagamento dos funcionários (só o que é novo ou mudou) |
 | `configuracoes\` | todas as configurações (lembretes, usuários, bots, preços, modelos) e o `.env` |
 | `codigo\` | o **código-fonte** do sistema, espelhado |
 | `versoes\` | o **histórico de versões** inteiro (`finpro.bundle`) e a versão em uso (`VERSAO.txt`) |
@@ -322,7 +334,7 @@ ligar, se passou da hora), o sistema copia **tudo** para a pasta `Leitor de Bole
 - **Restaurar em outro computador**: instale o Python, abra a pasta do backup e dê dois cliques em `RESTAURAR.bat`
   (ou `python restaurar_backup.py <backup ou pacote.zip> <pasta de destino>`). Volta o sistema inteiro: programa, dados,
   comprovantes, configurações e versões. Se o destino já tiver dados, ele para em vez de sobrescrever.
-- A pasta do backup guarda os tokens dos bots e as senhas de e-mail: mantenha-a num lugar de confiança.
+- A pasta do backup guarda os tokens dos bots, as senhas de e-mail e os salários: mantenha-a num lugar de confiança.
 
 O menu lateral mostra **Backup em dia**, **Backup atrasado** (mais de 2 dias) ou **Backup desligado**. A cópia diária
 interna em `dados\backups` continua existindo.
