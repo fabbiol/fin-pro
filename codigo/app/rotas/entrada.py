@@ -58,6 +58,19 @@ def descartar_itens(entrada: DescartarEntrada):
     return {"descartados": sum(1 for id_ in entrada.ids if caixa.descartar(id_)), "pendentes": caixa.contagem()}
 
 
+@router.post("/api/entrada/{id_}/holerite")
+def mandar_para_funcionarios(id_: str):
+    """O arquivo é um holerite que o leitor não reconheceu: sai daqui, onde todos veem, e vai para a aba Funcionários."""
+    caixa = _caixa()
+    item = caixa.obter(id_)
+    caminho = ctx.arquivos.caminho_original(item["arquivo_id"] or "") if item and item["estado"] in ("pendente", "erro") else None
+    if caminho is None:
+        raise erro(404, "nao_encontrado", "Este arquivo não está mais na caixa de entrada.")
+    caixa.virar_holerite(id_, ctx.holerites.salvar(caminho.read_bytes(), item["nome_arquivo"])["id"])
+    ctx.arquivos.remover(item["arquivo_id"])
+    return {"pendentes": caixa.contagem()}
+
+
 @router.put("/api/entrada/config", dependencies=SOMENTE_ADMIN)
 def configurar_entrada(entrada: ConfigEntrada):
     try:

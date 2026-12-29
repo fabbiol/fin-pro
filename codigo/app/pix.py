@@ -241,22 +241,22 @@ def ler_pix_de_arquivo(dados: bytes, max_paginas: int = 10) -> list[dict]:
     """Procura QR codes Pix (e textos "Copia e Cola") numa imagem ou PDF."""
     from .boleto.leitores import DocumentoPDF, abrir_imagem, eh_pdf
 
-    candidatos: list[str] = []
+    candidatos: list[tuple[int, str]] = []  # (página, texto)
     if eh_pdf(dados):
         documento = DocumentoPDF(dados)
         for pagina in documento.paginas(max_paginas):
-            candidatos += _qr_codes(pagina.imagem)
-            candidatos += RE_COPIA_E_COLA.findall(re.sub(r"\s*\n\s*", "", pagina.texto))
+            textos = _qr_codes(pagina.imagem) + RE_COPIA_E_COLA.findall(re.sub(r"\s*\n\s*", "", pagina.texto))
+            candidatos += [(pagina.indice, texto) for texto in textos]
     else:
-        candidatos += _qr_codes(abrir_imagem(dados))
+        candidatos += [(0, texto) for texto in _qr_codes(abrir_imagem(dados))]
 
     encontrados, vistos = [], set()
-    for texto in candidatos:
+    for pagina, texto in candidatos:
         try:
             pix = ler_copia_e_cola(texto)
         except ErroPix:
             continue
         if pix["copia_e_cola"] not in vistos:
             vistos.add(pix["copia_e_cola"])
-            encontrados.append(pix)
+            encontrados.append({**pix, "pagina": pagina})
     return encontrados

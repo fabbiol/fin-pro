@@ -48,7 +48,7 @@ def _aquecer_ocr() -> None:
 def _reler_caixa_de_entrada() -> None:
     """Depois de uma melhoria no leitor. Em segundo plano: cada foto leva alguns segundos."""
     try:
-        relidos = contexto.caixa_entrada.reler_antigos(contexto.arquivos.caminho_original)
+        relidos = contexto.caixa_entrada.reler_antigos(contexto.arquivos.caminho_original, contexto.arquivos.remover)
         if relidos:
             log.info("Caixa de entrada: %d arquivo(s) lidos de novo com o leitor novo", relidos)
     except Exception:
@@ -86,7 +86,8 @@ def _limpar_temporarios() -> None:
             log.info("%d arquivo(s) temporário(s) removido(s)", removidos)
         holerites = {RepositorioArquivos.id_de_caminho(registro.get(campo))
                      for registro in contexto.funcionarios.listar("holerites") for campo in ("arquivo", "comprovante")}
-        contexto.holerites.limpar_nao_referenciados(holerites, config.DIAS_MANTER_ARQUIVOS_NAO_LANCADOS)
+        contexto.holerites.limpar_nao_referenciados(holerites | contexto.caixa_entrada.arquivos_em_uso(),
+                                                    config.DIAS_MANTER_ARQUIVOS_NAO_LANCADOS)
         contexto.importacoes.limpar()
     except Exception:
         log.exception("Falha na limpeza de arquivos temporários")
@@ -100,7 +101,7 @@ def _telegram_da_caixa_de_entrada() -> tuple[str, list[dict]]:
 def _ler_arquivo_recebido(dados: bytes, nome: str) -> dict:
     from .servico_leitura import processar_leitura
 
-    return processar_leitura(dados, nome)
+    return processar_leitura(dados, nome, guardar_holerite=lambda parte, nome_: contexto.holerites.salvar(parte, nome_)["id"])
 
 
 def _registrar_pagamento_recebido(aba: str, id_: int, extraido: dict, usuario: str, arquivo_id: str | None) -> dict:

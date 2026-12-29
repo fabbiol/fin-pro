@@ -91,6 +91,7 @@ class PayslipChange(PayslipFields):
 class PayslipDraft(PayslipFields):
     """Um holerite lido e conferido na tela."""
     rascunho: str = Field(..., max_length=40)
+    recebido: str | None = Field(None, max_length=40)  # o arquivo chegou por e-mail ou Telegram: sai da espera ao guardar
     itens: list[PayslipItem] = Field(default_factory=list, max_length=100)
     novo: Person | None = None  # quem ainda não está no cadastro
     lido: Person | None = None  # o que o holerite traz para completar um cadastro que já existe
@@ -224,11 +225,8 @@ def delete_employee(id_: int, request: Request):
 # --------------------------------------------------------------------------- holerites
 
 
-@router.post("/holerites/ler", status_code=202)
-def read_payslips(arquivo: UploadFile = File(...)):
+def _read(data: bytes, name: str) -> dict:
     """Lê o arquivo em segundo plano (um PDF com muitas pessoas demora). Nada é guardado na lista ainda."""
-    data, name = ler_upload(arquivo), arquivo.filename or "holerite"
-
     def run(on_progress):
         try:
             return payslips.read_file(data, name, on_progress)
@@ -236,6 +234,26 @@ def read_payslips(arquivo: UploadFile = File(...)):
             raise ErroTarefa(exc.codigo, str(exc)) from exc
 
     return ctx.tarefas.criar("holerites", run, restrita=True).para_dict()
+
+
+@router.post("/holerites/ler", status_code=202)
+def read_payslips(arquivo: UploadFile = File(...)):
+    return _read(ler_upload(arquivo), arquivo.filename or "holerite")
+
+
+@router.post("/holerites/recebidos/{id_}/ler", status_code=202)
+def read_received(id_: str):
+    """O holerite que chegou por e-mail ou Telegram segue o mesmo caminho do que é enviado aqui: leitura e conferência."""
+    item = next((i for i in payslips.received() if i["id"] == id_), None)
+    path = ctx.holerites.caminho_original(item["arquivo_id"]) if item else None
+    if path is None:
+        raise erro(404, "arquivo_nao_encontrado", "Este arquivo não está mais aqui. Ele já foi guardado ou descartado.")
+    return _read(path.read_bytes(), item["nome_arquivo"])
+
+
+@router.post("/holerites/recebidos/descartar")
+def discard_received(data: Drafts):
+    return {"descartados": ctx.caixa_entrada.concluir_holerites(set(data.rascunhos), "descartado")}
 
 
 @router.get("/holerites/ler/{task_id}")
@@ -263,12 +281,14 @@ def discard_drafts(data: Drafts):
 @router.get("/holerites")
 def list_payslips(mes: str = "", ano: str = "", tipo: str = "", funcionario_id: int | None = None, status: str = "", q: str = "",
                   parcela: str = ""):
-    return payslips.search(valid_month(mes), ano if ano.isdigit() and len(ano) == 4 else "", tipo, funcionario_id, status, q, parcela)
+    return {**payslips.search(valid_month(mes), ano if ano.isdigit() and len(ano) == 4 else "", tipo, funcionario_id, status, q, parcela),
+            "recebidos": payslips.received()}
 
 
 @router.post("/holerites", status_code=201)
 def save_payslips(data: PayslipBatch, request: Request):
     result = payslips.save_batch([p.model_dump() for p in data.holerites], data.descartados, autor(request))
+    ctx.caixa_entrada.concluir_holerites({p.recebido for p in data.holerites if p.recebido}, "lancado")
     log.info("%d holerite(s) guardado(s), %d funcionário(s) novo(s) (%s)", len(result["guardados"]), result["novos_funcionarios"], autor(request))
     return result
 

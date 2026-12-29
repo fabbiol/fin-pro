@@ -2,7 +2,8 @@
 import { api } from "../../api.js";
 import { carregarCentros, opcoesCentro, tratarNovoCentro } from "../../centros.js";
 import { icone } from "../../icons.js";
-import { brl, confirmar, dataBR, debounce, esc, hojeISO, numeroBR, parseValor, toast } from "../../ui.js";
+import { brl, confirmar, dataBR, dataHoraBR, debounce, esc, hojeISO, numeroBR, parseValor, toast } from "../../ui.js";
+import { ORIGENS } from "../leitura/estado.js";
 import * as reading from "./reading.js";
 import {
   API, busy, cardLink, count, currentMonth, empty, formModal, isMonth, kindOf, kindOptions, kindValue, loadPeople, moneyField, monthName, notice,
@@ -54,9 +55,29 @@ export async function load() {
 
 // ------------------------------------------------------------------ desenho
 
+/** Os que chegaram por e-mail e Telegram e ainda não foram conferidos. */
+function receivedHtml() {
+  if (!data.recebidos.length) return "";
+  return `<section class="card caixa-entrada">
+    <header class="caixa-cabecalho"><h3>${icone("caixa", 18)} Chegaram por e-mail e Telegram <span class="chip info">${data.recebidos.length}</span></h3>
+      <span class="sutil">Só quem tem acesso a Funcionários vê estes arquivos.</span><span class="espaco"></span>
+      ${data.recebidos.length > 1 ? `<button class="btn btn-sm btn-primario" data-acao="conferir-recebidos">${icone("olho", 14)} Conferir os ${data.recebidos.length}</button>` : ""}</header>
+    <ul class="caixa-lista">${data.recebidos.map((item) => {
+      const [image, origin] = ORIGENS[item.origem] || ["arquivo", item.origem];
+      return `<li><span class="caixa-origem" title="${esc(origin)}">${icone(image, 16)}</span>
+        <div class="caixa-info"><strong>${esc(item.nome_arquivo)}</strong>
+          <span class="sutil">${esc(origin)} de ${esc(item.remetente || "remetente desconhecido")}${item.assunto ? ` · “${esc(item.assunto)}”` : ""} · ${dataHoraBR(item.recebido_em)}</span></div>
+        <div class="caixa-acoes">
+          <a class="btn btn-sm btn-fantasma" href="${API}/holerites/rascunhos/${esc(item.arquivo_id)}" target="_blank" rel="noopener">${icone("arquivo", 14)} Abrir</a>
+          <button class="btn btn-sm btn-primario" data-acao="conferir-recebidos" data-id="${esc(item.id)}">${icone("olho", 14)} Conferir</button>
+          <button class="btn-icone perigo" data-acao="descartar-recebido" data-id="${esc(item.id)}" title="Descartar"
+            aria-label="Descartar ${esc(item.nome_arquivo)}">${icone("lixeira", 16)}</button></div></li>`;
+    }).join("")}</ul></section>`;
+}
+
 function paint(target) {
   if (!data.meses.length) {
-    target.innerHTML = `<section class="card">${empty("arquivo", "Envie os holerites",
+    target.innerHTML = `${receivedHtml()}<section class="card">${empty("arquivo", "Envie os holerites",
       `Pode ser o PDF da contabilidade com todo mundo junto, um arquivo de cada pessoa ou uma foto. O Fin Pro separa por pessoa, lê o nome,
       o mês e os valores, e você confere antes de guardar. Quem ainda não está no cadastro entra sozinho.`,
       `<div class="linha-botoes">${uploadButton()}</div><p class="sutil">Também dá para arrastar os arquivos para esta tela.</p>`)}</section>`;
@@ -64,7 +85,7 @@ function paint(target) {
   }
   const years = [...new Set(data.meses.map((m) => m.slice(0, 4)))];
   const months = [...new Set([...data.meses, ...(filters.period?.length === 7 ? [filters.period] : [])])].sort().reverse();
-  target.innerHTML = `
+  target.innerHTML = `${receivedHtml()}
     <section class="card barra-filtros">
       <div class="filtros-linha">
         <label class="busca">${icone("busca", 16)}<input id="rh-busca" class="input" type="search" value="${esc(filters.q)}" autocomplete="off"
@@ -307,6 +328,18 @@ async function edit(payslip) {
 }
 
 export const actions = {
+  "conferir-recebidos": (button) => reading.receiveStored(data.recebidos.filter((item) => !button.dataset.id || item.id === button.dataset.id)),
+  "descartar-recebido": async (button) => {
+    const item = data.recebidos.find((received) => received.id === button.dataset.id);
+    const ok = await confirmar({
+      titulo: "Descartar o holerite recebido?", mensagem: `${item.nome_arquivo} sai desta lista e não é guardado.`, textoConfirmar: "Descartar", perigo: true,
+    });
+    if (!ok) return;
+    await busy(button, async () => {
+      await api.post(`${API}/holerites/recebidos/descartar`, { rascunhos: [item.id] });
+      await view.redraw();
+    });
+  },
   "buscar-holerite": (input) => {
     filters.q = input.value;
     selected.clear();

@@ -26,12 +26,26 @@ export const pending = () => queue.length > 0 || drafts.length > 0;
 
 // ------------------------------------------------------------------ enviar e acompanhar a leitura
 
-export function receive(files) {
+export const receive = (files) => enqueue([...files].map((file) => ({
+  name: file.name || "foto.png",
+  start: (entry) => api.enviarPara(`${API}/holerites/ler`, file, (sent, done) => {
+    entry.progress = sent * 20;
+    entry.text = done ? "Lendo…" : "Enviando…";
+    paintQueue();
+  }),
+})));
+
+/** O que chegou por e-mail ou Telegram já está no servidor: é só ler. */
+export const receiveStored = (items) => enqueue(items.map((item) => ({
+  name: item.nome_arquivo, received: item.id, start: () => api.post(`${API}/holerites/recebidos/${item.id}/ler`),
+})));
+
+function enqueue(files) {
   const before = queue.length + drafts.length;
-  [...files].forEach((file) => {
-    const entry = { key: uid(), name: file.name || "foto.png", progress: 0, text: "Na fila…", error: "" };
+  files.forEach((file) => {
+    const entry = { key: uid(), progress: 0, text: "Na fila…", error: "", ...file };
     queue.push(entry);
-    chain = chain.then(() => read(file, entry));
+    chain = chain.then(() => read(entry));
   });
   if (!queue.length) return;
   if (view.tab !== "holerites") goTo("aba=holerites");
@@ -60,15 +74,10 @@ async function follow(task, entry) {
   return task.resultado.holerites;
 }
 
-async function read(file, entry) {
+async function read(entry) {
   try {
-    const task = await api.enviarPara(`${API}/holerites/ler`, file, (sent, done) => {
-      entry.progress = sent * 20;
-      entry.text = done ? "Lendo…" : "Enviando…";
-      paintQueue();
-    });
-    const payslips = await follow(task, entry);
-    const found = payslips.map((payslip) => draftOf(payslip, payslips.length > 1 ? entry : LOOSE));
+    const payslips = await follow(await entry.start(entry), entry);
+    const found = payslips.map((payslip) => draftOf(payslip, payslips.length > 1 ? entry : LOOSE, entry.received));
     drafts.push(...found);
     if (drafts.length === 1) drafts[0].open = true;
     queue.splice(queue.indexOf(entry), 1);
@@ -83,13 +92,14 @@ async function read(file, entry) {
   }
 }
 
-/** O holerite lido, do jeito que a tela precisa: valores em texto e as escolhas da pessoa. `group`: o arquivo de onde ele veio. */
-function draftOf(found, group) {
+/** O holerite lido, do jeito que a tela precisa: valores em texto e as escolhas da pessoa. `group`: o arquivo de onde ele veio.
+ * `received`: o número dele entre os que chegaram por e-mail e Telegram. */
+function draftOf(found, group, received) {
   const person = Object.fromEntries(PERSON_FIELDS.map((name) => [name, found[name] || ""]));
   return {
     ...found,
     ...Object.fromEntries(["valor", ...AMOUNTS.map(([name]) => name)].map((name) => [name, numeroBR(found[name])])),
-    key: uid(), group, read: person, newPerson: { ...person }, salary: found.salario_base,
+    key: uid(), group, received, read: person, newPerson: { ...person }, salary: found.salario_base,
     person: found.funcionario_id ? String(found.funcionario_id) : found.nome ? NEW : "",
     keep: !found.repetido, repeat: found.repetido ? "skip" : "", twin: false, open: false, problem: "", observacoes: "",
     updateSalary: false, markVacation: found.tipo === VACATION && hasVacationDates(found), pay: "", payDate: found.data_pagamento || "",
@@ -332,7 +342,7 @@ function payloadOf(d) {
   if (Object.values(amounts).some(Number.isNaN)) throw new Error("Confira os valores. Use só números, como 1.234,56.");
   const orNull = (values) => Object.fromEntries(Object.entries(values).map(([name, value]) => [name, value || null]));
   return {
-    rascunho: d.rascunho, competencia: d.competencia, tipo: d.tipo, parcela: d.tipo === THIRTEENTH ? d.parcela || null : null, ...amounts,
+    rascunho: d.rascunho, recebido: d.received || null, competencia: d.competencia, tipo: d.tipo, parcela: d.tipo === THIRTEENTH ? d.parcela || null : null, ...amounts,
     itens: d.itens || [], observacoes: d.observacoes || null, atualizar_salario: d.updateSalary,
     ...(d.person === NEW ? { novo: orNull(d.newPerson) } : { funcionario_id: Number(d.person), lido: orNull(d.read) }),
     ...checkPayment(d.pay ? { pago: d.pay === "yes", data: d.payDate } : payment),

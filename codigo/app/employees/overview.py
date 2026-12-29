@@ -160,6 +160,10 @@ def _alerts(people: list[dict], today: date, closed: dict) -> list[dict]:
         alerts.append({"nivel": level, "titulo": title, "detalhe": detail,
                        "link": link if link.startswith("#") else f"#/funcionarios?aba={link}"})
 
+    waiting = payslips.received()
+    if waiting:
+        alert("aviso", "Chegou um holerite" if len(waiting) == 1 else f"Chegaram {len(waiting)} holerites",
+              "Por e-mail ou Telegram. Confira para guardar.", "holerites")
     stored = [payslips.public(p) for p in rows(payslips.SHEET)]
     late = [p for p in stored if p["atrasado"]]
     if late:

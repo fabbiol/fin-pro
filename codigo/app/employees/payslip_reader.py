@@ -60,6 +60,12 @@ LABELS = {
 }
 RE_LABEL_WORD = re.compile(r"\b(?:nome|cbo|funcao|cargo|admissao|codigo|matricula|departamento|setor|secao|filial|cpf|pis|data|banco|agencia|conta|"
                            r"endereco|empresa|empregador|cidade|bairro|recibo|pagamento|referencia|descricao|competencia|mes|folha)\b")
+# o que se lê num holerite, e não num boleto, numa nota fiscal ou num comprovante do banco (veja ``is_payslip``)
+PAYROLL_WORDS = tuple(re.compile(pattern) for pattern in (
+    r"holerite|contra-?\s?cheque|folha\s*de\s*pagamento|recibo\s*de\s*(?:pagamento\s*de\s*salario|ferias|quitacao)|rescisao\s*d[eo]\s*contrato",
+    r"\bsal(?:ario|\.)?\s*(?:base|contratual|nominal|empregado|mensal|cont)", r"\bf\.?g\.?t\.?s", r"\badm(?:issao)?\b", r"\bcbo\b",
+    r"funcionari[oa]|empregad[oa]|colaborador|trabalhador", r"proventos|(?:13\S{0,2}|decimo\s*terceiro)\s*salario", r"aquisitiv|aviso\s*previo",
+))
 RE_EMPLOYER_LABEL = re.compile(r"(?i)^\s*(?:empresa|empregador|raz[aã]o social)\s*[:.-]+")  # "Empresa Modelo Ltda" não é rótulo
 # "12 MARIA EXEMPLO (AUXILIAR)": sem rótulo e sem CPF, como nos recibos do 13º. O código na frente e a função depois dizem que é a pessoa
 RE_PERSON = re.compile(r"^\s*(?P<code>\d{1,10}\s*[-.]?\s*)?[^\W\d_][^\d(]+\([^()]{2,60}\)?\s*$")
@@ -106,6 +112,13 @@ class Draft:
     pages: list[int]
     crop: Crop | None = None  # só quando a mesma página tem mais de uma pessoa
     lines: list[str] = field(default_factory=list)
+
+
+def is_payslip(text: str) -> bool:
+    """O texto é de holerite? É o que manda para esta aba o que chega misturado com os boletos (veja ``servico_leitura``)."""
+    clean = normalizar(text)
+    return (bool(re.search(r"\bliquid(?:os?\b|\W|$)", clean)) and not re.search(r"nota\s*fiscal|\bnfs?-?\s?e\b|\bdanfs?e", clean)
+            and sum(bool(word.search(clean)) for word in PAYROLL_WORDS) >= 3)
 
 
 # --------------------------------------------------------------------------- textos e números

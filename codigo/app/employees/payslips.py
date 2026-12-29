@@ -157,6 +157,11 @@ def _notes(fields: dict, employee: dict | None, how: str, people: list[dict]) ->
     return notes
 
 
+def received() -> list[dict]:
+    """Os holerites que chegaram por e-mail ou Telegram e esperam conferência (veja ``app.entrada``)."""
+    return ctx.caixa_entrada.holerites() if ctx.caixa_entrada else []
+
+
 def read_file(data: bytes, name: str, on_progress=None) -> dict:
     """Lê o arquivo e separa um holerite por pessoa. Os arquivos ficam guardados à espera da conferência."""
     people = rows(registry.SHEET)
