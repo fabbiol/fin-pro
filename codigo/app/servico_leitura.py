@@ -10,7 +10,7 @@ from .boleto.extrator import ErroLeitura, ler_arquivo, mesclar_ia
 from .boleto.leitores import DocumentoPDF
 from .boleto.texto import normalizar
 from . import contexto as ctx
-from .employees import payslip_reader
+from .employees import payslip_reader, receipts
 from .pix import ler_pix_de_arquivo
 
 log = logging.getLogger("leitor_boletos")
@@ -46,13 +46,12 @@ def _ler_pix(dados: bytes, nome: str) -> list[dict]:
         return []
 
 
-def _separar_holerites(dados: bytes, nome: str, resultado: dict) -> tuple[bytes, bytes]:
+def _separar_holerites(dados: bytes, nome: str, resultado: dict, textos: list[str]) -> tuple[bytes, bytes]:
     """``(o que é para pagar, o que é da aba Funcionários)``. Cada parte pode vir vazia.
 
     O holerite mostra o salário, e o que vai para a pasta geral e para a tela Ler boletos é visto por qualquer usuário. Num PDF
     com holerites e guias juntos, só a página que tem um boleto ou um Pix é para pagar.
     """
-    textos = resultado.pop("textos")
     holerites = {i for i, texto in enumerate(textos) if payslip_reader.is_payslip(texto)}
     if not holerites:
         return dados, b""
@@ -72,30 +71,49 @@ def _separar_holerites(dados: bytes, nome: str, resultado: dict) -> tuple[bytes,
     return a_pagar, folha
 
 
-def processar_leitura(dados: bytes, nome: str, ao_progresso=None, guardar_holerite=None) -> dict:
+def _guardar_holerite(dados: bytes, nome: str) -> list[dict]:
+    return [{"arquivo_id": ctx.holerites.salvar(dados, nome)["id"], "comprovante": None}]
+
+
+def _tirar_o_que_e_dos_funcionarios(dados: bytes, nome: str, resultado: dict, guardar: bool) -> bytes:
+    """Devolve o que sobra para todos verem. Lança ErroLeitura se não sobrar nada e a pessoa tiver de enviar na outra aba."""
+    textos = resultado.pop("textos")
+    dados, folha = _separar_holerites(dados, nome, resultado, textos)
+    if folha:
+        o_que, este = "holerites", "um holerite, e não um boleto"
+        resultado["funcionarios"] = _guardar_holerite(folha, nome) if guardar else []
+    else:
+        dados, ficam, comprovantes = receipts.separate(dados, textos)
+        if not comprovantes:
+            return dados
+        o_que, este = "comprovantes do pagamento de funcionários", "o comprovante do pagamento de um funcionário"
+        resultado.update(funcionarios=receipts.keep(comprovantes, nome) if guardar else [], texto="\n".join(textos[i] for i in ficam),
+                         boletos=[{**b, "pagina": ficam.index(b["pagina"])} for b in resultado["boletos"] if b["pagina"] in ficam])
+    if guardar:
+        resultado["avisos"].append(f"Os {o_que} que vieram no mesmo arquivo estão na aba Funcionários, em Holerites.")
+    elif not dados:
+        raise ErroLeitura(f"Este arquivo é {este}. Envie na aba Funcionários, em Holerites: lá, só quem tem acesso vê os salários.")
+    else:
+        resultado["avisos"].append(f"Este arquivo também tem {o_que}, que não ficaram guardados aqui. Envie na aba Funcionários, em Holerites.")
+    return dados
+
+
+def processar_leitura(dados: bytes, nome: str, ao_progresso=None, guardar: bool = False) -> dict:
     """Lê o arquivo, guarda o original e (se configurado) completa com IA. Lança ErroLeitura.
 
-    ``guardar_holerite(dados, nome)`` guarda na aba Funcionários o holerite que chegou por e-mail ou Telegram e devolve o id do
-    arquivo, que vem em ``resultado["holerite"]``. Sem isso (a tela Ler boletos), a pessoa é avisada de onde enviar.
+    ``guardar``: o arquivo chegou por e-mail ou Telegram. O que é da aba Funcionários fica guardado lá e vem em
+    ``resultado["funcionarios"]``: ``[{"arquivo_id": ..., "comprovante": ... ou None, se for um holerite}, ...]``. Sem isso (a tela
+    Ler boletos), a pessoa é avisada de onde enviar.
     """
     try:
         resultado = ler_arquivo(dados, planilha=ctx.repositorio, max_paginas=config.MAX_PAGINAS_PDF, ao_progresso=ao_progresso)
     except ErroLeitura:
-        if guardar_holerite and RE_NOME_DE_HOLERITE.search(normalizar(nome)):
-            return {"boletos": [], "pix": [], "holerite": guardar_holerite(dados, nome)}
+        if guardar and RE_NOME_DE_HOLERITE.search(normalizar(nome)):
+            return {"boletos": [], "pix": [], "funcionarios": _guardar_holerite(dados, nome)}
         raise
-    dados, folha = _separar_holerites(dados, nome, resultado)
-    if folha and guardar_holerite:
-        resultado["holerite"] = guardar_holerite(folha, nome)
-        if not dados:
-            return {"boletos": [], "pix": [], "holerite": resultado["holerite"]}
-        resultado["avisos"].append("Os holerites que vieram no mesmo arquivo estão na aba Funcionários, em Holerites.")
-    elif not dados:
-        raise ErroLeitura("Este arquivo é um holerite, e não um boleto. Envie na aba Funcionários, em Holerites: lá, só quem tem "
-                          "acesso vê os salários.")
-    elif folha:
-        resultado["avisos"].append("Este arquivo também tem holerites, que não ficaram guardados aqui. Envie na aba Funcionários, "
-                                   "em Holerites.")
+    dados = _tirar_o_que_e_dos_funcionarios(dados, nome, resultado, guardar)
+    if not dados:
+        return {"boletos": [], "pix": [], "funcionarios": resultado["funcionarios"]}
     meta = ctx.arquivos.salvar(dados, nome or "arquivo")
     resultado.setdefault("pix", [])
 

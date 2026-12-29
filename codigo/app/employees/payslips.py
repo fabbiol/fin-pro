@@ -215,18 +215,15 @@ def _notes(fields: dict, employee: dict | None, how: str, people: list[dict]) ->
 
 
 def received() -> list[dict]:
-    """Os holerites que chegaram por e-mail ou Telegram e esperam conferência (veja ``app.entrada``)."""
+    """Os holerites e os comprovantes que chegaram e esperam conferência (veja ``app.entrada`` e ``receipts``)."""
     return ctx.caixa_entrada.holerites() if ctx.caixa_entrada else []
 
 
-def read_file(data: bytes, name: str, on_progress=None) -> dict:
-    """Lê o arquivo e separa um holerite por pessoa. Os arquivos ficam guardados à espera da conferência."""
+def read_file(data: bytes, name: str, pages: list[payslip_reader.Page]) -> list[dict]:
+    """Separa um holerite por pessoa. Os arquivos ficam guardados à espera da conferência."""
     people = rows(registry.SHEET)
-    try:
-        drafts = payslip_reader.read(data, on_progress, [e["nome"] for e in people])
-        files = payslip_reader.split(data, drafts)
-    except payslip_reader.PayslipError as exc:
-        raise EmployeeError(422, "leitura_falhou", str(exc)) from exc
+    drafts = payslip_reader.read(data, known=[e["nome"] for e in people], pages=pages)
+    files = payslip_reader.split(data, drafts)
     stored, found = rows(SHEET), []
     for draft, content in zip(drafts, files, strict=True):
         fields = draft.data
@@ -241,7 +238,7 @@ def read_file(data: bytes, name: str, on_progress=None) -> dict:
         found.append({**fields, "rascunho": meta["id"], "arquivo_nome": meta["nome"], "arquivo_tipo": meta["tipo"],
                       "paginas": [n + 1 for n in sorted(draft.pages)], "achado_por": how, "avisos": _notes(fields, employee, how, people),
                       "repetido": summary(repeated) if repeated else None})
-    return {"arquivo": name, "holerites": found}
+    return found
 
 
 # --------------------------------------------------------------------------- guardar os holerites conferidos
@@ -460,15 +457,19 @@ def update(id_: int, data: dict, user: str) -> dict:
         return public(write([change(SHEET, id_, fields)], user)[0] if fields else current)
 
 
-def pay(ids: list[int], day: date, user: str) -> dict:
-    """Marca como pagos os que ainda estão pendentes."""
+def paid_on(payslip: dict, day: date) -> dict:
+    """O que muda no holerite que foi pago neste dia. A data prevista, quando havia uma, fica."""
     if day > date.today():
         raise EmployeeError(422, "data_futura", "O dia do pagamento ainda não chegou.")
+    return {"status": PAID, "data_pagamento": day, "vencimento": as_day(payslip.get("vencimento")) or day}
+
+
+def pay(ids: list[int], day: date, user: str) -> dict:
+    """Marca como pagos os que ainda estão pendentes."""
     with lock:
         chosen = [get(id_, SHEET) for id_ in dict.fromkeys(ids)]
         pending = [p for p in chosen if p["status"] == PENDING]
-        write([change(SHEET, p["id"], {"status": PAID, "data_pagamento": day, "vencimento": as_day(p.get("vencimento")) or day})
-               for p in pending], user)
+        write([change(SHEET, p["id"], paid_on(p, day)) for p in pending], user)
         return {"pagos": len(pending), "ja_estavam_pagos": len(chosen) - len(pending),
                 "valor": rules.money(sum(p["valor"] or 0 for p in pending))}
 
@@ -501,15 +502,6 @@ def delete(ids: list[int], user: str) -> int:
         linked = [change(vacation.SHEET, v["id"], {"holerite_id": None}) for v in rows(vacation.SHEET) if v.get("holerite_id") in gone]
         write([*(remove(SHEET, id_) for id_ in gone), *linked], user)
         return len(gone)
-
-
-def attach(id_: int, content: bytes, name: str, user: str) -> dict:
-    """Comprovante do pagamento (Pix ou depósito) ou o holerite assinado: um dos dois prova que foi pago (CLT, art. 464)."""
-    with lock:
-        get(id_, SHEET)
-        meta = ctx.holerites.salvar(content, name or "comprovante")
-        return public(write([change(SHEET, id_, {"comprovante": ctx.holerites.caminho_relativo(meta["id"]),
-                                                "comprovante_nome": meta["nome"]})], user)[0])
 
 
 def detach(id_: int, user: str) -> dict:

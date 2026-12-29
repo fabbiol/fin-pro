@@ -223,8 +223,8 @@ def of_period(period: str, employee_id: int | None = None) -> dict:
         gap = rules.money(person["total"] - payment["valor"])
         # o que foi pago pode estar arredondado; diferença maior aparece na tela
         person["pagamento"] = {**payment, "diferenca": gap if payment["ids"] and abs(gap) > TOLERANCE else 0.0}
-        person["cpf"] = everyone.get(person["funcionario_id"], {}).get("cpf") or ""
-        person["pix"] = keys.get(plain(person["funcionario"]))
+        employee = everyone.get(person["funcionario_id"], {})
+        person["cpf"], person["pix"] = employee.get("cpf") or "", payments.key_of(employee, keys)
     minutes = sum(p["minutos"] for p in people)
     paid_people = [p["pagamento"] for p in people if p["pagamento"]["situacao"] == "pago"]
     owed = [p for p in people if p["pagamento"]["situacao"] != "pago"]

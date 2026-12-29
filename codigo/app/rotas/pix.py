@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import logging
 from datetime import date
 from typing import Literal
@@ -14,7 +13,7 @@ from pydantic import BaseModel, Field
 from .. import config, servicos
 from ..arquivos import RepositorioArquivos
 from .. import contexto as ctx
-from ..pix import ErroPix, gerar_copia_e_cola, ler_copia_e_cola, ler_pix_de_arquivo, normalizar_chave
+from ..pix import ErroPix, gerar_copia_e_cola, ler_copia_e_cola, ler_pix_de_arquivo, normalizar_chave, qrcode_svg
 from ..planilha import COLUNAS_PIX
 from ..servico_leitura import com_duplicado, pix_existente
 from .boletos import CampoData, Status, StatusEntrada, dados_do_status, pagina_de, situacoes
@@ -251,9 +250,5 @@ def copia_e_cola_pix(id_: int):
 
 @router.get("/api/pix/{id_}/qrcode.svg")
 def qrcode_pix(id_: int):
-    import segno
-
     codigo, _ = _copia_e_cola_do_registro(ctx.repositorio_pix.obter(id_))
-    buffer = io.BytesIO()
-    segno.make(codigo, error="m").save(buffer, kind="svg", scale=6, border=2, dark="#0b1b1f", light="#ffffff", xmldecl=False)
-    return Response(buffer.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+    return Response(qrcode_svg(codigo), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})

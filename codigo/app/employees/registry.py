@@ -15,7 +15,7 @@ from datetime import date, timedelta
 from difflib import SequenceMatcher
 
 from ..boleto.texto import cnpj_valido
-from ..pix import cpf_valido
+from ..pix import ErroPix, cpf_valido, inferir_tipo, normalizar_chave
 from . import labor_rules as rules
 from .base import EmployeeError, add, as_day, center, change, get, lock, remove, rows, service_center, text, write
 from .models import BONDS, OVERTIME, PAYMENT, REGISTERED, THIRTEENTH, VACATION
@@ -171,6 +171,15 @@ def clean(data: dict, current: dict | None = None) -> dict:
         if fields["empregador_cnpj"] and not cnpj_valido(fields["empregador_cnpj"]):
             raise EmployeeError(422, "cnpj_invalido", "O CNPJ do empregador não confere. Verifique os números.")
 
+    if "pix_chave" in data:
+        key = text(data["pix_chave"])
+        kind = (data.get("pix_tipo") or inferir_tipo(key) or "") if key else ""
+        if key and not kind:
+            raise EmployeeError(422, "chave_pix_invalida", "Não reconheci esta chave Pix. Confira se está completa ou escolha o tipo dela.")
+        try:
+            fields.update(pix_tipo=kind, pix_chave=normalizar_chave(kind, key) if key else "")
+        except ErroPix as exc:
+            raise EmployeeError(422, "chave_pix_invalida", str(exc)) from exc
     if "vinculo" in data:
         fields["vinculo"] = data["vinculo"] or REGISTERED
         if fields["vinculo"] not in BONDS:

@@ -194,9 +194,13 @@ def _alerts(people: list[dict], today: date, closed: dict) -> list[dict]:
                        "link": link if link.startswith("#") else f"#/funcionarios?aba={link}"})
 
     waiting = payslips.received()
-    if waiting:
-        alert("aviso", "Chegou um holerite" if len(waiting) == 1 else f"Chegaram {len(waiting)} holerites",
+    proofs = sum(item["comprovante"] is not None for item in waiting)
+    if len(waiting) > proofs:
+        alert("aviso", "Chegou um holerite" if len(waiting) - proofs == 1 else f"Chegaram {len(waiting) - proofs} holerites",
               "Por e-mail ou Telegram. Confira para guardar.", "holerites")
+    if proofs:
+        alert("aviso", "Um comprovante espera conferência" if proofs == 1 else f"{proofs} comprovantes esperam conferência",
+              "Confirme qual holerite foi pago para dar baixa.", "holerites")
     due = payslips.deadlines()
     stored = [payslips.public(p, due) for p in rows(payslips.SHEET)]
     free = vacation.overview()

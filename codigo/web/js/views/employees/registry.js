@@ -1,9 +1,10 @@
-// Funcionários · Cadastro: a lista de pessoas, os reajustes e o formulário (vínculo, salário, diária, admissão, saída, afastamento e
-// centro de custo).
+// Funcionários · Cadastro: a lista de pessoas, os reajustes e o formulário (vínculo, salário, diária, chave Pix, admissão, saída,
+// afastamento e centro de custo).
 import { api } from "../../api.js";
 import { carregarCentros, opcoesCentro, tratarNovoCentro } from "../../centros.js";
 import { icone } from "../../icons.js";
 import { brl, confirmar, dataBR, esc, numeroBR, parseValor, toast } from "../../ui.js";
+import { keyFields, readKey, watchKey } from "./pix.js";
 import {
   API, BONDS, busy, cardLink, count, currentPeriod, empty, formModal, loadPeople, moneyField, monthName, options, PAGE, periodStart, personOf, REGISTERED,
   shiftMonth, uploadButton, view,
@@ -102,6 +103,7 @@ export async function edit(person = null) {
       ${moneyField("diaria_fixa", "Valor da diária", numeroBR(p.diaria_fixa), { hint: " " })}
       <div class="campo"><label for="rh-c-centro">Centro de custo</label><select id="rh-c-centro" name="centro_custo" class="input" data-centro-select data-vazio="Pessoal (padrão)">
         ${opcoesCentro(centers, p.centro_custo, { vazio: "Pessoal (padrão)" })}</select><small class="sutil">Onde o holerite entra em Gastos, a partir do próximo.</small></div>
+      ${keyFields(p.pix_tipo, p.pix_chave)}
       </div>
       <div class="rh-recalcular" data-recalcular hidden><div class="campo"><label for="rh-c-desde">A diária nova vale</label>
         <select id="rh-c-desde" name="recalcular_desde" class="input">${options(since, now)}</select></div></div>
@@ -122,6 +124,7 @@ export async function edit(person = null) {
       };
       form.addEventListener("input", arrange);
       arrange();
+      watchKey(form);
       let center = p.centro_custo || "";
       field.centro_custo.addEventListener("change", async (e) => { center = await tratarNovoCentro(e.target, center); });
     },
@@ -150,7 +153,7 @@ function read(form, person) {
   const texts = Object.fromEntries(["nome", "cpf", "cargo", "departamento", "codigo", "empregador", "empregador_cnpj", "observacoes", "centro_custo"]
     .map((name) => [name, field[name].value.trim()]));
   const dates = Object.fromEntries(["admissao", "afastado_desde", "afastado_ate"].map((name) => [name, field[name].value || null]));
-  const body = { ...texts, ...values, ...dates, vinculo: field.vinculo.value };
+  const body = { ...texts, ...values, ...dates, ...readKey(form), vinculo: field.vinculo.value };
   if (person) Object.assign(body, { desligamento: field.desligamento.value || null }, dailyChanged(form, person) ? { recalcular_desde: field.recalcular_desde.value || null } : {});
   return body;
 }

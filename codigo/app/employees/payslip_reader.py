@@ -20,7 +20,7 @@ from datetime import date
 
 import numpy as np
 
-from ..boleto.leitores import PDFIUM_LOCK, _segmentos_textpage, abrir_imagem, eh_pdf
+from ..boleto.leitores import PDFIUM_LOCK, _segmentos_textpage, abrir_imagem, eh_pdf, texto_de_segmentos
 from ..boleto.ocr import motor_ocr
 from ..boleto.texto import RE_CNPJ, RE_CPF, RE_MOEDA, Segmento, agrupar_linhas, corrigir_ligaduras, normalizar
 from ..pix import cpf_valido
@@ -94,6 +94,10 @@ class Page:
     segments: list[Segmento]
     scanned: bool = False
     turn: float = 0.0  # quanto girar a imagem (graus, anti-horário) para o texto ficar de pé e reto
+
+    @property
+    def text(self) -> str:
+        return texto_de_segmentos(self.segments)
 
 
 @dataclass
@@ -657,10 +661,11 @@ def _merge(draft: Draft, data: dict, page: int) -> None:
         draft.pages.append(page)
 
 
-def read(data: bytes, on_progress=None, known: list[str] = ()) -> list[Draft]:
-    """Os holerites que estão no arquivo, cada um com os seus dados e as suas páginas. ``known``: os nomes do cadastro."""
+def read(data: bytes, on_progress=None, known: list[str] = (), pages: list[Page] | None = None) -> list[Draft]:
+    """Os holerites que estão no arquivo, cada um com os seus dados e as suas páginas. ``known``: os nomes do cadastro;
+    ``pages``: as páginas, quando já foram lidas."""
     drafts: list[Draft] = []
-    for page in read_pages(data, on_progress):
+    for page in pages or read_pages(data, on_progress):
         on_page: list[Draft] = []
         for lines in _blocks(page) or [[]]:
             fields = parse(lines, known)

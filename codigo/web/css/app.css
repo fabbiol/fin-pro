@@ -1467,6 +1467,7 @@ body.arrastando .soltar-overlay { display: grid; }
 @media (max-width: 720px) {
   .caixa-lista li { flex-wrap: wrap; }
   .caixa-info .sutil { white-space: normal; }
+  .caixa-acoes { flex: 0 1 auto; }
 }
 .nav-contador + .nav-contador { margin-left: 4px; }
 .nav-contador[hidden] + .nav-contador { margin-left: auto; }
@@ -1898,6 +1899,10 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-tipo i { flex: none; width: 10px; height: 10px; border-radius: 3px; }
 .rh-tipo + .sutil { padding-left: 17px; }
 .rh-falta { color: var(--aviso); }
+[data-aviso]:empty { display: none; }
+.rh-escolha { margin: 6px 0 2px; max-width: 520px; }
+.caixa-lista li:has(.rh-escolha) { align-items: flex-start; }
+.qr-info > .rh-pix-botoes { flex-direction: row; }
 .rh-falta a { color: inherit; text-decoration: underline; }
 .rh-estimado { color: var(--texto-3); font-weight: 400; }
 @media (min-width: 721px) { /* numa janela estreita, a tabela rola para o lado e os botões da linha continuam à vista */

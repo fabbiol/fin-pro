@@ -2,6 +2,7 @@
 import { api } from "../../api.js";
 import { icone } from "../../icons.js";
 import { brl, dataBR, esc } from "../../ui.js";
+import { formatarChave } from "../pix/chaves.js";
 import { remember, rowHtml } from "./payslips.js";
 import { missingHtml } from "./registry.js";
 import { API, count, hoursText, loadPeople, PAGE, serviceDays, servicePayment, summaryItem } from "./state.js";
@@ -26,7 +27,7 @@ function paint(target) {
   const facts = [["Vínculo", esc(p.vinculo)], ["CPF", esc(p.cpf) || "—"], ["Admissão", dataBR(p.admissao)], ...(p.desligamento ? [["Saída", dataBR(p.desligamento)]] : []),
     ...(p.afastado_desde ? [["Afastamento", `${dataBR(p.afastado_desde)} até ${p.afastado_ate ? dataBR(p.afastado_ate) : "voltar"}`]] : []),
     ["Código na folha", esc(p.codigo) || "—"], ["Departamento", esc(p.departamento) || "—"], ["Empresa que registra", esc(p.empregador) || "—"],
-    ["Centro de custo", esc(p.centro_custo) || "—"], ...(p.observacoes ? [["Observações", esc(p.observacoes)]] : [])];
+    ["Chave Pix", esc(formatarChave(p.pix_tipo, p.pix_chave)) || "—"], ["Centro de custo", esc(p.centro_custo) || "—"], ...(p.observacoes ? [["Observações", esc(p.observacoes)]] : [])];
   target.innerHTML = `
     <section class="card rh-ficha"><div class="rh-ficha-topo"><a class="btn-icone" href="${PAGE}?aba=cadastro" title="Voltar ao cadastro" aria-label="Voltar ao cadastro">${icone("chevron-esq", 18)}</a>
       <div><h2>${esc(p.nome)}</h2><p class="sutil">${esc(p.cargo) || "Função não informada"} <span class="chip ${left ? "apagado" : "ok"}">${esc(p.situacao)}</span>${p.afastado ? ` <span class="chip aviso">Afastado</span>` : ""}</p></div><span class="espaco"></span>

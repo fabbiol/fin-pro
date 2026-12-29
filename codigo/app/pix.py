@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import re
 import unicodedata
 from decimal import Decimal, InvalidOperation
@@ -213,6 +214,15 @@ def gerar_copia_e_cola(tipo: str, chave: str, valor: float | None = None, recebe
     identificador = re.sub(r"[^A-Za-z0-9]", "", txid or "")[:25] or "***"
     payload += campo("62", campo("05", identificador)) + "6304"
     return payload + crc16(payload)
+
+
+def qrcode_svg(codigo: str) -> bytes:
+    """A imagem do QR code de um Pix Copia e Cola."""
+    import segno
+
+    buffer = io.BytesIO()
+    segno.make(codigo, error="m").save(buffer, kind="svg", scale=6, border=2, dark="#0b1b1f", light="#ffffff", xmldecl=False)
+    return buffer.getvalue()
 
 
 # --------------------------------------------------------------------------- arquivos (QR code)

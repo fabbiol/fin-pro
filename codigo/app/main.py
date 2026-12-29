@@ -23,7 +23,7 @@ from .contexto import (  # noqa: F401 - reexportados para os testes e scripts
     administrador, arquivos, fila, importacoes, notificacoes, planilha, repositorio, repositorio_pix, tarefas,
 )
 from .contexto import link_notificacao as _link_notificacao  # noqa: F401
-from .employees import holidays, overtime
+from .employees import holidays, overtime, receipts
 from .employees.base import EmployeeError
 from .planilha import PlanilhaBloqueadaError, RegistroNaoEncontrado
 from .rede import GerenciadorRede
@@ -101,12 +101,15 @@ def _telegram_da_caixa_de_entrada() -> tuple[str, list[dict]]:
 def _ler_arquivo_recebido(dados: bytes, nome: str) -> dict:
     from .servico_leitura import processar_leitura
 
-    return processar_leitura(dados, nome, guardar_holerite=lambda parte, nome_: contexto.holerites.salvar(parte, nome_)["id"])
+    return processar_leitura(dados, nome, guardar=True)
 
 
 def _registrar_pagamento_recebido(aba: str, id_: int, extraido: dict, usuario: str, arquivo_id: str | None) -> dict:
     from . import servico_comprovante
 
+    if aba == "holerites":
+        receipts.register([{"holerite_id": id_, "arquivo_id": arquivo_id, "data": extraido["data_pagamento"]}], usuario)
+        return {"aba": aba, "id": id_}
     registro = servico_comprovante.registrar(aba, id_, extraido, usuario, arquivo_id)
     return servico_comprovante.resumo_pagamento(aba, registro)
 

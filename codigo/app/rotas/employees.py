@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import logging
 from datetime import date
+from typing import Literal
 
 from fastapi import APIRouter, File, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import contexto as ctx
-from ..employees import holidays, overtime, overview, payslips, registry, reports, vacation
+from ..employees import holidays, overtime, overview, payments, payslips, receipts, registry, reports, vacation
 from ..employees import labor_rules as rules
 from ..employees.base import EmployeeError, as_day, get, month_name, valid_month
 from ..tarefas import ErroTarefa
@@ -46,6 +47,8 @@ class EmployeeInput(Person):
     afastado_ate: date | None = None
     salario: float | None = None
     diaria_fixa: float | None = None
+    pix_tipo: Literal["cpf_cnpj", "celular", "email", "aleatoria", ""] | None = None
+    pix_chave: str | None = Field(None, max_length=120)
     centro_custo: str | None = Field(None, max_length=200)
     ferias_desde: date | None = None
     observacoes: str | None = Field(None, max_length=1000)
@@ -114,6 +117,16 @@ class PayslipBatch(BaseModel):
 
 class Drafts(BaseModel):
     rascunhos: list[str] = Field(..., max_length=600)
+
+
+class ReceiptMatch(BaseModel):
+    """O comprovante que esperava e o holerite que ele pagou."""
+    id: str = Field(..., max_length=40)
+    holerite_id: int
+
+
+class ReceiptBatch(BaseModel):
+    comprovantes: list[ReceiptMatch] = Field(..., min_length=1, max_length=300)
 
 
 class Chosen(BaseModel):
@@ -240,11 +253,11 @@ def delete_employee(id_: int, request: Request):
 # --------------------------------------------------------------------------- holerites
 
 
-def _read(data: bytes, name: str) -> dict:
+def _read(data: bytes, name: str, user: str) -> dict:
     """Lê o arquivo em segundo plano (um PDF com muitas pessoas demora). Nada é guardado na lista ainda."""
     def run(on_progress):
         try:
-            return payslips.read_file(data, name, on_progress)
+            return receipts.read_upload(data, name, user, on_progress)
         except EmployeeError as exc:
             raise ErroTarefa(exc.codigo, str(exc)) from exc
 
@@ -252,23 +265,38 @@ def _read(data: bytes, name: str) -> dict:
 
 
 @router.post("/holerites/ler", status_code=202)
-def read_payslips(arquivo: UploadFile = File(...)):
-    return _read(ler_upload(arquivo), arquivo.filename or "holerite")
+def read_payslips(request: Request, arquivo: UploadFile = File(...)):
+    return _read(ler_upload(arquivo), arquivo.filename or "holerite", autor(request))
 
 
 @router.post("/holerites/recebidos/{id_}/ler", status_code=202)
-def read_received(id_: str):
+def read_received(id_: str, request: Request):
     """O holerite que chegou por e-mail ou Telegram segue o mesmo caminho do que é enviado aqui: leitura e conferência."""
-    item = next((i for i in payslips.received() if i["id"] == id_), None)
+    item = next((i for i in payslips.received() if i["id"] == id_ and not i["comprovante"]), None)
     path = ctx.holerites.caminho_original(item["arquivo_id"]) if item else None
     if path is None:
         raise erro(404, "arquivo_nao_encontrado", "Este arquivo não está mais aqui. Ele já foi guardado ou descartado.")
-    return _read(path.read_bytes(), item["nome_arquivo"])
+    return _read(path.read_bytes(), item["nome_arquivo"], autor(request))
 
 
 @router.post("/holerites/recebidos/descartar")
 def discard_received(data: Drafts):
     return {"descartados": ctx.caixa_entrada.concluir_holerites(set(data.rascunhos), "descartado")}
+
+
+@router.post("/holerites/recebidos/registrar")
+def settle_received(data: ReceiptBatch, request: Request):
+    """Os comprovantes que esperavam dão baixa nos holerites que a pessoa confirmou."""
+    paid = receipts.settle({r.id: r.holerite_id for r in data.comprovantes}, autor(request))
+    log.info("%d holerite(s) com baixa pelo comprovante (%s)", len(paid), autor(request))
+    return {"holerites": paid}
+
+
+@router.post("/holerites/recebidos/{id_}/devolver", status_code=204)
+def give_back_received(id_: str):
+    """O comprovante não era de um funcionário: volta para Recebidos, em Ler boletos."""
+    receipts.give_back(id_)
+    return Response(status_code=204)
 
 
 @router.get("/holerites/ler/{task_id}")
@@ -297,7 +325,7 @@ def discard_drafts(data: Drafts):
 def list_payslips(mes: str = "", ano: str = "", tipo: str = "", funcionario_id: int | None = None, status: str = "", q: str = "",
                   parcela: str = ""):
     return {**payslips.search(valid_month(mes), ano if ano.isdigit() and len(ano) == 4 else "", tipo, funcionario_id, status, q, parcela),
-            "recebidos": payslips.received()}
+            "recebidos": receipts.received()}
 
 
 @router.post("/holerites", status_code=201)
@@ -346,6 +374,12 @@ def change_payslip(id_: int, data: PayslipChange, request: Request):
     return payslip
 
 
+@router.get("/holerites/{id_:int}/pix")
+def payslip_pix(id_: int):
+    """O recebedor, a chave, o valor e o QR code, para pagar o holerite no aplicativo do banco."""
+    return payments.pix_of(id_)
+
+
 @router.get("/holerites/{id_:int}/arquivo")
 def open_payslip(id_: int):
     return _open(*payslips.file_of(id_, "arquivo"))
@@ -360,7 +394,7 @@ def open_receipt(id_: int):
 def attach_receipt(id_: int, request: Request, arquivo: UploadFile = File(...)):
     data = ler_upload(arquivo)
     validate_file(data)
-    payslip = payslips.attach(id_, data, arquivo.filename or "", autor(request))
+    payslip = receipts.attach(id_, data, arquivo.filename or "", autor(request))
     log.info("Comprovante anexado ao holerite %s (%s)", id_, autor(request))
     return payslip
 

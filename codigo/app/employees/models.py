@@ -40,6 +40,8 @@ EMPLOYEE_COLUMNS: list[Coluna] = [
     Coluna("afastado_ate", "Afastado até", 12, DAY),
     Coluna("salario", "Salário (R$)", 15, MONEY),
     Coluna("diaria_fixa", "Valor da Diária (R$)", 16, MONEY),  # vazio = salário ÷ 26, com 50% a mais
+    Coluna("pix_tipo", "Tipo da Chave Pix", 14),
+    Coluna("pix_chave", "Chave Pix", 34, "@"),
     Coluna("centro_custo", "Centro de Custo", 24),
     Coluna("ferias_desde", "Férias em Aberto Desde", 16, DAY),  # início do período mais antigo que ainda não foi tirado
     Coluna("observacoes", "Observações", 34),
@@ -119,8 +121,8 @@ def _editable(columns: list[Coluna]) -> frozenset[str]:
 EMPLOYEE_SHEETS: dict[str, DefinicaoAba] = {
     "funcionarios": DefinicaoAba(
         "funcionarios", "Funcionários", tuple(EMPLOYEE_COLUMNS), _editable(EMPLOYEE_COLUMNS), "nome",
-        frozenset({"nome", "cpf", "codigo", "cargo", "vinculo", "departamento", "empregador", "empregador_cnpj", "centro_custo",
-                   "observacoes", "lancado_por"}), "4A3F8F", " (Funcionário)", campo_data=""),
+        frozenset({"nome", "cpf", "codigo", "cargo", "vinculo", "departamento", "empregador", "empregador_cnpj", "pix_tipo", "pix_chave",
+                   "centro_custo", "observacoes", "lancado_por"}), "4A3F8F", " (Funcionário)", campo_data=""),
     "holerites": DefinicaoAba(
         "holerites", "Holerites", tuple(PAYSLIP_COLUMNS), _editable(PAYSLIP_COLUMNS), "funcionario",
         frozenset({"competencia", "tipo", "parcela", "funcionario", "centro_custo", "observacoes", "arquivo", "arquivo_nome", "itens"})

@@ -14,7 +14,7 @@ from app import acesso, contexto, main, relatorio_geral, usuarios
 from app.arquivos import RepositorioArquivos
 from app.banco import BancoBoletos
 from app.boleto import leitores
-from app.employees import base, overtime, overview, payslips, registry, vacation
+from app.employees import base, overtime, overview, payslips, receipts, registry, vacation
 from app.employees.models import EMPLOYEE_SHEETS, OVERTIME
 
 URL = "/api/funcionarios"
@@ -38,7 +38,7 @@ def system(tmp_path, monkeypatch):
     monkeypatch.setattr(contexto, "funcionarios", bank)
     monkeypatch.setattr(contexto, "planilha", accounts)
     monkeypatch.setattr(contexto, "holerites", RepositorioArquivos(tmp_path / "holerites"))
-    for module in (base, overtime, overview, payslips, registry, vacation):
+    for module in (base, overtime, overview, payslips, receipts, registry, vacation):
         monkeypatch.setattr(module, "date", FrozenDate)
     yield bank
     bank.parar()

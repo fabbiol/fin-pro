@@ -20,6 +20,7 @@ const queue = []; // arquivos sendo enviados e lidos, e os que deram erro
 const drafts = []; // holerites lidos, à espera da conferência
 const payment = { pago: false, data: "" }; // vale para todos, menos os que tiverem o próprio pagamento
 let onlyDoubts = false;
+let receipts = 0; // comprovantes achados nos arquivos desta fila
 let chain = Promise.resolve(); // um arquivo de cada vez, na ordem em que chegaram
 
 export const pending = () => queue.length > 0 || drafts.length > 0;
@@ -71,20 +72,23 @@ async function follow(task, entry) {
     }
   }
   if (task.status === "erro") throw new Error(task.erro.mensagem);
-  return task.resultado.holerites;
+  return task.resultado;
 }
 
 async function read(entry) {
   try {
-    const payslips = await follow(await entry.start(entry), entry);
+    const { holerites: payslips, comprovantes } = await follow(await entry.start(entry), entry);
     const found = payslips.map((payslip) => draftOf(payslip, payslips.length > 1 ? entry : LOOSE, entry.received));
     drafts.push(...found);
     if (drafts.length === 1) drafts[0].open = true;
     queue.splice(queue.indexOf(entry), 1);
-    if (view.root && view.tab === "holerites") await view.redraw();
-    else toast(`${count(found.length, "holerite lido", "holerites lidos")}. Falta conferir e guardar.`, "ok", {
-      duracao: 9000, acao: { rotulo: "Conferir", executar: () => goTo("aba=holerites") },
-    });
+    const here = view.root && view.tab === "holerites";
+    if (here) await view.redraw();
+    receipts += comprovantes;
+    if (queue.some((other) => !other.error)) return; // avisa uma vez só, no fim da fila
+    if (!here) toast("Os arquivos foram lidos. Falta conferir.", "ok", { duracao: 9000, acao: { rotulo: "Conferir", executar: () => goTo("aba=holerites") } });
+    else if (receipts) toast(`${count(receipts, "comprovante lido", "comprovantes lidos")}. ${drafts.length ? "Depois de guardar os holerites, dê" : "Dê"} baixa em Para conferir.`, "ok", { duracao: 9000 });
+    receipts = 0;
   } catch (erro) {
     entry.error = mensagemErro(erro);
     if (view.root && view.tab === "holerites") paintQueue();
