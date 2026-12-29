@@ -136,6 +136,19 @@ def test_holerite_que_ja_estava_na_caixa_sai_da_pasta_geral(inbox, boleto):
     assert [name for name, id_ in files.items() if contexto.arquivos.meta(id_)] == ["boleto"]
 
 
+def test_quem_lancou_o_boleto_durante_a_releitura_nao_perde_o_arquivo(inbox, boleto, monkeypatch):
+    file_id = contexto.arquivos.salvar(_joined(_slip(), boleto), "documentos.pdf")["id"]
+    inbox._estado["itens"] = [{"id": "misto", "hash": "x", "origem": "email", "remetente": "X", "assunto": "", "nome_arquivo": "documentos.pdf",
+                               "recebido_em": "2026-12-28T10:00:00", "erro": None, "concluido_em": None, "leitura": 2, "estado": "pendente",
+                               "arquivo_id": file_id, "resumo": {}, "resultado": {"boletos": [{}]}}]
+    read = inbox.processar
+    monkeypatch.setattr(inbox, "processar", lambda data, name: (inbox.marcar_lancados({file_id}), read(data, name))[1])
+    inbox.reler_antigos(contexto.arquivos.caminho_original, contexto.arquivos.remover)
+    launched, = inbox.listar(incluir_concluidos=True)
+    assert (launched["estado"], launched["arquivo_id"]) == ("lancado", file_id) and contexto.arquivos.caminho_original(file_id)
+    assert len(inbox.holerites()) == 1  # e o holerite foi para a aba do mesmo jeito
+
+
 def test_boleto_guia_conta_e_nota_nao_sao_holerite(tmp_path):
     for name in ("bancario_rotulos_inline", "nota_fiscal", "conta_de_energia", "guia_das", "carne_tres_boletos"):
         getattr(corpus, name)(tmp_path / "x.pdf")

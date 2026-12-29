@@ -406,9 +406,7 @@ class CaixaEntrada:
                 break
             novo = copy.deepcopy(antigo)
             de_funcionario = caminho is not None and self._interpretar(novo, caminho.read_bytes(), None)
-            if de_funcionario:
-                remover(antigo["arquivo_id"])
-            elif caminho is None or novo["estado"] == "erro" or antigo["estado"] == "descartado":
+            if not de_funcionario and (caminho is None or novo["estado"] == "erro" or antigo["estado"] == "descartado"):
                 novo = {**antigo, "leitura": VERSAO_LEITURA}  # não ficou melhor: vale a leitura que já estava lá
             novo["estado"] = "descartado" if antigo["estado"] == "descartado" else novo["estado"]
             with self._lock:
@@ -417,6 +415,8 @@ class CaixaEntrada:
                     relidos += novo["resultado"] != antigo["resultado"]
                     item.update(novo)
                     self._gravar()
+                    if de_funcionario:
+                        remover(antigo["arquivo_id"])  # só agora: quem lançou enquanto isso não perde o arquivo do boleto
         return relidos
 
     @staticmethod
