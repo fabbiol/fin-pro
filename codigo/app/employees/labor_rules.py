@@ -8,7 +8,7 @@ De onde vêm as regras:
   com 50% a mais, em qualquer dia. O período fecha todo dia 20;
 * **férias**: CLT, arts. 129 a 145, e 1/3 a mais (Constituição, art. 7º, XVII);
 * **prazos**: salário até o 5º dia útil (CLT, art. 459, § 1º), férias 2 dias antes (art. 145) e rescisão em 10 dias (art. 477,
-  § 6º). No 5º dia útil o sábado conta, e domingo e feriado não, inclusive o da cidade (IN 1/1989 do Ministério do Trabalho);
+  § 6º). No 5º dia útil o sábado conta, e domingo e feriado não, inclusive o da cidade (IN MTP 2/2021, art. 14);
 * **13º**: Leis 4.090/1962 e 4.749/1965; Decreto 10.854/2021, arts. 76 a 80. A 1ª parcela sai inteira; os descontos são
   todos na 2ª, sobre o 13º inteiro: o INSS (Portaria Interministerial MPS/MF 13/2026) e o imposto de renda (IN RFB
   1.500/2014, art. 13, com a tabela da Lei 15.191/2025 e a redução da Lei 15.270/2025). Os centavos são cortados, e não
