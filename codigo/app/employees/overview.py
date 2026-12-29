@@ -67,8 +67,9 @@ def _in_termination(slips: list[dict], twelfths: int, advance: float) -> dict | 
             "segunda": max(0.0, rules.money(gross - returned - inss - irrf))}
 
 
-def _bonus(employee: dict, twelfths: int, left: bool, first: list[dict], final: list[dict], year: int) -> dict:
+def _bonus(employee: dict, twelfths: int, at_once: bool, first: list[dict], final: list[dict], year: int) -> dict:
     """A conta do 13º de uma pessoa, do valor inteiro ao líquido. ``first`` e ``final``: os holerites da 1ª parcela e da última.
+    ``at_once``: quem recebe de uma vez, porque saiu ou porque entrou depois da 1ª parcela.
 
     Com o holerite da última parcela, valem os números dele. Sem ele, é uma estimativa pelo salário e pelas tabelas do ano."""
     advance = _sum(first, "valor") if first else None
@@ -89,7 +90,7 @@ def _bonus(employee: dict, twelfths: int, left: bool, first: list[dict], final: 
     result = {"estimado": True, "avos": twelfths, "total": None, "inss": None, "irrf": None, "outros": 0.0, "primeira": None, "segunda": None}
     if employee.get("salario"):
         gross = rules.money(employee["salario"] * twelfths / 12)
-        half = advance if first else 0.0 if left else rules.cut(gross / 2)  # na rescisão, o que falta sai de uma vez
+        half = advance if first else 0.0 if at_once else rules.cut(gross / 2)
         inss = rules.social_security(gross, year)
         irrf = rules.income_tax(gross, inss, year)
         result.update(total=gross, inss=inss, irrf=irrf, primeira=half, segunda=max(0.0, rules.money(gross - half - inss - irrf)))
@@ -112,7 +113,9 @@ def thirteenth(year: int) -> dict:
         twelfths = rules.thirteenth_twelfths(admission, departure, year)
         first, final = [p for p in mine if payslips.installment_of(p) == FIRST], [p for p in mine if payslips.installment_of(p) != FIRST]
         settled = left and not final  # o 13º foi acertado na rescisão, e não nas parcelas
-        bonus = _bonus(employee, twelfths, left, first, final, year)
+        # a 1ª parcela é pelos meses até 30/11: quem entrou depois de 16/11 não tem nenhum e recebe tudo em dezembro
+        late = twelfths > 0 and not rules.thirteenth_twelfths(admission, date(year, 11, 30), year)
+        bonus = _bonus(employee, twelfths, left or late, first, final, year)
         if settled:
             slips = [p for p in everything if p["tipo"] == TERMINATION and p["funcionario_id"] == employee["id"]]
             bonus = _in_termination(slips, twelfths, _sum(first, "valor")) or bonus
@@ -125,7 +128,7 @@ def thirteenth(year: int) -> dict:
                 status = "Paga" if paid else "Nada a pagar" if not real else "Atrasada" if overdue else "A pagar"
             elif settled:
                 status = "Na rescisão"
-            elif name == FIRST and (real or any(payslips.installment_of(p) == WHOLE for p in final)):
+            elif name == FIRST and (real or late or any(payslips.installment_of(p) == WHOLE for p in final)):
                 status = "No holerite da 2ª" if real else WHOLE  # o último holerite já diz o que houve com a 1ª
             elif left or not twelfths:
                 status = "Na rescisão" if left else "Sem direito"

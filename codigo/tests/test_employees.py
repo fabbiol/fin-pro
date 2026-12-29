@@ -777,8 +777,11 @@ FIRST = _bonus_slip("1ª parcela", 1200, 1200, 0, status="Pago")
     ([_bonus_slip("1ª parcela", 0.01, 0.01, 0)], {}, 0, [0, 0.01, 0, 0, 0], 0, ["Atrasada", "Sem holerite"]),
     ([_bonus_slip("1ª parcela", 500, 500, 0)], {"admissao": date(2026, 7, 1)}, 6, [1200, 500, 90, 0, 610], 0, ["Atrasada", "Sem holerite"]),
     ([], {"desligamento": date(2026, 6, 30)}, 6, [1200, 0, 90, 0, 1110], 0, ["Na rescisão", "Na rescisão"]),
+    ([], {"admissao": date(2026, 11, 16)}, 2, [400, 200, 30, 0, 170], 0, ["Sem holerite", "Sem holerite"]),
+    ([], {"admissao": date(2026, 11, 17)}, 1, [200, 0, 15, 0, 185], 0, ["Parcela única", "Sem holerite"]),
+    ([], {"admissao": date(2026, 12, 20)}, 0, [0, 0, 0, 0, 0], 0, ["Sem direito", "Sem direito"]),
 ], ids=["só o da 2ª", "2ª só com a metade", "2ª sem os itens", "com pensão", "parcela única", "só o líquido", "afastado", "afastado, só a 1ª",
-        "entrou em julho", "saiu em junho"])
+        "entrou em julho", "saiu em junho", "entrou a tempo da 1ª", "entrou depois da 1ª", "entrou no fim do ano"])
 def test_cada_jeito_de_vir_o_holerite_do_decimo_terceiro(monkeypatch, slips, employee, twelfths, expected, others, status):
     person = {"id": 1, "nome": "Maria", "admissao": date(2024, 3, 10), "desligamento": None, "salario": 2400, **employee}
     monkeypatch.setattr(overview, "rows", lambda sheet: slips)

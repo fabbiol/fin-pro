@@ -1328,6 +1328,7 @@ São as horas a mais (no almoço, no sábado…), pagas por **diária**. A tela 
   todo ano: enquanto a do ano novo não estiver no sistema, vale a mais nova, e a tela diz de que ano ela é.
 - **Meses no ano**: para quem ficou afastado, vale o que o holerite mostra, quando é menos do que o cadastro diz.
 - **Sem holerite** quer dizer que o prazo passou e não há recibo guardado aqui; não quer dizer que não foi paga.
+- **Quem entrou depois de 16/11** não tem 1ª parcela: recebe tudo em dezembro e aparece como **Parcela única**.
 - **Quem saiu no ano** usa os números da rescisão e fica fora dos totais. Quem não tem direito a 13º pelo vínculo (24.7) não aparece.
 
 ### 24.6 Vales e empréstimos
