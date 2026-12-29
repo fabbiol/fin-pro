@@ -21,7 +21,7 @@ from .. import comprovante
 from .. import contexto as ctx
 from ..boleto.codigo import somente_digitos
 from . import labor_rules as rules
-from . import payslip_reader, payslips, registry
+from . import payroll_check, payslip_reader, payslips, registry
 from .base import EmployeeError, as_day, change, get, lock, month_name, rows, write
 from .models import PENDING
 from .payslip_reader import name_parts, plain
@@ -173,7 +173,8 @@ def read_upload(data: bytes, name: str, user: str, on_progress=None) -> dict:
     if found:
         ctx.caixa_entrada.esperar(keep(found, name), name, user)
         pages = [replace(page, index=left.index(page.index)) for page in pages if page.index in left]
-    return {"arquivo": name, "comprovantes": len(found), "holerites": payslips.read_file(data, name, pages) if pages else []}
+    drafts = payslips.read_file(data, name, pages) if pages else []
+    return {"arquivo": name, "comprovantes": len(found), "holerites": [{**d, **payroll_check.of_draft(d)} for d in drafts]}
 
 
 # --------------------------------------------------------------------------- dar baixa

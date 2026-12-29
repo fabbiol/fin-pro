@@ -3,6 +3,7 @@
 import { api } from "../../api.js";
 import { icone } from "../../icons.js";
 import { brl, confirmar, dataBR, esc, hojeISO, mensagemErro, numeroBR, parseValor, toast, uid } from "../../ui.js";
+import { changesHtml } from "./changes.js";
 import {
   API, busy, checkPayment, count, goTo, INSTALLMENTS, kindOf, kindOptions, kindValue, notice, options, PAID, paymentFields, peopleOptions,
   personOf, THIRTEENTH, uploadButton, VACATION, view,
@@ -115,7 +116,8 @@ const vacationDays = (d) => Math.round((new Date(`${d.data_fim}T12:00`) - new Da
 const kept = () => drafts.filter((d) => d.keep);
 const nameOf = (d) => (d.person === NEW ? d.newPerson.nome : personOf(d.person)?.nome) || d.nome || "Sem nome";
 const noInstallment = (d) => d.tipo === THIRTEENTH && !d.parcela;
-const doubt = (d) => Boolean(d.problem || d.avisos.length || d.repetido || d.twin || !d.person || !d.competencia || !d.valor || noInstallment(d));
+const watch = (d) => d.mudancas.some((c) => c.atencao); // um desconto maior, uma falta ou um salário menor
+const doubt = (d) => Boolean(d.problem || d.avisos.length || watch(d) || d.repetido || d.twin || !d.person || !d.competencia || !d.valor || noInstallment(d));
 /** O salário base do holerite é outro: houve reajuste, ou o cadastro está errado. */
 const salaryChanged = (d) => Boolean(d.salary && personOf(d.person)?.salario && Math.abs(personOf(d.person).salario - d.salary) >= 0.01);
 const draftOfElement = (el) => drafts.find((d) => d.key === el.closest("[data-rascunho]")?.dataset.rascunho);
@@ -240,6 +242,7 @@ function notesHtml(d) {
   }
   if (noInstallment(d)) notes.push(notice("aviso", "Não achei a parcela neste holerite. Escolha em Tipo se é a 1ª, a 2ª ou a parcela única."));
   d.avisos.forEach((text) => notes.push(notice("aviso", esc(text))));
+  if (d.mudancas.length) notes.push(notice(watch(d) ? "aviso" : "info", `<strong>Mudou desde ${esc(d.comparado_com)}:</strong>${changesHtml(d.mudancas)}`));
   if (d.person === NEW) {
     notes.push(notice("info", `<strong>Pessoa nova.</strong> ${esc([d.newPerson.nome || "Ela", d.newPerson.cargo].filter(Boolean).join(", "))}${d.newPerson.cargo ? "," : ""} entra no cadastro ao guardar${d.open ? "" : " (abra para ver os dados)"}.`));
   }
@@ -308,7 +311,7 @@ function change(d, name, value) {
   Object.assign(d, name === "tipo" ? kindOf(value) : { [name]: value });
   if (!["person", "competencia", "tipo"].includes(name)) return;
   if (d.repetido || d.twin) Object.assign(d, { repetido: null, twin: false, repeat: "", keep: true });
-  d.problem = "";
+  Object.assign(d, { problem: "", mudancas: [] }); // a comparação era com outra pessoa ou outro mês
   if (name === "person" && value === NEW) d.open = true;
   if (name === "competencia") d.mes_suposto = false;
   else if (d.mes_suposto && d.tipo === THIRTEENTH) d.competencia = `${d.competencia.slice(0, 4)}-${d.parcela === INSTALLMENTS[0] ? 11 : 12}`; // o arquivo só traz o ano

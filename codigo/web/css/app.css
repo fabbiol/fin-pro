@@ -1901,6 +1901,15 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-falta { color: var(--aviso); }
 [data-aviso]:empty { display: none; }
 .rh-escolha { margin: 6px 0 2px; max-width: 520px; }
+.rh-folha { margin-bottom: 14px; }
+.rh-folha .caixa-cabecalho { margin: 0; padding: 14px 18px; }
+.rh-folha .tabela-wrap { border-top: 1px solid var(--borda); }
+.rh-folha .tabela td { vertical-align: top; }
+.rh-mudancas { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.rh-mudancas li { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; }
+.rh-notas .rh-mudancas { margin-top: 6px; }
+.rh-notas .rh-mudancas .chip { background: var(--superficie); }
+.rh-folha-resto { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 12px 18px 14px; border-top: 1px solid var(--borda); list-style: none; }
 .caixa-lista li:has(.rh-escolha) { align-items: flex-start; }
 .qr-info > .rh-pix-botoes { flex-direction: row; }
 .rh-falta a { color: inherit; text-decoration: underline; }
@@ -2064,7 +2073,8 @@ html:has(.rh-grade) { scroll-padding-block: 96px; } /* a célula em foco não fi
   .rh .tabela tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; }
   .rh .tabela td { width: auto; padding: 0; }
   .rh .tabela .num .sutil { white-space: normal; }
-  .rh .tabela td:is([data-rotulo="Funcionário"], [data-rotulo="Arquivos"], .col-acoes) { grid-column: 1 / -1; }
+  .rh .tabela td:is([data-rotulo="Funcionário"], [data-rotulo="Arquivos"], .rh-mudou, .col-acoes) { grid-column: 1 / -1; }
+  .rh-folha .tabela tr { padding-left: 18px; }
   .rh .tabela td:is([data-rotulo="Funcionário"], [data-rotulo="Arquivos"])::before { content: none; }
   .rh .tabela .rh-arquivos, .rh .tabela .col-acoes { margin-left: -8px; }
   .rh-sem-marcar tr { padding-left: 14px; }

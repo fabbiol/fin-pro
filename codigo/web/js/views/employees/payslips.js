@@ -4,6 +4,7 @@ import { carregarCentros, opcoesCentro, tratarNovoCentro } from "../../centros.j
 import { icone } from "../../icons.js";
 import { brl, confirmar, dataBR, dataHoraBR, debounce, esc, hojeISO, numeroBR, parseValor, toast } from "../../ui.js";
 import { ORIGENS } from "../leitura/estado.js";
+import { payrollHtml } from "./changes.js";
 import * as pix from "./pix.js";
 import * as reading from "./reading.js";
 import {
@@ -15,6 +16,7 @@ import {
 // period: "2026-11", "2026", "" (todos) ou null (ainda não escolhido) · part: uma das parcelas do 13º
 const filters = { period: null, kind: "", part: "", status: "", q: "" };
 const selected = new Set(); // holerites marcados para pagar, corrigir ou excluir juntos
+let checkOpen = null; // o quadro do que mudou na folha: aberto ou fechado pela pessoa. Sem escolha, abre enquanto há o que pagar
 const shown = new Map(); // os holerites que estão na tela (nesta lista ou na ficha de uma pessoa), pelo número
 let data = null;
 
@@ -169,6 +171,7 @@ function resultHtml() {
     </section>
     ${data.sem_holerite.length ? `<div class="rh-espaco">${notice("aviso", `<strong>Ainda sem holerite de pagamento em ${esc(periodName())}:</strong>
       ${data.sem_holerite.map((p) => cardLink(p.id, p.nome)).join(", ")}. Quem não é registrado ou ficou afastado: informe no <a href="${PAGE}?aba=cadastro">Cadastro</a>.`)}</div>` : ""}
+    ${data.mudancas ? payrollHtml(data.mudancas, checkOpen ?? data.mudancas.a_pagar) : ""}
     <section class="card tabela-card">
       <div class="acoes-lote" id="rh-lote" ${selected.size ? "" : "hidden"}>${batchHtml()}</div>
       ${data.holerites.length ? `<div class="tabela-wrap">${tableHtml()}</div>
@@ -375,6 +378,11 @@ async function edit(payslip) {
 }
 
 export const actions = {
+  "ver-folha": (button) => {
+    checkOpen = button.getAttribute("aria-expanded") !== "true";
+    paintResult();
+    view.root.querySelector("[data-acao=ver-folha]").focus();
+  },
   "conferir-recebidos": (button) => reading.receiveStored(receivedPayslips().filter((item) => !button.dataset.id || item.id === button.dataset.id)),
   "escolher-holerite": (select) => {
     const row = select.closest("[data-recebido]");

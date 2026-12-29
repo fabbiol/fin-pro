@@ -16,9 +16,10 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import contexto as ctx
-from ..employees import holidays, overtime, overview, payments, payslips, receipts, registry, reports, vacation
+from ..employees import holidays, overtime, overview, payments, payroll_check, payslips, receipts, registry, reports, vacation
 from ..employees import labor_rules as rules
 from ..employees.base import EmployeeError, as_day, get, month_name, valid_month
+from ..employees.models import PAYMENT
 from ..tarefas import ErroTarefa
 from .comprovantes import _validar as validate_file
 from .comum import XLSX, anexo, autor, erro
@@ -324,8 +325,9 @@ def discard_drafts(data: Drafts):
 @router.get("/holerites")
 def list_payslips(mes: str = "", ano: str = "", tipo: str = "", funcionario_id: int | None = None, status: str = "", q: str = "",
                   parcela: str = ""):
+    whole = valid_month(mes) and tipo in ("", PAYMENT) and not (funcionario_id or q)  # a folha do mês inteira, para comparar com a anterior
     return {**payslips.search(valid_month(mes), ano if ano.isdigit() and len(ano) == 4 else "", tipo, funcionario_id, status, q, parcela),
-            "recebidos": receipts.received()}
+            "recebidos": receipts.received(), "mudancas": payroll_check.of_month(valid_month(mes)) if whole else None}
 
 
 @router.post("/holerites", status_code=201)
