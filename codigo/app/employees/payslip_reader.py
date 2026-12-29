@@ -215,7 +215,7 @@ def _ocr(image, index: int, angles: list[int]) -> Page:
     best, best_score = Page(index, image.width, image.height, [], True), -1
     for angle in list(angles):
         turned = image.rotate(angle, expand=True, fillcolor="white") if angle else image
-        segments = motor_ocr.reconhecer(turned, index)
+        segments = motor_ocr.reconhecer(turned, index, desvirar=False)
         score = _score(segments)
         if score > best_score:
             best, best_score = Page(index, turned.width, turned.height, segments, True, angle), score

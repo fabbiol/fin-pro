@@ -93,7 +93,7 @@ def _ocr_em_todas_as_orientacoes(imagem, indice: int) -> str:
     linhas: dict[str, None] = {}
     for angulo in (0, 90, 180, 270):
         girada = imagem.rotate(angulo, expand=True, fillcolor="white") if angulo else imagem
-        for linha in texto_de_segmentos(motor_ocr.reconhecer(girada, indice)).splitlines():
+        for linha in texto_de_segmentos(motor_ocr.reconhecer(girada, indice, desvirar=False)).splitlines():
             if linha.strip():
                 linhas.setdefault(linha.strip(), None)
     return "\n".join(linhas)

@@ -128,6 +128,44 @@ def test_email_le_anexos_sem_alterar_a_caixa_e_sem_repetir(tmp_path):
     assert "senha de app" in caixa.config_publica()["email"]["ultimo_erro"]
 
 
+def test_leitor_melhorado_le_de_novo_o_que_espera_conferencia(tmp_path, monkeypatch):
+    guardado = tmp_path / "guardado.pdf"
+    guardado.write_bytes(PDF)
+    caixa = _caixa(tmp_path, [])
+    monkeypatch.setattr(entrada, "VERSAO_LEITURA", 1)
+    esperando = caixa.receber(PDF, "boleto.pdf", "telegram", "Maria")
+    conferido = caixa.receber(PDF + b"2", "conferido.pdf", "telegram", "Maria")
+    ilegivel = caixa.receber(b"ilegivel %PDF", "ruim.pdf", "email", "Energia SA")
+    caixa.marcar_lancados({conferido["arquivo_id"]})
+    monkeypatch.setattr(entrada, "VERSAO_LEITURA", 2)
+
+    lidos = []
+
+    def leitor_novo(dados, nome):
+        lidos.append(nome)
+        if nome == "ruim.pdf":
+            return {"boletos": [], "pix": [], "arquivo": {"id": "b" * 32}}
+        return {"boletos": [{"campos": {"beneficiario": {"valor": "Energia do Vale SA"}}}], "pix": [], "arquivo": {"id": "a" * 32}}
+
+    caixa.processar = leitor_novo
+    assert caixa.reler_antigos(lambda id_: guardado) == 1
+    assert sorted(lidos) == ["boleto.pdf", "ruim.pdf"]  # o que já foi conferido não muda
+    item = caixa.obter(esperando["id"])
+    assert item["resumo"]["beneficiario"] == "Energia do Vale SA" and item["arquivo_id"] == "a" * 32
+    assert item["recebido_em"] == esperando["recebido_em"] and item["remetente"] == "Maria"
+    assert caixa.obter(ilegivel["id"])["erro"] == ilegivel["erro"]  # continua sem leitura: fica como estava
+    assert caixa.reler_antigos(lambda id_: guardado) == 0 and len(lidos) == 2  # uma vez só
+
+
+def test_resposta_avisa_quando_o_codigo_de_barras_nao_foi_lido(tmp_path):
+    caixa = _caixa(tmp_path, [])
+    aviso = {"nivel": "erro", "codigo": "sem_codigo", "mensagem": "Não foi possível ler a linha digitável."}
+    caixa.processar = lambda dados, nome: {"boletos": [{"campos": {"beneficiario": {"valor": "Energia SA"}}, "alertas": [aviso]}],
+                                           "pix": [], "arquivo": {"id": "a" * 32}}
+    item = caixa.receber(b"foto", "foto.jpg", "telegram", "Maria")
+    assert item["estado"] == "pendente" and aviso["mensagem"] in caixa._mensagem_resposta(item)
+
+
 def test_primeira_verificacao_sem_emails_recentes_comeca_do_ultimo(tmp_path):
     caixa = _caixa(tmp_path, [])
     caixa.configurar({"email": {"servidor": "imap.x.com", "usuario": "a@x.com", "senha": "senha-de-app"}})

@@ -432,7 +432,8 @@ def test_funcionarios_prestacao_de_servico_e_ferias(pagina, sistema):
     assert "Pagar até" in _texto(pagina, "#rh-f-conta") and "1/3 a mais" in _texto(pagina, "#rh-f-conta")
     pagina.click(".modal [data-salvar]")
     pagina.wait_for_selector("text=Férias marcadas. Pague até", timeout=20_000)
-    assert _texto(pagina, "#view").count("Motorista") == 2  # nas férias marcadas e nas férias de cada pessoa
+    # A função aparece nas férias marcadas e nas férias de cada pessoa (a lista é redesenhada depois do aviso)
+    pagina.wait_for_function("() => document.querySelector('#view').innerText.split('Motorista').length === 3", timeout=20_000)
     _ir(pagina, "funcionarios?aba=decimo")
     assert "Motorista" in _texto(pagina, "#view")
     assert not pagina.erros, pagina.erros

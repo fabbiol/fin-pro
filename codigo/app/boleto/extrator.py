@@ -34,15 +34,24 @@ from .codigo import (
     somente_digitos,
     tentar_corrigir,
 )
-from .imagem import endireitar_documento, melhorar_para_ocr
+from .imagem import achatar, endireitar_documento, melhorar_para_ocr
 from .leitores import DocumentoPDF, PaginaLida, abrir_imagem, eh_pdf, ler_codigos_barras, motor_ocr, texto_de_segmentos
+from .ocr import CONFIANCA_RUIM
 from .texto import (
     CampoTexto,
+    Segmento,
+    agrupar_linhas,
+    cnpj_valido,
+    eh_nota_fiscal,
+    emitente_da_nota,
     encontrar_codigos,
     encontrar_codigos_segmentos,
     extrair_campos,
+    extrair_cpf_cnpj,
     extrair_data,
     identificar_guia,
+    medir_curvatura,
+    nivelar,
     nome_no_cabecalho,
     normalizar,
     segmentar_palavras,
@@ -238,10 +247,16 @@ def consolidar(
 # --------------------------------------------------------------------------- apoio à leitura
 
 
-def _campos_de_texto(campos: dict[str, CampoTexto], fonte: str) -> dict[str, Campo]:
+def _campos_de_texto(campos: dict[str, CampoTexto], fonte: str, codigo: ResultadoCodigo | None = None) -> dict[str, Campo]:
+    # A página pode ter outras datas e valores ("Fatura anterior: vencimento..."): entre os lidos, vale o que bate com o código
+    do_codigo = {"vencimento": codigo.vencimento, "valor": codigo.valor} if codigo is not None and codigo.valido else {}
     resultado = {}
     for nome, c in campos.items():
         valor, confianca = c.valor, c.confianca
+        if do_codigo.get(nome) in c.alternativas:
+            valor = do_codigo[nome]
+        if nome == "documento_beneficiario" and fonte == "ocr" and "/" in valor and not cnpj_valido(somente_digitos(valor)):
+            continue  # o OCR errou algum número: melhor em branco do que o CNPJ de outra empresa
         if fonte == "ocr" and nome == "beneficiario" and isinstance(valor, str):
             segmentado = segmentar_palavras(valor)
             if segmentado != valor:
@@ -251,15 +266,30 @@ def _campos_de_texto(campos: dict[str, CampoTexto], fonte: str) -> dict[str, Cam
     return resultado
 
 
+# Fonte sem a tabela de letras: o acento vira caractere de controle ("MEC\x01NICA"). O \x02 é só o hífen de quebra de linha
+_ACENTO_PERDIDO = re.compile(r"[a-z][\x01\x03-\x08\x0e-\x1f]|[\x01\x03-\x08\x0e-\x1f][a-z]", re.I)
+
+
 def _texto_pdf_util(pagina: PaginaLida) -> bool:
-    if sum(ch.isalnum() for ch in pagina.texto) < 40:
+    if sum(ch.isalnum() for ch in pagina.texto) < 40 or _ACENTO_PERDIDO.search(pagina.texto):
         return False
     norm = normalizar(pagina.texto)
     return any(p in norm for p in ("venc", "benefici", "cedente", "valor", "pagador", "pagar", "total"))
 
 
+def _letras_lidas(segmentos) -> int:
+    return sum(ch.isalnum() for s in segmentos for ch in s.texto)
+
+
 def _pontuacao_ocr(segmentos) -> float:
     return sum(sum(ch.isalnum() for ch in s.texto) * s.confianca for s in segmentos)
+
+
+_PARECE_CNPJ = re.compile(r"\d[\d. ]{4,9}/ ?\d{3,4} ?-? ?\d{1,2}(?!\d)|cnp\W?j\W{0,3}\d{2}\W?\d{3}\W?\d{3}", re.I)
+
+
+# Variação da inclinação do texto que indica papel curvado ou amassado (em papel plano ela não passa de 0,03)
+CURVA_MINIMA = 0.045
 
 
 def _texto_vertical(segmentos) -> bool:
@@ -277,35 +307,45 @@ def _qualidade_layout(segmentos, altura: float) -> tuple[int, float]:
 
 
 def _ocr_pagina(pagina: PaginaLida, tentar_rotacoes: bool) -> None:
+    def ler(figura) -> list[Segmento]:
+        return motor_ocr.reconhecer(figura, pagina.indice, desvirar=False)
+
     imagem = pagina.imagem
-    segmentos = motor_ocr.reconhecer(imagem, pagina.indice)
+    segmentos = ler(imagem)
     pontos = _pontuacao_ocr(segmentos)
 
-    if tentar_rotacoes and _texto_vertical(segmentos):
-        # Sem código de barras para orientar: testa os dois sentidos e fica com o que forma o leiaute de boleto
-        melhor = (_qualidade_layout(segmentos, imagem.height), segmentos, imagem)
-        for angulo in (90, 270):
-            girada = imagem.rotate(angulo, expand=True, fillcolor="white")
-            tentativa = motor_ocr.reconhecer(girada, pagina.indice)
-            qualidade = _qualidade_layout(tentativa, girada.height)
-            if qualidade > melhor[0]:
-                melhor = (qualidade, tentativa, girada)
-        _, segmentos, imagem = melhor
+    if tentar_rotacoes:  # sem código de barras para orientar, a própria leitura mostra de que lado a página está
+        if _texto_vertical(segmentos):
+            giros = (90, 270)
+        elif pontos < 80:
+            giros = (90, 180, 270)
+        else:
+            giros = (180,) if pontos < _letras_lidas(segmentos) * CONFIANCA_RUIM else ()
+        giradas = [imagem.rotate(giro, expand=True, fillcolor="white") for giro in giros]
+        leituras = [(segmentos, imagem), *((ler(girada), girada) for girada in giradas)]
+        # De cabeça para baixo quase nada é lido; deitada, o OCR lê, mas cada linha sai na vertical
+        notas = [_pontuacao_ocr(lidos) * (0.5 if _texto_vertical(lidos) else 1) for lidos, _ in leituras]
+        legiveis = [leitura for leitura, nota in zip(leituras, notas, strict=True) if nota >= max(notas) * 0.7]
+        segmentos, imagem = max(legiveis, key=lambda leitura: _qualidade_layout(leitura[0], leitura[1].height))
         pontos = _pontuacao_ocr(segmentos)
-
-    if tentar_rotacoes and pontos < 80:
-        for angulo in (90, 270, 180):
-            girada = imagem.rotate(angulo, expand=True, fillcolor="white")
-            tentativa = motor_ocr.reconhecer(girada, pagina.indice)
-            if _pontuacao_ocr(tentativa) > pontos * 1.3:
-                imagem, segmentos, pontos = girada, tentativa, _pontuacao_ocr(tentativa)
 
     if pontos < 250:
         # Pouco texto reconhecido: tenta de novo com iluminação uniformizada (sombras, papel amarelado)
         tratada = melhorar_para_ocr(imagem)
-        tentativa = motor_ocr.reconhecer(tratada, pagina.indice)
+        tentativa = ler(tratada)
         if _pontuacao_ocr(tentativa) > pontos * 1.15:
             segmentos = tentativa
+
+    curvatura = medir_curvatura(segmentos)
+    pontos, segmentos = _pontuacao_ocr(segmentos), _nivelar_e_reler(imagem, segmentos)
+    if curvatura is not None and curvatura.variacao > CURVA_MINIMA:
+        plana = achatar(imagem, curvatura.desvio)
+        tentativa = ler(plana)
+        if _pontuacao_ocr(tentativa) >= pontos * 0.9:
+            tentativa = _nivelar_e_reler(plana, tentativa)
+            # Onde há pouco texto para medir a curva, a linha digitável pode sair pior do que estava
+            if _tem_codigo(tentativa) or not _tem_codigo(segmentos):
+                imagem, segmentos = plana, tentativa
 
     pagina.imagem = imagem
     pagina.segmentos = segmentos
@@ -314,9 +354,47 @@ def _ocr_pagina(pagina: PaginaLida, tentar_rotacoes: bool) -> None:
     pagina.largura, pagina.altura = imagem.size
 
 
+def _tem_codigo(segmentos: list[Segmento]) -> bool:
+    return any(c.resultado.valido for c in encontrar_codigos_segmentos(segmentos))
+
+
+def _nivelar_e_reler(imagem, segmentos: list[Segmento]) -> list[Segmento]:
+    """Nivela as posições e lê de novo a linha digitável e o CNPJ em que o OCR engoliu dígitos.
+
+    O que foi relido só entra no lugar se os dígitos verificadores baterem.
+    """
+    nivelados = nivelar(segmentos)
+    na_foto = {id(n): s for n, s in zip(nivelados, segmentos, strict=True)}
+
+    def reler(trechos: list[Segmento], confere) -> None:
+        for esticar in (1.6, 1.3, 2.0):
+            textos = [motor_ocr.reler(imagem, na_foto[id(s)], esticar) for s in trechos]
+            if confere(" ".join(textos)):
+                for s, novo in zip(trechos, textos, strict=True):
+                    s.texto = novo
+                return
+
+    def tem_codigo(texto: str) -> bool:
+        return any(c.resultado.valido for c in encontrar_codigos(texto))
+
+    def tem_cnpj(texto: str) -> bool:
+        return cnpj_valido(somente_digitos(extrair_cpf_cnpj(texto)))
+
+    for linha in agrupar_linhas(nivelados):
+        texto = " ".join(s.texto for s in linha)
+        if 36 <= len(somente_digitos(texto)) <= 60 and not tem_codigo(texto):
+            reler([s for s in linha if len(somente_digitos(s.texto)) >= 8], tem_codigo)
+        for s in linha:
+            if _PARECE_CNPJ.search(s.texto) and not tem_cnpj(s.texto):
+                reler([s], tem_cnpj)
+    return nivelados
+
+
 def _ocr_complementar(pagina: PaginaLida) -> SimpleNamespace:
-    segmentos = motor_ocr.reconhecer(pagina.imagem, pagina.indice)
-    return SimpleNamespace(segmentos=segmentos, texto=texto_de_segmentos(segmentos), altura=pagina.imagem.height)
+    """``escala``: quanto vale 1 pixel desta leitura nas medidas da página."""
+    segmentos = _nivelar_e_reler(pagina.imagem, motor_ocr.reconhecer(pagina.imagem, pagina.indice))
+    return SimpleNamespace(segmentos=segmentos, texto=texto_de_segmentos(segmentos), altura=pagina.imagem.height,
+                           escala=pagina.altura / pagina.imagem.height, fonte="ocr")
 
 
 def _completar_emissor(campos_doc: dict[str, Campo], codigo: ResultadoCodigo | None, segmentos, texto: str,
@@ -329,6 +407,13 @@ def _completar_emissor(campos_doc: dict[str, Campo], codigo: ResultadoCodigo | N
             campos_doc["beneficiario"] = Campo(guia, fonte, 0.9)
             campos_doc.pop("documento_beneficiario", None)
             return
+    if codigo is None and eh_nota_fiscal(texto):
+        campos_doc.pop("beneficiario", None)
+        campos_doc.pop("documento_beneficiario", None)
+        vendedor = emitente_da_nota(segmentos)
+        if vendedor:
+            campos_doc["beneficiario"] = Campo(vendedor, fonte, 0.6)
+        return
     if "beneficiario" in campos_doc:
         return
     nome, documento = nome_no_cabecalho(segmentos, altura)
@@ -356,12 +441,13 @@ def _desempatar(sugestoes: list[ResultadoCodigo], campos_doc: dict[str, Campo]) 
 
 
 def _codigos_da_pagina(barras, codigos_texto, altura: float, fonte_texto: str) -> dict[str, dict]:
+    """Códigos válidos da página. ``ys``: onde cada um aparece (linha digitável e/ou código de barras)."""
     encontrados: dict[str, dict] = {}
     for leitura in barras:
         r = analisar(leitura.digitos)
         if r and r.valido:
             encontrados.setdefault(r.codigo_barras, {
-                "resultado": r, "fonte": "codigo_barras", "confianca": 0.99, "y": leitura.y_centro * altura,
+                "resultado": r, "fonte": "codigo_barras", "confianca": 0.99, "ys": [leitura.y_centro * altura],
             })
     for c in codigos_texto:
         if not c.resultado.valido:
@@ -369,12 +455,86 @@ def _codigos_da_pagina(barras, codigos_texto, altura: float, fonte_texto: str) -
         chave = c.resultado.codigo_barras
         if chave in encontrados:
             encontrados[chave]["confianca"] = 0.995  # código de barras e texto concordam
-            continue
-        encontrados[chave] = {
-            "resultado": c.resultado, "fonte": fonte_texto,
-            "confianca": 0.97 if fonte_texto == "texto" else 0.9, "y": c.y,
-        }
+        else:
+            encontrados[chave] = {
+                "resultado": c.resultado, "fonte": fonte_texto, "confianca": 0.97 if fonte_texto == "texto" else 0.9, "ys": [],
+            }
+        if c.y is not None:
+            encontrados[chave]["ys"].append(c.y)
     return encontrados
+
+
+def _localizar_boletos(encontrados: dict[str, dict], largura: float) -> list[dict]:
+    """Os boletos da página, de cima para baixo, com a ``faixa`` da ficha e os ``limites`` com os vizinhos.
+
+    A ficha de compensação vai da linha digitável (em cima) até o código de barras (embaixo). Num carnê, o código de
+    barras de um fica colado no cabeçalho do seguinte: sem os limites, cada boleto pegaria os dados do vizinho.
+    """
+    folga = largura * 0.015
+    itens = sorted(encontrados.values(), key=lambda i: min(i["ys"], default=0))
+    for item in itens:
+        ys = item["ys"]
+        if ys and len(ys) == 1 and item["resultado"].tipo == BANCARIO:  # só um dos dois foi lido: a ficha tem ~metade da largura
+            ys = [ys[0], ys[0] + largura * (-0.5 if item["fonte"] == "codigo_barras" else 0.5)]
+        item["faixa"], item["limites"] = (min(ys), max(ys)) if ys else None, None
+    for i, item in enumerate(itens):
+        antes, depois = itens[i - 1] if i else item, itens[i + 1] if i + 1 < len(itens) else item
+        if len(itens) == 1 or not (antes["ys"] and item["ys"] and depois["ys"]):
+            continue
+        infinito = float("inf")
+        topo, base = min(item["ys"]), max(item["ys"])
+        de = max(max(antes["ys"]), min(antes["faixa"][1], topo - folga)) if antes is not item else -infinito
+        ate = min(min(depois["ys"]), max(depois["faixa"][0], base + folga)) if depois is not item else infinito
+        if de < topo and base < ate:
+            item["limites"] = (de, ate)
+            item["faixa"] = (max(item["faixa"][0], de), min(item["faixa"][1], ate))
+    return itens
+
+
+def _campos_do_boleto(leituras: list[SimpleNamespace], item: dict | None, codigo: ResultadoCodigo | None, sozinho: bool) -> dict[str, Campo]:
+    """Campos de um boleto. Com mais de uma leitura da mesma página (texto do PDF e OCR), fica o mais confiável de cada."""
+    campos: dict[str, Campo] = {}
+    faixa, limites = (item["faixa"], item["limites"]) if item else (None, None)
+    for leitura in leituras:
+        segmentos, texto = leitura.segmentos, leitura.texto
+        if limites:
+            segmentos = [s for s in segmentos if limites[0] < s.cy * leitura.escala < limites[1]]
+            texto = texto_de_segmentos(segmentos)
+        posicao = tuple(y / leitura.escala for y in faixa) if faixa else None
+        for nome, campo in _campos_de_texto(extrair_campos(segmentos, texto, posicao, leitura.altura), leitura.fonte, codigo).items():
+            if nome not in campos or campo.confianca > campos[nome].confianca:
+                campos[nome] = campo
+    ultima = leituras[-1]
+    if sozinho or (codigo is not None and codigo.tipo == ARRECADACAO):
+        _completar_emissor(campos, codigo, ultima.segmentos, "\n".join(leitura.texto for leitura in leituras), ultima.altura, ultima.fonte)
+    elif "beneficiario" not in campos:  # carnê em que só um dos canhotos saiu legível: o emissor é o mesmo
+        da_pagina = _campos_de_texto(extrair_campos(ultima.segmentos, ultima.texto, None, ultima.altura), ultima.fonte)
+        for nome in ("beneficiario", "documento_beneficiario"):
+            if nome in da_pagina:
+                campos[nome] = Campo(da_pagina[nome].valor, ultima.fonte, 0.6)
+    return campos
+
+
+def unir_repetidos(boletos: list[dict]) -> list[dict]:
+    """O mesmo boleto em mais de uma via ou página vira um só, completado com o que as outras vias têm a mais."""
+    unicos: dict[str, dict] = {}
+    saida = []
+    for boleto in boletos:
+        chave = boleto["codigo"]["codigo_barras"] if boleto["codigo"] and boleto["codigo"]["valido"] else None
+        primeiro = unicos.get(chave) if chave else None
+        if primeiro is None:
+            saida.append(boleto)
+            if chave:
+                unicos[chave] = boleto
+            continue
+        for nome, campo in boleto["campos"].items():
+            atual = primeiro["campos"].get(nome)
+            if atual is None or campo["confianca"] > atual["confianca"]:
+                primeiro["campos"][nome] = campo
+        primeiro["campos"] = {k: primeiro["campos"][k] for k in ORDEM_CAMPOS if k in primeiro["campos"]}
+        primeiro["alertas"] = [a for a in primeiro["alertas"] if (a["codigo"] or "").removeprefix("ausente_") not in primeiro["campos"]]
+        _recalcular_confianca(primeiro)
+    return saida
 
 
 def _recalcular_confianca(boleto: dict) -> None:
@@ -526,8 +686,11 @@ def ler_arquivo(dados: bytes, *, planilha=None, referencia: date | None = None, 
         if tipo_arquivo == "imagem" or not _texto_pdf_util(pagina):
             if ocr_disponivel:
                 progresso(pagina=pagina.indice + 1, paginas=quantidade, etapa="ocr")
+                antes = pagina.imagem
                 _ocr_pagina(pagina, tentar_rotacoes=not barras)
                 ocr_usado = True
+                if pagina.imagem is not antes:  # agora de pé e reta: a posição de cada código também mudou
+                    barras = max(ler_codigos_barras(pagina.imagem), barras, key=len)
             else:
                 avisos.append("OCR indisponível: apenas o código de barras pôde ser lido desta página.")
 
@@ -538,42 +701,28 @@ def ler_arquivo(dados: bytes, *, planilha=None, referencia: date | None = None, 
             codigos_texto += [c for c in encontrar_codigos(pagina.texto, referencia) if c.resultado.valido]
         encontrados = _codigos_da_pagina(barras, codigos_texto, pagina.altura, fonte_texto)
 
-        # ---- PDF escaneado com camada de texto (OCR do scanner): complementa com o nosso OCR
-        complemento = None
-        if pagina.origem_texto == "pdf" and pagina.escaneada and ocr_disponivel and pagina.imagem is not None:
-            campos_teste = extrair_campos(pagina.segmentos, pagina.texto, None, pagina.altura)
-            if not encontrados or not {"beneficiario", "numero_documento", "vencimento", "valor"} <= campos_teste.keys():
+        # ---- texto do PDF incompleto (OCR ruim do scanner, formulário desenhado como imagem): complementa com o nosso OCR
+        leituras = [SimpleNamespace(segmentos=pagina.segmentos, texto=pagina.texto, altura=pagina.altura, escala=1.0, fonte=fonte_texto)]
+        if pagina.origem_texto == "pdf" and (pagina.escaneada or encontrados) and ocr_disponivel and pagina.imagem is not None:
+            so_contas = encontrados and all(i["resultado"].tipo == ARRECADACAO for i in encontrados.values())
+            essenciais = {"beneficiario", "vencimento", "valor"} | (set() if so_contas else {"numero_documento"})
+            lidos = _campos_do_boleto(leituras, None, next((i["resultado"] for i in encontrados.values()), None), True)
+            if not encontrados or not essenciais <= lidos.keys():
                 progresso(pagina=pagina.indice + 1, paginas=quantidade, etapa="ocr")
-                complemento = _ocr_complementar(pagina)
+                leituras.append(_ocr_complementar(pagina))
                 ocr_usado = True
                 if not encontrados:
-                    codigos_ocr = encontrar_codigos_segmentos(complemento.segmentos, referencia)
-                    for chave, item in _codigos_da_pagina([], codigos_ocr, complemento.altura, "ocr").items():
-                        if item["y"] is not None:
-                            item["y"] *= pagina.altura / complemento.altura
-                        encontrados[chave] = item
+                    codigos_ocr = encontrar_codigos_segmentos(leituras[-1].segmentos, referencia)
+                    for c in codigos_ocr:
+                        c.y *= leituras[-1].escala
+                    encontrados = _codigos_da_pagina([], codigos_ocr, pagina.altura, "ocr")
                     codigos_texto += [c for c in codigos_ocr if not c.resultado.valido]
 
-        def campos_para(y_ref: float | None, codigo: ResultadoCodigo | None) -> dict[str, Campo]:
-            campos = _campos_de_texto(extrair_campos(pagina.segmentos, pagina.texto, y_ref, pagina.altura), fonte_texto)
-            if complemento is not None:
-                y_ocr = y_ref * complemento.altura / pagina.altura if y_ref is not None else None
-                extras = _campos_de_texto(extrair_campos(complemento.segmentos, complemento.texto, y_ocr, complemento.altura), "ocr")
-                for nome, campo in extras.items():
-                    campos.setdefault(nome, campo)
-            if y_ref is None:
-                segs, texto, altura, fonte = (
-                    (complemento.segmentos, pagina.texto + "\n" + complemento.texto, complemento.altura, "ocr")
-                    if complemento is not None else (pagina.segmentos, pagina.texto, pagina.altura, fonte_texto)
-                )
-                _completar_emissor(campos, codigo, segs, texto, altura, fonte)
-            return campos
-
-        multiplos = len(encontrados) > 1
         if encontrados:
-            for item in sorted(encontrados.values(), key=lambda i: i["y"] if i["y"] is not None else 0):
+            itens = _localizar_boletos(encontrados, pagina.largura)
+            for item in itens:
                 boletos.append(consolidar(
-                    item["resultado"], campos_doc=campos_para(item["y"] if multiplos else None, item["resultado"]),
+                    item["resultado"], campos_doc=_campos_do_boleto(leituras, item, item["resultado"], len(itens) == 1),
                     referencia=referencia, fonte_codigo=item["fonte"], confianca_codigo=item["confianca"],
                     planilha=planilha, pagina=pagina.indice,
                 ))
@@ -582,7 +731,7 @@ def ler_arquivo(dados: bytes, *, planilha=None, referencia: date | None = None, 
         invalidos = [c for c in codigos_texto if not c.resultado.valido]
         if invalidos:
             invalido = invalidos[0]
-            campos_doc = campos_para(None, invalido.resultado)
+            campos_doc = _campos_do_boleto(leituras, None, invalido.resultado, True)
             escolhido = _desempatar(invalido.sugestoes, campos_doc)
             if escolhido is not None:
                 boletos.append(consolidar(
@@ -595,7 +744,7 @@ def ler_arquivo(dados: bytes, *, planilha=None, referencia: date | None = None, 
                     planilha=planilha, sugestoes=invalido.sugestoes, pagina=pagina.indice,
                 ))
         else:
-            campos_doc = campos_para(None, None)
+            campos_doc = _campos_do_boleto(leituras, None, None, True)
             if {"vencimento", "valor", "numero_documento"} & campos_doc.keys():
                 sem_codigo.append((len(campos_doc), consolidar(
                     None, campos_doc=campos_doc, referencia=referencia, planilha=planilha, pagina=pagina.indice,
@@ -603,8 +752,13 @@ def ler_arquivo(dados: bytes, *, planilha=None, referencia: date | None = None, 
 
     if not boletos and sem_codigo:
         boletos.append(max(sem_codigo, key=lambda item: item[0])[1])
+        if eh_nota_fiscal(textos[boletos[0]["pagina"]]):
+            next(a for a in boletos[0]["alertas"] if a["codigo"] == "sem_codigo")["mensagem"] = (
+                "Este arquivo parece ser uma nota fiscal (DANFE), que não tem código de barras para pagar. Envie o boleto dela."
+            )
 
     progresso(pagina=quantidade, paginas=quantidade, etapa="concluindo")
+    boletos = unir_repetidos(boletos)
     harmonizar_beneficiarios(boletos, planilha)
 
     return {

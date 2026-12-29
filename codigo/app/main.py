@@ -45,6 +45,16 @@ def _aquecer_ocr() -> None:
         log.exception("Falha ao carregar o OCR")
 
 
+def _reler_caixa_de_entrada() -> None:
+    """Depois de uma melhoria no leitor. Em segundo plano: cada foto leva alguns segundos."""
+    try:
+        relidos = contexto.caixa_entrada.reler_antigos(contexto.arquivos.caminho_original)
+        if relidos:
+            log.info("Caixa de entrada: %d arquivo(s) lidos de novo com o leitor novo", relidos)
+    except Exception:
+        log.exception("Falha ao reler a caixa de entrada")
+
+
 def _limpar_temporarios() -> None:
     try:
         referenciados = set()
@@ -187,6 +197,7 @@ async def lifespan(_app: FastAPI):
     except Exception:
         log.exception("Falha ao ajustar o backup e as notificações para este sistema")
     threading.Thread(target=_aquecer_ocr, daemon=True).start()
+    threading.Thread(target=_reler_caixa_de_entrada, daemon=True).start()
     contexto.fila.iniciar_agendador()
     if hasattr(contexto.planilha, "iniciar_sincronizacao"):
         contexto.planilha.iniciar_sincronizacao()  # mantém a planilha Excel igual ao banco

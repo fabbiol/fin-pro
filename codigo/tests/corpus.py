@@ -6,7 +6,9 @@ Cobre layouts e situações comuns do dia a dia:
 * guia de tributo (DAS);
 * carnê com 3 boletos na mesma página;
 * PDF escaneado (só imagem, levemente torto e com ruído);
-* foto de boleto em papel (perspectiva, sombra, desfoque e compressão JPEG).
+* foto de boleto em papel (perspectiva, sombra, desfoque e compressão JPEG);
+* foto de perto de papel curvado, com sombra e sem as bordas da folha;
+* o mesmo boleto em duas vias.
 
 Cada gerador devolve os valores esperados, usados pelos testes.
 """
@@ -79,6 +81,20 @@ def bancario_rotulos_inline(destino: Path) -> dict:
     c.save()
     return {"linha": linha, "beneficiario": "CLÍNICA ODONTOLÓGICA SORRISO FELIZ LTDA", "cnpj": "98.765.432/0001-10",
             "documento": "2026-000781", "vencimento": venc, "valor": valor}
+
+
+def nota_fiscal(destino: Path) -> None:
+    """DANFE sem boleto: tem vencimento, valor e a chave de 44 dígitos, mas nada para pagar."""
+    c = canvas.Canvas(str(destino), pagesize=A4)
+    _, h = A4
+    linhas = [("DANFE - Documento Auxiliar da Nota Fiscal Eletrônica", 8), ("VENDEDORA MODELO DE PECAS LTDA", 11),
+              ("CHAVE DE ACESSO", 6), ("5126 1211 2223 3300 0181 5500 1000 0654 0110 0123 4567", 8), ("CNPJ 11.222.333/0001-81", 8),
+              ("DESTINATÁRIO / REMETENTE", 7), ("NOME / RAZÃO SOCIAL", 6), ("COMPRADORA EXEMPLO LTDA", 9), ("CNPJ / CPF", 6),
+              ("44.555.666/0001-81", 9), ("DUPLICATA", 7), ("Vencimento: 10/01/2027", 8), ("Valor: 1.234,56", 8)]
+    for i, (texto, tamanho) in enumerate(linhas):
+        c.setFont("Helvetica", tamanho)
+        c.drawString(12 * mm, h - (15 + 6 * i) * mm, texto)
+    c.save()
 
 
 def conta_de_energia(destino: Path) -> dict:
@@ -230,3 +246,28 @@ def foto_de_papel(origem_pdf: Path, destino: Path, semente: int = 3, angulo: flo
     quadro = np.clip(quadro.astype(np.float32) * gradiente, 0, 255).astype(np.uint8)
     quadro = cv2.GaussianBlur(quadro, (3, 3), 0.9)
     Image.fromarray(quadro).resize((W * 3 // 4, H * 3 // 4), Image.LANCZOS).save(destino, "JPEG", quality=72)
+
+
+def foto_de_papel_curvado(origem_pdf: Path, destino: Path, curva: float = 0.02, semente: int = 5) -> None:
+    """Foto de perto: a folha ocupa o quadro todo, com sombra de um lado, e não ficou esticada na mesa."""
+    import cv2
+
+    papel = np.array(_renderizar(origem_pdf, 2.4))
+    altura, largura = papel.shape[:2]
+    ys, xs = np.indices((altura, largura), dtype=np.float32)
+    papel = cv2.remap(papel, xs, ys + curva * altura * np.sin(xs / largura * np.pi), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    luz = np.linspace(0.55, 1.02, largura, dtype=np.float32)[None, :, None]
+    ruido = np.random.default_rng(semente).normal(0, 4, (altura, largura, 1))
+    foto = Image.fromarray(np.clip(papel * luz + ruido, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.8))
+    foto.rotate(1.5, resample=Image.BICUBIC, fillcolor=(150, 148, 145)).save(destino, "JPEG", quality=75)
+
+
+def duas_vias(origem_pdf: Path, destino: Path) -> None:
+    """PDF com o mesmo boleto em duas páginas (via do pagador e via do banco)."""
+    import pypdfium2 as pdfium
+
+    origem, novo = pdfium.PdfDocument(str(origem_pdf)), pdfium.PdfDocument.new()
+    novo.import_pages(origem, [0, 0])
+    novo.save(str(destino))
+    novo.close()
+    origem.close()
