@@ -1,4 +1,4 @@
-"""Contas da aba Funcionários: a diária da Prestação de Serviço, domingos e feriados, férias e 13º.
+"""Contas da aba Funcionários: a diária da Prestação de Serviço, domingos e feriados, prazos, férias e 13º.
 
 São contas puras (sem banco nem tela), para conferir e avisar. O valor oficial é sempre o do holerite da contabilidade.
 
@@ -7,12 +7,15 @@ De onde vêm as regras:
 * **Prestação de Serviço**: é a conta da empresa. 8 horas valem 1 diária, e a diária é o salário do mês dividido por 26,
   com 50% a mais, em qualquer dia. O período fecha todo dia 20;
 * **férias**: CLT, arts. 129 a 145, e 1/3 a mais (Constituição, art. 7º, XVII);
+* **prazos**: salário até o 5º dia útil (CLT, art. 459, § 1º), férias 2 dias antes (art. 145) e rescisão em 10 dias (art. 477,
+  § 6º). No 5º dia útil o sábado conta, e domingo e feriado não, inclusive o da cidade (IN 1/1989 do Ministério do Trabalho);
 * **13º**: Leis 4.090/1962 e 4.749/1965; Decreto 10.854/2021, arts. 76 a 80. A 1ª parcela sai inteira; os descontos são
   todos na 2ª, sobre o 13º inteiro: o INSS (Portaria Interministerial MPS/MF 13/2026) e o imposto de renda (IN RFB
   1.500/2014, art. 13, com a tabela da Lei 15.191/2025 e a redução da Lei 15.270/2025). Os centavos são cortados, e não
   arredondados, em cada faixa (Manual do eSocial).
 
-Feriados municipais e estaduais, Carnaval e Corpus Christi não aparecem: só os nacionais.
+Os feriados são os nacionais e os da cidade (``CITY_HOLIDAYS``), que a pessoa pode mudar na tela (veja ``holidays``). Ponto
+facultativo, como o Carnaval, não é feriado para a empresa.
 """
 
 from __future__ import annotations
@@ -27,6 +30,10 @@ TWO_REST_DAYS_SINCE = date(2026, 12, 16)  # dois dias de descanso por semana (o 
 FIXED_HOLIDAYS = {(1, 1): "Ano-Novo", (4, 21): "Tiradentes", (5, 1): "Dia do Trabalho", (9, 7): "Independência",
                   (10, 12): "Nossa Senhora Aparecida", (11, 2): "Finados", (11, 15): "Proclamação da República",
                   (12, 25): "Natal"}
+# Feriados de Mirassol d'Oeste (MT): Leis municipais 695/2003, 1.554/2019 e 1.649/2021. O calendário sai todo ano em decreto; o
+# de 2027 é o Decreto 5.429/2026. Quando: "MM-DD" todo ano, "AAAA-MM-DD" uma vez só, "pascoa+60" 60 dias depois da Páscoa.
+CITY_HOLIDAYS = (("Falecimento do Padre Thiago Cheza", "02-27"), ("Emancipação Política do Município", "05-14"),
+                 ("Corpus Christi", "pascoa+60"), ("Aniversário do Município", "10-28"))
 FULL_VACATION = 30
 THIRTEENTH_FIRST, THIRTEENTH_SECOND = (11, 30), (12, 20)  # prazos das duas parcelas do 13º
 # As tabelas de cada ano, para estimar os descontos do 13º. Um ano que ainda não está aqui usa a mais nova que houver.
@@ -67,8 +74,18 @@ def _easter(year: int) -> date:
     return date(year, month, day + 1)
 
 
+def holiday_date(when: str, year: int) -> date | None:
+    """O dia de um feriado da cidade nesse ano. ``None`` = nesse ano não há (foi uma vez só, ou é 29/02)."""
+    try:
+        day = (_easter(year) + timedelta(days=int(when.removeprefix("pascoa"))) if when.startswith("pascoa")
+               else date.fromisoformat(when if len(when) == 10 else f"{year}-{when}"))
+    except ValueError:
+        return None
+    return day if day.year == year else None
+
+
 @lru_cache(maxsize=64)
-def _holidays(year: int) -> dict[date, str]:
+def national_holidays(year: int) -> dict[date, str]:
     days = {date(year, month, day): name for (month, day), name in FIXED_HOLIDAYS.items()}
     days[_easter(year) - timedelta(days=2)] = "Sexta-feira Santa"
     if year >= 2024:  # Lei 14.759/2023
@@ -76,9 +93,17 @@ def _holidays(year: int) -> dict[date, str]:
     return days
 
 
+@lru_cache(maxsize=64)
+def _city_days(year: int, registered: tuple) -> dict[date, str]:
+    return {day: name for name, when in registered if (day := holiday_date(when, year))}
+
+
+city_holidays: tuple[tuple[str, str], ...] = CITY_HOLIDAYS  # os que valem agora: ``holidays.load`` troca pelos da tela
+
+
 def holiday(day: date) -> str:
-    """O nome do feriado nacional, ou "" num dia comum."""
-    return _holidays(day.year).get(day, "")
+    """O nome do feriado, nacional ou da cidade, ou "" num dia comum."""
+    return national_holidays(day.year).get(day) or _city_days(day.year, city_holidays).get(day, "")
 
 
 def month_bounds(month: str) -> tuple[date, date]:
@@ -105,6 +130,20 @@ def previous_business_day(day: date) -> date:
     while day.weekday() >= 5 or holiday(day):
         day -= timedelta(days=1)
     return day
+
+
+def salary_deadline(month: str) -> date:
+    """Último dia para pagar o salário do mês: o 5º dia útil do mês seguinte. O sábado conta; domingo e feriado, não."""
+    day, left = month_bounds(month)[1], 5
+    while left:
+        day += timedelta(days=1)
+        left -= day.weekday() != 6 and not holiday(day)
+    return day
+
+
+def termination_deadline(departure: date) -> date:
+    """Último dia para pagar a rescisão: 10 dias depois da saída ou, se não for dia útil, o dia útil anterior."""
+    return previous_business_day(departure + timedelta(days=10))
 
 
 # --------------------------------------------------------------------------- Prestação de Serviço

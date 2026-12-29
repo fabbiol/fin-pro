@@ -32,7 +32,8 @@ function paint(target) {
     ${undated.length ? `<div class="rh-espaco">${notice("aviso", `<strong>Falta a data de admissão no cadastro:</strong> ${undated.map((p) => cardLink(p.funcionario_id, p.funcionario)).join(", ")}.
       Sem ela não dá para calcular as férias.`)}</div>` : ""}
     <section class="card tabela-card"><div class="card-cabecalho rh-cabecalho"><h3>${icone("calendario", 17)} Férias marcadas</h3>
-      <button class="btn btn-sm btn-primario" data-acao="marcar-ferias">${icone("mais", 15)} Marcar férias</button></div>
+      <div class="linha-botoes"><button class="btn btn-sm" data-acao="feriados">${icone("calendario", 15)} Feriados</button>
+        <button class="btn btn-sm btn-primario" data-acao="marcar-ferias">${icone("mais", 15)} Marcar férias</button></div></div>
       ${data.agenda.length ? `<div class="tabela-wrap">${scheduleHtml()}</div>` : `<div class="card-corpo sutil">Ninguém com férias marcadas daqui para a frente.</div>`}</section>
     <section class="card tabela-card"><div class="card-cabecalho rh-cabecalho"><h3>${icone("sol", 17)} Férias de cada pessoa</h3></div>
       <div class="tabela-wrap">${periodsHtml(data.pessoas)}</div>

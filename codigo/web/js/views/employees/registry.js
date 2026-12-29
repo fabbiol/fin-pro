@@ -30,6 +30,7 @@ function paint(target) {
       <label class="busca">${icone("busca", 16)}<input id="rh-busca-cadastro" class="input" type="search" value="${esc(q)}" autocomplete="off" placeholder="Buscar pelo nome, CPF ou função"
         aria-label="Buscar no cadastro" data-digitar="buscar-cadastro"></label>
       ${left ? `<label class="rh-marcar"><input type="checkbox" data-mudar="mostrar-quem-saiu" ${showLeft ? "checked" : ""}> Mostrar quem saiu (${left})</label>` : ""}
+      <button class="btn" data-acao="feriados">${icone("calendario", 16)} Feriados</button>
       <button class="btn btn-primario" data-acao="novo-funcionario">${icone("mais", 16)} Novo funcionário</button></div></section>
     <section class="card tabela-card" id="rh-cadastro">${listHtml()}</section>`;
 }

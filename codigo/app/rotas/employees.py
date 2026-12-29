@@ -1,4 +1,4 @@
-"""API da aba Funcionários: cadastro, holerites, Prestação de Serviço, férias, 13º e o resumo.
+"""API da aba Funcionários: cadastro, holerites, Prestação de Serviço, férias, 13º, feriados e o resumo.
 
 Tudo aqui exige a permissão "funcionarios" (veja ``acesso.permissao_da_rota``). Os holerites ficam numa pasta própria, que a
 rota geral dos arquivos não abre. O registro do servidor recebe só os números dos cadastros, nunca nomes ou valores.
@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import contexto as ctx
-from ..employees import overtime, overview, payslips, registry, reports, vacation
+from ..employees import holidays, overtime, overview, payslips, registry, reports, vacation
 from ..employees import labor_rules as rules
 from ..employees.base import EmployeeError, as_day, get, month_name, valid_month
 from ..tarefas import ErroTarefa
@@ -144,6 +144,15 @@ class ServiceSheet(BaseModel):
     mes: str = Field(..., max_length=7)
     celulas: list[ServiceCell] = Field(default_factory=list, max_length=5000)
     diarias: list[ServiceDaily] = Field(default_factory=list, max_length=500)
+
+
+class Holiday(BaseModel):
+    nome: str = Field("", max_length=200)
+    quando: str = Field("", max_length=12)  # "MM-DD" todo ano, "AAAA-MM-DD" uma vez só, "pascoa+60"
+
+
+class HolidayList(BaseModel):
+    feriados: list[Holiday] = Field(..., max_length=100)
 
 
 class ServicePaid(BaseModel):
@@ -415,3 +424,21 @@ def vacation_notice(id_: int):
 def thirteenth(ano: int | None = None):
     year = ano if ano and 2000 <= ano <= date.today().year + 1 else date.today().year
     return overview.thirteenth(year)
+
+
+# --------------------------------------------------------------------------- feriados
+
+
+@router.get("/feriados")
+def list_holidays(ano: int | None = None):
+    year = ano or date.today().year
+    if not 2020 <= year <= 2100:
+        raise EmployeeError(422, "ano_invalido", "Ano inválido.")
+    return holidays.of_year(year)
+
+
+@router.put("/feriados")
+def save_holidays(data: HolidayList, request: Request):
+    holidays.save([item.model_dump() for item in data.feriados])
+    log.info("Feriados da cidade mudados por %s: agora são %d", autor(request), len(data.feriados))
+    return holidays.of_year(date.today().year)

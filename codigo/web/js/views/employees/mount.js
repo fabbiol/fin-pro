@@ -2,6 +2,7 @@
 import { icone } from "../../icons.js";
 import { esc, mensagemErro } from "../../ui.js";
 import * as card from "./card.js";
+import * as holidays from "./holidays.js";
 import * as hours from "./hours.js";
 import * as payslips from "./payslips.js";
 import * as reading from "./reading.js";
@@ -13,7 +14,7 @@ import * as vacations from "./vacations.js";
 
 // Cada seção tem load(): busca os dados e devolve a função que desenha. open(params), se houver, recebe os filtros do endereço.
 const SECTIONS = { resumo: summary, holerites: payslips, ferias: vacations, decimo: thirteenth, horas: hours, cadastro: registry, ficha: card };
-const ACTIONS = Object.assign({ "tentar-de-novo": () => redraw() }, reading.actions, ...Object.values(SECTIONS).map((s) => s.actions));
+const ACTIONS = Object.assign({ "tentar-de-novo": () => redraw() }, reading.actions, holidays.actions, ...Object.values(SECTIONS).map((s) => s.actions));
 let turn = 0; // só vale o desenho mais novo: a resposta atrasada de um clique anterior é ignorada
 
 const listen = (attribute) => (e) => {
