@@ -3,7 +3,8 @@
 import { api } from "../../api.js";
 import { icone } from "../../icons.js";
 import { brl, dataBR, esc, hojeISO } from "../../ui.js";
-import { API, count, empty, loadPeople, notice, PAGE, personCell, summaryItem, THIRTEENTH, view } from "./state.js";
+import { changeKind, removePayslips } from "./payslips.js";
+import { API, count, empty, loadPeople, notice, PAGE, PAID, personCell, summaryItem, THIRTEENTH, uploadButton, view } from "./state.js";
 
 const STATUS = { "Paga": "ok", "A pagar": "aviso", "Atrasada": "erro", "Aguardando": "info", "Sem holerite": "aviso", "Na rescisão": "apagado", "Sem direito": "apagado",
   "No holerite da 2ª": "ok", "Parcela única": "apagado", "Nada a pagar": "apagado" };
@@ -31,7 +32,9 @@ function paint(target) {
   target.innerHTML = `
     <section class="card barra-filtros caixa-periodo"><div class="caixa-navegar">${nav(-1, "Ano anterior", "‹")}<strong aria-live="polite">13º de ${data.ano}</strong>${nav(1, "Próximo ano", "›")}</div>
       <span>${deadline(first)} · ${deadline(second)}</span><span class="espaco"></span>
-      <a class="btn btn-sm" href="${PAGE}?aba=holerites&ano=${data.ano}&tipo=${encodeURIComponent(THIRTEENTH)}">${icone("arquivo", 15)} Holerites do 13º</a></section>
+      ${uploadButton("Enviar holerites do 13º", "btn btn-sm")}</section>
+    ${data.guardados.length ? `<section class="card rh-guardados"><h3>${icone("arquivo", 17)} Holerites guardados</h3>
+      <ul class="lista-entrada">${data.guardados.map(savedHtml).join("")}</ul></section>` : ""}
     ${people.length ? `<section class="resumo-lista rh-quatro">
       ${summaryItem("13º inteiro", brl(total.total), total.sem_salario ? `${total.sem_salario} sem o salário no cadastro` : count(people.length, "pessoa", "pessoas"))}
       ${summaryItem("Descontos", brl(total.inss + total.irrf + total.outros),
@@ -53,6 +56,20 @@ function paint(target) {
     ${people.some((p) => p.sem_admissao) ? `<div class="rh-espaco">${notice("info", "Sem a data de admissão no cadastro, a conta considera o ano inteiro.")}</div>` : ""}`;
 }
 
+/** Os holerites guardados de uma parcela: ver, dizer que a parcela é outra ou excluir todos. */
+function savedHtml({ parcela: part, holerites: payslips }) {
+  const paid = payslips.filter((p) => p.status === PAID).length;
+  const state = !paid ? "a pagar" : paid === payslips.length ? "já pagos" : `${count(paid, "já pago", "já pagos")}`;
+  const link = `${PAGE}?${new URLSearchParams({ aba: "holerites", ano: data.ano, tipo: THIRTEENTH, parcela: part })}`;
+  return `<li data-parcela="${esc(part)}"><div class="info"><span class="titulo">${esc(part)}</span><span class="sutil">${count(payslips.length, "holerite", "holerites")} · ${
+    brl(payslips.reduce((sum, p) => sum + p.valor, 0))} · ${state}</span></div>
+    <div class="acoes"><a class="btn btn-sm" href="${link}" aria-label="Ver os holerites: ${esc(part)}">${icone("olho", 14)} Ver</a>
+      <button class="btn btn-sm" data-acao="mudar-parcela" aria-label="Mudar a parcela dos holerites: ${esc(part)}">${icone("editar", 14)} Mudar a parcela</button>
+      <button class="btn btn-sm rh-excluir" data-acao="excluir-parcela" aria-label="Excluir os holerites: ${esc(part)}">${icone("lixeira", 14)} Excluir</button></div></li>`;
+}
+
+const savedOf = (button) => data.guardados.find((group) => group.parcela === button.closest("[data-parcela]").dataset.parcela).holerites;
+
 function rowHtml(p) {
   const money = (value, label, estimated, extra = "") => `<td class="num" data-rotulo="${esc(label)}"><span class="${estimated ? "rh-estimado" : ""}">${
     value || (!estimated && extra) ? brl(value || 0) : "—"}</span>${extra}</td>`;
@@ -68,6 +85,8 @@ function rowHtml(p) {
 }
 
 export const actions = {
+  "mudar-parcela": (button) => changeKind(savedOf(button)),
+  "excluir-parcela": (button) => removePayslips(savedOf(button), button),
   "ano-do-decimo": (button) => {
     year = button.dataset.ano;
     view.redraw();

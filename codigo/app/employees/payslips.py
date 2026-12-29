@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -20,7 +21,7 @@ from ..boleto.texto import cnpj_valido
 from . import labor_rules as rules
 from . import payslip_reader, registry, vacation
 from .base import EmployeeError, add, as_day, center, change, get, lock, month_name, remove, rows, text, valid_month, write
-from .models import INSTALLMENTS, PAID, PAYMENT, PAYSLIP_TYPES, PENDING, THIRTEENTH, VACATION
+from .models import INSTALLMENTS, OVERTIME, PAID, PAYMENT, PAYSLIP_TYPES, PENDING, THIRTEENTH, VACATION
 from .payslip_reader import name_parts, plain
 
 SHEET = "holerites"
@@ -56,6 +57,11 @@ def key(payslip: dict) -> tuple:
     return payslip.get("funcionario_id"), payslip.get("tipo"), payslip.get("competencia"), payslip.get("parcela") or ""
 
 
+def installment_of(payslip: dict) -> str:
+    """A parcela do holerite do 13º; sem ela, o mês diz qual é (até novembro, a 1ª)."""
+    return payslip.get("parcela") or INSTALLMENTS[0 if (payslip["competencia"] or "")[5:] <= "11" else 1]
+
+
 def public(payslip: dict) -> dict:
     due = as_day(payslip.get("vencimento"))
     return {**payslip, "itens": items_from_text(payslip.get("itens")), "mes_nome": month_name(payslip.get("competencia") or ""),
@@ -82,8 +88,9 @@ def without_payslip(month: str) -> list[dict]:
             if e["id"] not in have and registry.worked_in(e, first, last)]
 
 
-def search(month: str = "", year: str = "", kind: str = "", employee_id: int | None = None, status: str = "", q: str = "") -> dict:
-    """Os holerites do filtro, do mais novo para o mais antigo, com os totais."""
+def search(month: str = "", year: str = "", kind: str = "", employee_id: int | None = None, status: str = "", q: str = "",
+           installment: str = "") -> dict:
+    """Os holerites do filtro, do mais novo para o mais antigo, com os totais. ``installment``: só uma das parcelas do 13º."""
     wanted, people = plain(q), registry.by_id()
     matches = []
     for payslip in rows(SHEET):
@@ -97,7 +104,9 @@ def search(month: str = "", year: str = "", kind: str = "", employee_id: int | N
         matches.append(public(payslip))
     matches.sort(key=lambda p: plain(p["funcionario"]))
     matches.sort(key=lambda p: p["competencia"] or "", reverse=True)
-    found = [p for p in matches if not kind or p["tipo"] == kind]
+    bonuses = [p for p in matches if p["tipo"] == THIRTEENTH]
+    found = [p for p in (bonuses if installment else matches)
+             if (not kind or p["tipo"] == kind) and (not installment or installment_of(p) == installment)]
 
     def total(condition=lambda p: True, among: list[dict] = found) -> dict:
         chosen = [p for p in among if condition(p)]
@@ -108,7 +117,9 @@ def search(month: str = "", year: str = "", kind: str = "", employee_id: int | N
             # todos os tipos do período, mesmo com um deles escolhido: a tela mostra a quantidade de cada um
             "por_tipo": [{"tipo": t, **total(lambda p, t=t: p["tipo"] == t, matches)} for t in PAYSLIP_TYPES
                          if any(p["tipo"] == t for p in matches)],
-            "sem_holerite": without_payslip(month) if month and not (kind or status or q or employee_id) else [],
+            "por_parcela": [{"parcela": i, **total(lambda p, i=i: installment_of(p) == i, bonuses)} for i in INSTALLMENTS
+                            if any(installment_of(p) == i for p in bonuses)],
+            "sem_holerite": without_payslip(month) if month and not (kind or installment or status or q or employee_id) else [],
             "meses": sorted({p["competencia"] for p in rows(SHEET) if p["competencia"]}, reverse=True)}
 
 
@@ -399,12 +410,34 @@ def pay(ids: list[int], day: date, user: str) -> dict:
                 "valor": rules.money(sum(p["valor"] or 0 for p in pending))}
 
 
-def delete(id_: int, user: str) -> dict:
-    """Exclui o holerite. As férias ligadas a ele continuam marcadas; o arquivo é apagado na próxima limpeza."""
+def reclassify(ids: list[int], data: dict, user: str) -> int:
+    """Muda o tipo, a parcela do 13º ou o mês de vários holerites de uma vez. Devolve quantos mudaram."""
+    fields = clean(data)
     with lock:
-        get(id_, SHEET)
-        linked = [change(vacation.SHEET, v["id"], {"holerite_id": None}) for v in rows(vacation.SHEET) if v.get("holerite_id") == id_]
-        return write([remove(SHEET, id_), *linked], user)[0]
+        people, stored, changed = registry.by_id(), {p["id"]: p for p in rows(SHEET)}, {}
+        for id_ in dict.fromkeys(ids):
+            current = get(id_, SHEET)
+            new = {name: value for name, value in fields.items() if value != (current.get(name) or "")}
+            if "tipo" in new and OVERTIME in (new["tipo"], current["tipo"]):  # a Prestação de Serviço tem centro de custo próprio
+                new["centro_custo"] = registry.center_for(people.get(current["funcionario_id"], {}), new["tipo"])
+            if new:
+                changed[id_], stored[id_] = new, {**current, **new}
+        same = Counter(key(p) for p in stored.values())
+        repeated = sorted({stored[id_]["funcionario"] for id_ in changed if same[key(stored[id_])] > 1})
+        if repeated and not data.get("confirmado"):
+            names = ", ".join(repeated[:3]) + (f" e mais {len(repeated) - 3}" if len(repeated) > 3 else "")
+            raise EmployeeError(409, "repetido", f"Com esta mudança, fica mais de um holerite do mesmo tipo e mês para {names}.")
+        write([change(SHEET, id_, new) for id_, new in changed.items()], user)
+        return len(changed)
+
+
+def delete(ids: list[int], user: str) -> int:
+    """Exclui os holerites, todos ou nenhum. As férias ligadas a eles continuam marcadas; os arquivos saem na próxima limpeza."""
+    with lock:
+        gone = {get(id_, SHEET)["id"] for id_ in ids}
+        linked = [change(vacation.SHEET, v["id"], {"holerite_id": None}) for v in rows(vacation.SHEET) if v.get("holerite_id") in gone]
+        write([*(remove(SHEET, id_) for id_ in gone), *linked], user)
+        return len(gone)
 
 
 def attach(id_: int, content: bytes, name: str, user: str) -> dict:

@@ -20,7 +20,7 @@ export const PAYMENT = "Pagamento";
 export const VACATION = "Férias";
 export const THIRTEENTH = "13º salário";
 export const SERVICE = "Prestação de Serviço";
-export const PAYSLIP_TYPES = [PAYMENT, VACATION, THIRTEENTH, SERVICE, "Adiantamento", "Rescisão"];
+const PAYSLIP_TYPES = [PAYMENT, VACATION, THIRTEENTH, SERVICE, "Adiantamento", "Rescisão"];
 export const INSTALLMENTS = ["1ª parcela", "2ª parcela", "Parcela única"];
 export const PENDING = "Pendente";
 export const PAID = "Pago";
@@ -69,6 +69,18 @@ export const options = (list, selected) => list.map((item) => {
   const [value, label] = Array.isArray(item) ? item : [item, item];
   return `<option value="${esc(value)}" ${String(value) === String(selected ?? "") ? "selected" : ""}>${esc(label)}</option>`;
 }).join("");
+
+// O tipo do holerite e, no 13º, a parcela são uma escolha só: "13º salário|1ª parcela"
+const KINDS = PAYSLIP_TYPES.flatMap((kind) => (kind === THIRTEENTH
+  ? INSTALLMENTS.map((part) => [`${kind}|${part}`, `${kind} · ${part.toLowerCase()}`]) : [[kind, kind]]));
+export const kindValue = ({ tipo, parcela }) => (parcela ? `${tipo}|${parcela}` : tipo);
+export function kindOf(value) {
+  const [tipo, parcela = ""] = value.split("|");
+  return { tipo, parcela };
+}
+/** <option>s do tipo com a parcela. Sem `value` (holerites de tipos diferentes), a primeira linha é `blank`. */
+export const kindOptions = (value, blank = "") => options([
+  ...(value ? [] : [["", blank]]), ...(value === THIRTEENTH ? [[THIRTEENTH, `${THIRTEENTH} · qual parcela?`]] : []), ...KINDS], value);
 
 // ------------------------------------------------------------------ datas, meses e horas
 

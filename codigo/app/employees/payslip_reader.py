@@ -592,6 +592,7 @@ def parse(lines: list[list[Segmento]], known: list[str] = ()) -> dict:
             "valor": net, "proventos": income, "descontos": discounts, "salario_base": None, "fgts": None, **_footer(lines),
             "inss": discounted(r"\binss\b|previdencia"), "irrf": discounted(r"\bi\.?r\.?r?\.?f?\b|imposto\s+de\s+renda"), "itens": items,
             "data_pagamento": "", "periodo_inicio": "", "periodo_fim": "", "data_inicio": "", "data_fim": "", "dias_vendidos": None,
+            "mes_suposto": False,
             "pessoas": len({re.sub(r"\D", "", m.group(0)) for m in RE_CPF.finditer(text) if cpf_valido(re.sub(r"\D", "", m.group(0)))})}
     paid = RE_PAID_ON.search(text)
     if paid and _day(paid.groups()):
@@ -608,8 +609,9 @@ def parse(lines: list[list[Segmento]], known: list[str] = ()) -> dict:
     if not (data["nome"] or data["cpf"]):
         data["nome"] = _known_name(text, known)
     if kind == THIRTEENTH and not data["competencia"]:
-        year = re.search(r"\b(20\d{2})\b", head)
+        year = re.search(r"(?<!\d\d/\d\d/)\b(20\d{2})\b", head)  # o ano da admissão, numa data completa, não serve
         data["competencia"] = f"{year.group(1)}-{'11' if installment == INSTALLMENTS[0] else '12'}" if year else ""
+        data["mes_suposto"] = bool(year)  # veio da parcela: se a pessoa trocar a parcela, a tela troca o mês junto
     return data
 
 

@@ -108,9 +108,21 @@ class Drafts(BaseModel):
     rascunhos: list[str] = Field(..., max_length=600)
 
 
-class PayInput(BaseModel):
+class Chosen(BaseModel):
+    """Os holerites marcados na tela."""
     ids: list[int] = Field(..., min_length=1, max_length=1000)
+
+
+class PayInput(Chosen):
     data: date
+
+
+class KindInput(Chosen):
+    """O que muda em todos os marcados. O que não vier fica como está."""
+    tipo: str | None = Field(None, max_length=30)
+    parcela: str | None = Field(None, max_length=30)
+    competencia: str | None = Field(None, max_length=7)
+    confirmado: bool = False
 
 
 class ServiceCell(BaseModel):
@@ -240,8 +252,9 @@ def discard_drafts(data: Drafts):
 
 
 @router.get("/holerites")
-def list_payslips(mes: str = "", ano: str = "", tipo: str = "", funcionario_id: int | None = None, status: str = "", q: str = ""):
-    return payslips.search(valid_month(mes), ano if ano.isdigit() and len(ano) == 4 else "", tipo, funcionario_id, status, q)
+def list_payslips(mes: str = "", ano: str = "", tipo: str = "", funcionario_id: int | None = None, status: str = "", q: str = "",
+                  parcela: str = ""):
+    return payslips.search(valid_month(mes), ano if ano.isdigit() and len(ano) == 4 else "", tipo, funcionario_id, status, q, parcela)
 
 
 @router.post("/holerites", status_code=201)
@@ -258,11 +271,26 @@ def pay_payslips(data: PayInput, request: Request):
     return result
 
 
+@router.post("/holerites/tipo")
+def reclassify_payslips(data: KindInput, request: Request):
+    changed = payslips.reclassify(data.ids, data.model_dump(exclude_unset=True, exclude={"ids"}), autor(request))
+    log.info("%d holerite(s) com o tipo, a parcela ou o mês alterado (%s)", changed, autor(request))
+    return {"alterados": changed}
+
+
+@router.post("/holerites/excluir")
+def delete_payslips(data: Chosen, request: Request):
+    deleted = payslips.delete(data.ids, autor(request))
+    log.info("%d holerite(s) excluído(s) (%s)", deleted, autor(request))
+    return {"excluidos": deleted}
+
+
 @router.get("/holerites/exportar")
-def export_payslips(mes: str = "", ano: str = "", tipo: str = "", funcionario_id: int | None = None, status: str = "", q: str = ""):
-    found = list_payslips(mes, ano, tipo, funcionario_id, status, q)["holerites"]
+def export_payslips(mes: str = "", ano: str = "", tipo: str = "", funcionario_id: int | None = None, status: str = "", q: str = "",
+                    parcela: str = ""):
+    found = list_payslips(mes, ano, tipo, funcionario_id, status, q, parcela)["holerites"]
     person = get(funcionario_id, "funcionarios")["nome"] if funcionario_id else ""
-    parts = [month_name(valid_month(mes)) or ano or "Todos os meses", tipo, person, status, f'busca "{q}"' if q else ""]
+    parts = [month_name(valid_month(mes)) or ano or "Todos os meses", tipo, parcela, person, status, f'busca "{q}"' if q else ""]
     name = f"holerites-{valid_month(mes) or ano or 'todos'}.xlsx"
     return anexo(reports.payslips_xlsx(found, " · ".join(part for part in parts if part)), XLSX, name)
 
@@ -272,13 +300,6 @@ def change_payslip(id_: int, data: PayslipChange, request: Request):
     payslip = payslips.update(id_, data.model_dump(exclude_unset=True), autor(request))
     log.info("Holerite %s alterado (%s)", id_, autor(request))
     return payslip
-
-
-@router.delete("/holerites/{id_:int}", status_code=204)
-def delete_payslip(id_: int, request: Request):
-    payslips.delete(id_, autor(request))
-    log.info("Holerite %s excluído (%s)", id_, autor(request))
-    return Response(status_code=204)
 
 
 @router.get("/holerites/{id_:int}/arquivo")
