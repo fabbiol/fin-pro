@@ -209,7 +209,7 @@ A primeira tela do sistema. Soma **boletos e Pix juntos** em tudo.
 | Campo | Como é obtido |
 |---|---|
 | **Linha digitável / código de barras** | Código de barras da imagem → texto do PDF → OCR → IA (opcional). Sempre conferido pelos dígitos verificadores FEBRABAN |
-| **Beneficiário** e CPF/CNPJ | Texto do PDF ou OCR, pela posição do rótulo na página |
+| **Beneficiário** e CPF/CNPJ | Texto do PDF ou OCR, pela posição do rótulo na página. Quem paga (pagador/sacado) nunca é usado como beneficiário, e um CNPJ do OCR só entra se os dígitos verificadores baterem |
 | **Nº do documento** | Texto do PDF ou OCR |
 | **Vencimento** | Fator de vencimento do código de barras (exato), conferido com a data impressa |
 | **Valor** | Do código de barras (exato), conferido com o valor impresso |
@@ -218,7 +218,7 @@ A primeira tela do sistema. Soma **boletos e Pix juntos** em tudo.
 ### 5.3 Tipos de documento aceitos
 
 - PDFs digitais, PDFs escaneados e fotos (JPG, PNG, WEBP e HEIC do iPhone).
-- Carnês e PDFs com vários boletos (um por página ou vários na mesma página).
+- Carnês e PDFs com vários boletos (um por página ou vários na mesma página). O mesmo boleto em duas vias aparece uma vez só.
 - Boletos **bancários** (47 dígitos) e de **arrecadação**: contas de luz, água, telefone e tributos (48 dígitos).
 - **Guias de tributos** (DAS, DARF, GPS, FGTS, IPVA, IPTU, DETRAN): o beneficiário é o órgão arrecadador.
 - **Contas de consumo** sem o rótulo "Beneficiário": o nome da empresa vem do cabeçalho.
@@ -226,12 +226,23 @@ A primeira tela do sistema. Soma **boletos e Pix juntos** em tudo.
 
 ### 5.4 Recursos para fotos difíceis
 
-- **Modo scanner**: recorta o papel, corrige a perspectiva e uniformiza a luz.
-- Fotos de lado são endireitadas pela orientação do código de barras.
+- **Modo scanner**: recorta o papel, corrige a perspectiva e uniformiza a luz. Uma sombra sobre a folha não é tomada pela mesa.
+- **Papel curvado ou amassado** é "passado a ferro": o sistema mede a inclinação do texto em cada parte da foto e desfaz a curva.
+- **Números compridos**: quando o OCR engole dígitos repetidos da linha digitável ou do CNPJ, aquele trecho é lido de novo,
+  ampliado. O resultado só vale se os dígitos verificadores baterem.
+- **Rótulos miúdos ilegíveis**: o beneficiário e o nº do documento são achados pela posição, que é padronizada na ficha de
+  compensação. Esses campos saem com confiança baixa, em amarelo.
+- Fotos de lado ou de cabeça para baixo são endireitadas pela orientação do código de barras. Se ele não estiver legível, a
+  própria leitura do texto mostra qual é o lado certo.
 - Várias tentativas para ler códigos de barras borrados.
 - **Correção automática** de dígito lido errado (um por campo), priorizando as confusões típicas do OCR (8↔3, 5↔6…) e
   desempatando pelo valor e vencimento impressos.
-- PDFs escaneados com texto ruim recebem OCR complementar.
+- PDFs com texto ruim ou incompleto (escaneados, ou com o formulário desenhado como imagem) recebem OCR complementar. Se o texto
+  do PDF perdeu os acentos ("MEC?NICA"), a página inteira é lida pela imagem.
+- **Nomes de empresa**: tudo o que vem antes de LTDA, S.A., ME... é nome, mesmo com palavras de rótulo, de endereço ou de contato
+  ("AUTO POSTO AVENIDA LTDA", "TITULOS E VALORES MOBILIARIOS S.A."). O OCR às vezes junta palavras: elas só são separadas quando há
+  sinal de que foram grudadas.
+- **Nota fiscal (DANFE)** não é boleto: o sistema avisa que o arquivo não tem código de barras para pagar e mostra o nome de quem vendeu.
 - Datas por extenso ("10 de outubro de 2026", "10/OUT/2026").
 - **IA opcional (Claude)**: botão *Analisar com IA* / *Tentar com IA* para fotos muito difíceis. A linha sugerida pela IA
   também passa pela validação. (Hoje a IA está **desligada**; para ligar é preciso uma chave da Anthropic.)

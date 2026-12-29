@@ -368,10 +368,14 @@ As versões guardam só o programa; quem protege os dados é o backup — que ta
 - Carnês/PDFs com vários boletos (um por página ou vários na mesma página)
 - Boletos **bancários** (47 dígitos) e de **arrecadação**: contas de consumo e tributos (48 dígitos)
 - OCR local com modelo **latino** (PP-OCRv5): lê acentos e espaços do português
-- **Modo scanner** para fotos de papel: recorta o papel, corrige a perspectiva e uniformiza a iluminação
-- Fotos giradas são endireitadas pela orientação do código de barras
+- **Modo scanner** para fotos de papel: recorta o papel, corrige a perspectiva, uniformiza a iluminação e desfaz a curva de
+  papel curvado ou amassado
+- Linha digitável e CNPJ em que o OCR engoliu dígitos são lidos de novo, ampliados (só vale se os dígitos verificadores baterem)
+- Rótulos miúdos ilegíveis: beneficiário e nº do documento pela posição padronizada na ficha de compensação
+- Fotos giradas são endireitadas pela orientação do código de barras ou, sem ele, pela leitura do texto
 - Várias estratégias para ler códigos de barras borrados (binarizações, escalas, reforço das barras)
-- **PDFs escaneados** com texto ruim do scanner recebem OCR complementar para preencher o que faltar
+- **PDFs** com texto ruim ou incompleto (escaneados, formulário desenhado como imagem) recebem OCR complementar para preencher
+  o que faltar
 - **Guias de tributos** (DAS, DARF, GPS, FGTS, IPVA, IPTU, DETRAN): o beneficiário é o órgão arrecadador
 - **Contas de consumo** sem rótulo "Beneficiário": o nome da empresa é lido do cabeçalho
 - Correção automática de dígitos lidos errados (um por campo), priorizando confusões típicas de OCR (8↔3, 5↔6…)
@@ -478,7 +482,7 @@ app/
     texto.py       # extração espacial de campos, busca de linha no texto, segmentação do OCR
     leitores.py    # PDF (pypdfium2), imagens e código de barras (zxing-cpp)
     ocr.py         # OCR local (RapidOCR, modelo latino)
-    imagem.py      # modo scanner: recorte e correção de perspectiva de fotos
+    imagem.py      # modo scanner: recorte, correção de perspectiva e de papel curvado
     extrator.py    # orquestra a leitura, consolida campos, confiança e alertas
   rotas/           # API separada por assunto (boletos, pix, leitura, gastos, usuários, backup, entrada, saúde...)
   contexto.py      # objetos compartilhados (banco, repositórios, serviços)
