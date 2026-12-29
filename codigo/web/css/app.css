@@ -1897,6 +1897,16 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-falta { color: var(--aviso); }
 .rh-falta a { color: inherit; text-decoration: underline; }
 .rh-estimado { color: var(--texto-3); font-weight: 400; }
+@media (min-width: 721px) { /* numa janela estreita, a tabela rola para o lado e os botões da linha continuam à vista */
+  .rh .tabela .col-acoes { position: sticky; right: 0; background: var(--superficie); }
+  .rh .tabela thead .col-acoes { background: var(--superficie-2); }
+  .rh .tabela tbody tr:hover .col-acoes { background: var(--superficie-2); }
+  .rh .tabela tr.selecionado .col-acoes { background: color-mix(in srgb, var(--marca-suave) 60%, var(--superficie)); }
+}
+@media (min-width: 721px) and (max-width: 1240px) {
+  .rh .tabela :is(th, td) { padding-inline: 8px; }
+  .rh-arquivos { flex-wrap: wrap; max-width: 152px; }
+}
 .rh-curto { flex: none; width: auto; }
 .rh-cabecalho { padding: 14px 14px 12px; border-bottom: 1px solid var(--borda); }
 .rh-cabecalho > .chip { margin-right: auto; }
