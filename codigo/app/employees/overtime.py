@@ -6,6 +6,7 @@
   (÷ 26, com 50% a mais).
 * O período fecha todo dia 20: "outubro/novembro" vai de 21/10 a 20/11 e é guardado pelo mês em que fecha ("2026-11").
 * Cada lançamento guarda a diária dele: um aumento não muda os períodos que já passaram.
+* Num dia de folga trabalhado, a célula pode valer 100% a mais em vez de 50%. Quem escolhe é a pessoa, dia a dia: a tela só avisa.
 * Nada daqui entra sozinho em Gastos. Lá conta o pagamento, lançado em Pix ou no Caixa no centro de custo próprio
   (``base.service_center``), e ``payments`` o procura para dizer quem já recebeu.
 """
@@ -28,13 +29,15 @@ from .reports import service_pdf
 
 SHEET = "horas"
 DAY_MINUTES = 24 * 60
+USUAL, REST_DAY = 50, 100  # o adicional, em %: o de todo dia, que já está no valor da diária, e o do dia de folga
 OLD_NAME = "Horas extras"  # como a Prestação de Serviço se chamava quando a aba foi criada
 TOLERANCE = 1.0  # em reais: quem paga pode ter arredondado o valor
 
 
 def stored() -> list[dict]:
-    """Os lançamentos, com a data e os minutos prontos para a conta. Os que perderam um dos dois no Excel não contam."""
-    return [{**h, "data": as_day(h["data"]), "minutos": round(h["minutos"])} for h in rows(SHEET) if h["data"] and h["minutos"]]
+    """Os lançamentos, com a data, os minutos e o adicional prontos para a conta. Os que perderam a data ou as horas não contam."""
+    return [{**h, "data": as_day(h["data"]), "minutos": round(h["minutos"]), "adicional": REST_DAY if h["adicional"] == REST_DAY else USUAL}
+            for h in rows(SHEET) if h["data"] and h["minutos"]]
 
 
 def _own_center() -> str:
@@ -90,9 +93,9 @@ def _rate(employee: dict, entries: list[dict]) -> float | None:
 def save(period: str, cells: list[dict], dailies: list[dict], user: str) -> None:
     """Grava o que mudou na planilha do período. Se uma célula tiver problema, nada é gravado.
 
-    ``cells``: ``{funcionario_id, data, minutos, antes, observacoes}``: o total da pessoa no dia (0 apaga). ``antes`` são os
-    minutos que a tela mostrava: se alguém mudou o dia enquanto isso, ninguém grava por cima. ``observacoes`` é o motivo;
-    ``None`` deixa como está. ``dailies``: ``{funcionario_id, diaria}``, a digitada no resumo (veja ``_change_daily``)."""
+    ``cells``: ``{funcionario_id, data, minutos, antes, observacoes, adicional}``: o total da pessoa no dia (0 apaga). ``antes``
+    são os minutos que a tela mostrava: se alguém mudou o dia enquanto isso, ninguém grava por cima. ``observacoes`` é o motivo;
+    nele e no adicional, ``None`` deixa como está. ``dailies``: ``{funcionario_id, diaria}``, a do resumo (veja ``_change_daily``)."""
     with lock:
         people, (first, last), center = registry.by_id(), rules.period_bounds(period), service_center()
         before = {h["id"]: h for h in sorted(stored(), key=lambda h: (h["data"], h["id"]))}
@@ -112,7 +115,8 @@ def save(period: str, cells: list[dict], dailies: list[dict], user: str) -> None
             except EmployeeError as exc:
                 problems.append({"indice": index, "codigo": exc.codigo, "mensagem": str(exc)})
                 continue
-            fields = {"minutos": minutes, "observacoes": text(_reasons(found) if cell["observacoes"] is None else cell["observacoes"], 300)}
+            fields = {"minutos": minutes, "observacoes": text(_reasons(found) if cell["observacoes"] is None else cell["observacoes"], 300),
+                      "adicional": cell["adicional"] or (found[-1]["adicional"] if found else USUAL)}
             for extra in found[1 if minutes else 0:]:  # o dia lançado em partes vira uma célula só
                 del after[extra["id"]]
             if minutes and found:
@@ -163,7 +167,7 @@ def _change_daily(employee: dict, daily: float, period: str, entries: dict) -> l
 
 
 def _sums(entries: list[dict]) -> list[dict]:
-    """As horas de cada pessoa em dias trabalhados e em reais. Se há duas diárias no período, cada uma vira uma parte da conta."""
+    """As horas de cada pessoa em dias trabalhados e em reais. Os dias com outra diária ou com 100% viram outra parte da conta."""
     people: dict[int, dict] = {}
     for entry in entries:
         person = people.setdefault(entry["funcionario_id"], {"funcionario_id": entry["funcionario_id"], "funcionario": entry["funcionario"],
@@ -171,12 +175,15 @@ def _sums(entries: list[dict]) -> list[dict]:
         person["minutos"] += entry["minutos"]
         person["diaria"] = entry["diaria"] or person["diaria"]
         person["datas"].add(entry["data"])
-        person["partes"][entry["diaria"]] += entry["minutos"]
+        person["partes"][entry["diaria"], entry["adicional"]] += entry["minutos"]
     for person in people.values():
-        parts = [{"diaria": daily, "minutos": minutes, "diarias": rules.service_days(minutes),
-                  "valor": rules.service_value(minutes, daily) if daily else None} for daily, minutes in person["partes"].items()]
+        parts = []
+        for (daily, extra), minutes in person["partes"].items():
+            rate = rules.rest_day_rate(daily) if daily and extra == REST_DAY else daily
+            parts.append({"diaria": rate, "adicional": extra, "minutos": minutes, "diarias": rules.service_days(minutes),
+                          "valor": rules.service_value(minutes, rate) if rate else None})
         person.update(diarias=rules.service_days(person["minutos"]), datas=len(person["datas"]), partes=parts,
-                      sem_valor=None in person["partes"], total=rules.money(sum(part["valor"] or 0 for part in parts)))
+                      sem_valor=any(part["valor"] is None for part in parts), total=rules.money(sum(part["valor"] or 0 for part in parts)))
     return sorted(people.values(), key=lambda p: plain(p["funcionario"]))
 
 
@@ -230,6 +237,7 @@ def of_period(period: str, employee_id: int | None = None) -> dict:
     owed = [p for p in people if p["pagamento"]["situacao"] != "pago"]
     return {"mes": period, "nome": period_name(period), "inicio": first, "fim": last, "fechado": closed, "centro_custo": center,
             "feriados": {day.isoformat(): rules.holiday(day) for day in rules.days_between(first, last) if rules.holiday(day)},
+            "duas_folgas_desde": rules.TWO_REST_DAYS_SINCE,
             "equipe": _team(first, last, everyone), "pessoas": people, "lancamentos": _days(entries),
             "total": {"pessoas": len(people), "minutos": minutes, "diarias": rules.service_days(minutes),
                       "total": rules.money(sum(p["total"] for p in people)), "sem_valor": sum(p["sem_valor"] for p in people),
@@ -253,7 +261,8 @@ def mark_paid(period: str, employee_ids: list[int], day: date, user: str) -> dic
                                 else f"Falta o valor da diária de {employee['nome']}.")
             else:
                 meta = ctx.holerites.salvar(service_pdf(data, [employee]), f"Prestação de Serviço {period} - {employee['nome']}.pdf")
-                items = [f"Prestação de Serviço | {hours_text(part['minutos'])} h | {part['valor']:.2f} | " for part in person["partes"]]
+                items = [f"Prestação de Serviço{' com 100%' if part['adicional'] == REST_DAY else ''} | {hours_text(part['minutos'])} h | "
+                         f"{part['valor']:.2f} | " for part in person["partes"]]
                 operations.append(add(PAYSLIPS, {**fields, **when, "valor": person["total"], "proventos": person["total"], "descontos": 0.0,
                                                  "itens": "\n".join(items), "centro_custo": data["centro_custo"],
                                                  "arquivo": ctx.holerites.caminho_relativo(meta["id"]), "arquivo_nome": meta["nome"],

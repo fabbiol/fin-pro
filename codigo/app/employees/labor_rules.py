@@ -155,6 +155,11 @@ def daily_rate(salary: float) -> float:
     return money(Decimal(str(salary)) * 3 / (26 * 2))
 
 
+def rest_day_rate(daily: float) -> float:
+    """A diária com 100% a mais, em vez de 50%: R$ 150,00 viram R$ 200,00."""
+    return money(Decimal(str(daily)) * 4 / 3)
+
+
 def service_days(minutes: float) -> float:
     """Quantas diárias dão as horas: 20h = 2,5."""
     return round(minutes / SERVICE_DAY_MINUTES, 4)

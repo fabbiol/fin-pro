@@ -166,6 +166,7 @@ class ServiceCell(BaseModel):
     minutos: int
     antes: int  # o que a tela mostrava, para ninguém gravar por cima do que outra pessoa mudou
     observacoes: str | None = Field(None, max_length=500)
+    adicional: Literal[50, 100] | None = None
 
 
 class ServiceDaily(BaseModel):

@@ -374,8 +374,8 @@ def test_mudar_a_parcela_o_tipo_ou_o_mes_de_varios(client, bonuses):
 
 
 def _sheet(client, month: str, *cells, dailies=()):
-    """Guarda a planilha de um período. Cada célula: ``(funcionário, dia, minutos, antes, motivo)``; ``antes`` começa em 0, vazia."""
-    fields = ("funcionario_id", "data", "minutos", "antes", "observacoes")
+    """Guarda a planilha de um período. Cada célula: ``(funcionário, dia, minutos, antes, motivo, adicional)``; ``antes`` começa em 0."""
+    fields = ("funcionario_id", "data", "minutos", "antes", "observacoes", "adicional")
     return client.post(f"{URL}/horas", json={
         "mes": month, "celulas": [{"antes": 0, **dict(zip(fields, cell, strict=False))} for cell in cells],
         "diarias": [{"funcionario_id": id_, "diaria": value} for id_, value in dailies]})
@@ -488,6 +488,34 @@ def test_um_aumento_no_cadastro_nao_mistura_duas_diarias_no_mesmo_periodo(client
     assert (person["diaria"], person["total"]) == (180, 330)
     _sheet(client, "2026-12", dailies=[(maria["id"], 200)])  # a digitada no resumo junta tudo numa só
     assert [part["valor"] for part in _person(client, "2026-12", MARIA["name"])["partes"]] == [400]
+
+
+def test_o_dia_de_folga_pode_valer_100_por_cento(client):
+    maria = _employee(client, salario=2600)  # diária de R$ 150,00 com 50% e de R$ 200,00 com 100%
+    _sheet(client, "2026-12", (maria["id"], "2026-12-01", 480, 0, "Almoço"), (maria["id"], "2026-12-06", 240, 0, "Domingo"))
+    assert _person(client, "2026-12", MARIA["name"])["total"] == 225  # sem escolher, tudo continua com 50%
+    assert _services(client, "2026-12")["duas_folgas_desde"] == "2026-12-16"
+
+    _sheet(client, "2026-12", (maria["id"], "2026-12-06", 240, 240, None, 100))
+    person = _person(client, "2026-12", MARIA["name"])
+    parts = [(p["diaria"], p["adicional"], p["diarias"], p["valor"]) for p in person["partes"]]
+    assert parts == [(150, 50, 1, 150), (200, 100, 0.5, 100)] and (person["diaria"], person["total"]) == (150, 250)
+    _sheet(client, "2026-12", (maria["id"], "2026-12-06", 480, 240))  # mudou só as horas: o 100% e o motivo continuam
+    day = next(h for h in _services(client, "2026-12")["lancamentos"] if h["data"] == "2026-12-06")
+    assert (day["minutos"], day["adicional"], day["observacoes"]) == (480, 100, "Domingo")
+    _sheet(client, "2026-12", dailies=[(maria["id"], 160)])  # a diária digitada é a de 50%; a do dia de folga acompanha
+    assert [p["valor"] for p in _person(client, "2026-12", MARIA["name"])["partes"]] == [160, 213.33]
+
+    book = load_workbook(io.BytesIO(client.get(f"{URL}/horas/exportar", params={"mes": "2026-12"}).content))
+    lines = list(book["Resumo"].iter_rows(values_only=True))
+    assert lines[3][3:6] == ("Valor da diária", "Total", "Adicional")
+    assert [line[3:6] for line in lines[4:6]] == [(160, 160, 50), (213.33, 213.33, 100)]
+    receipt = client.get(f"{URL}/horas/recibo", params={"mes": "2026-12", "funcionario_id": maria["id"]})
+    text = " ".join(s.texto for s in leitores.ler_pdf(receipt.content)[0][0].segmentos)
+    assert "Domingo · com 100%" in text and "R$ 213,33 (100%)" in text and "R$ 373,33" in text
+    _sheet(client, "2026-12", (maria["id"], "2026-12-06", 480, 480, None, 50))
+    assert _person(client, "2026-12", MARIA["name"])["total"] == 320
+    assert _sheet(client, "2026-12", (maria["id"], "2026-12-07", 60, 0, "", 75)).status_code == 422
 
 
 def test_horas_sem_salario_ganham_a_diaria_quando_o_cadastro_e_completado(client):

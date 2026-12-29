@@ -88,6 +88,7 @@ HOUR_COLUMNS: list[Coluna] = [
     Coluna("funcionario", "Funcionário", 38),
     Coluna("minutos", "Minutos", 10, "0"),
     Coluna("diaria", "Valor da Diária (R$)", 15, MONEY),  # o da pessoa no dia: não muda com o próximo aumento
+    Coluna("adicional", "Adicional (%)", 12, "0"),  # vazio = 50, o que já está no valor da diária
     Coluna("centro_custo", "Centro de Custo", 24),
     Coluna("observacoes", "Motivo", 34),
     Coluna("data_lancamento", "Lançado em", 19, MOMENT),

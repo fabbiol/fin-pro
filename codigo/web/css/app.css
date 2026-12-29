@@ -2006,6 +2006,7 @@ html:has(.rh-grade) { scroll-padding-block: 96px; } /* a célula em foco não fi
 .rh-grade td.mudou { background: var(--aviso-suave); }
 .rh-grade td.erro { background: var(--erro-suave); color: var(--erro); }
 .rh-grade td.nota::after { content: ""; position: absolute; top: 0; right: 0; border: solid var(--marca); border-width: 0 0 7px 7px; border-bottom-color: transparent; border-left-color: transparent; } /* como o comentário do Excel: tem motivo */
+.rh-grade td.dobro::before { content: "100%"; position: absolute; bottom: 1px; left: 4px; color: var(--marca); font-size: 9.5px; font-weight: 650; line-height: 1.2; pointer-events: none; }
 .rh-grade :is(.soma, .dias) { min-width: 96px; max-width: 96px; padding: 0 12px; background: var(--superficie-2); font-weight: 650; }
 .rh-grade thead :is(.soma, .dias) { padding: 7px 12px; white-space: normal; }
 .rh-grade input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0 6px; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; text-align: right; }

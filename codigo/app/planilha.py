@@ -137,7 +137,7 @@ DENOMINACOES_CAIXA = (("c200", "R$ 200", 200), ("c100", "R$ 100", 100), ("c50", 
 # números soltos (quantidade, litros, horímetro, cédulas e moedas da contagem, a ordem na Operações…)
 CAMPOS_NUMERO = ({"quantidade", "litros", "medidor", "preco_litro", "origem_id"} | {d[0] for d in DENOMINACOES_CAIXA}
                  # funcionários: horas da Prestação de Serviço, dias de férias e parcelas do vale
-                 | {"funcionario_id", "holerite_id", "minutos", "faltas", "dias", "dias_vendidos", "parcelas"})
+                 | {"funcionario_id", "holerite_id", "minutos", "adicional", "faltas", "dias", "dias_vendidos", "parcelas"})
 # Caixa: dinheiro que entra (venda ou reforço) e que sai (gasto, depósito ou retirada)
 COLUNAS_CAIXA: list[Coluna] = [
     Coluna("id", "ID", 7, "0"),
