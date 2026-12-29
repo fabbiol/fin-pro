@@ -120,15 +120,19 @@ def _same_person(one: str, other: str) -> bool:
     return first == second and (not surnames or not others or bool(surnames & others))
 
 
-def _notes(fields: dict, employee: dict | None, people: list[dict]) -> list[str]:
-    """O que merece atenção na conferência."""
+def _notes(fields: dict, employee: dict | None, how: str, people: list[dict]) -> list[str]:
+    """O que merece atenção na conferência. ``how``: como a pessoa foi achada no cadastro."""
     notes = []
-    if employee and fields["nome"] and not _same_person(employee["nome"], fields["nome"]):
+    if how == "parecido":
+        notes.append(f"Reconheci pelo nome parecido: no holerite está {fields['nome']} e, no cadastro, {employee['nome']}. "
+                     "Confira se é a mesma pessoa.")
+    if how == "cpf" and fields["nome"] and not _same_person(employee["nome"], fields["nome"]):
         # um CPF digitado no cadastro errado mandaria o holerite para a pasta de outra pessoa
         notes.append(f"Este holerite está no nome de {fields['nome']}, mas o CPF é o do cadastro de {employee['nome']}. "
                      "Confira de quem ele é antes de guardar.")
-    if employee is None and fields["nome"] and any(plain(e["nome"]) == plain(fields["nome"]) for e in people):
-        notes.append("Já há alguém com este nome no cadastro. Escolha a pessoa na lista ou, se for outra, cadastre como nova.")
+    alike = [e["nome"] for e in people if registry.look_alike(fields["nome"], e["nome"])] if employee is None and fields["nome"] else []
+    if alike:
+        notes.append(f"No cadastro já há {' e '.join(alike[:3])}. Se for a mesma pessoa, escolha na lista; se for outra, cadastre como nova.")
     if not (fields["nome"] or fields["cpf"]) and fields["valor"] is None:
         notes.append("Não reconheci um holerite aqui. Veja se é o arquivo certo e preencha os dados, ou não guarde.")
     if fields["pessoas"] > 1:
@@ -143,12 +147,13 @@ def _notes(fields: dict, employee: dict | None, people: list[dict]) -> list[str]
 
 def read_file(data: bytes, name: str, on_progress=None) -> dict:
     """Lê o arquivo e separa um holerite por pessoa. Os arquivos ficam guardados à espera da conferência."""
+    people = rows(registry.SHEET)
     try:
-        drafts = payslip_reader.read(data, on_progress)
+        drafts = payslip_reader.read(data, on_progress, [e["nome"] for e in people])
         files = payslip_reader.split(data, drafts)
     except payslip_reader.PayslipError as exc:
         raise EmployeeError(422, "leitura_falhou", str(exc)) from exc
-    people, stored, found = rows(registry.SHEET), rows(SHEET), []
+    stored, found = rows(SHEET), []
     for draft, content in zip(drafts, files, strict=True):
         fields = draft.data
         if fields["empregador_cnpj"] and not cnpj_valido(fields["empregador_cnpj"]):
@@ -156,11 +161,11 @@ def read_file(data: bytes, name: str, on_progress=None) -> dict:
         part = fields["nome"] or f"página {draft.pages[0] + 1}"
         file_name = name if len(drafts) == 1 else f"{Path(name).stem} - {part}.pdf"
         meta = ctx.holerites.salvar(content, file_name)
-        employee, how = registry.find(fields["cpf"], fields["nome"], fields["codigo"], people)
+        employee, how = registry.find(fields["cpf"], fields["nome"], fields["codigo"], people, fields["admissao"])
         fields["funcionario_id"] = employee["id"] if employee else None
         repeated = same_as(fields, stored) if employee else None
         found.append({**fields, "rascunho": meta["id"], "arquivo_nome": meta["nome"], "arquivo_tipo": meta["tipo"],
-                      "paginas": [n + 1 for n in sorted(draft.pages)], "achado_por": how, "avisos": _notes(fields, employee, people),
+                      "paginas": [n + 1 for n in sorted(draft.pages)], "achado_por": how, "avisos": _notes(fields, employee, how, people),
                       "repetido": summary(repeated) if repeated else None})
     return {"arquivo": name, "holerites": found}
 
@@ -256,8 +261,11 @@ def save_batch(items: list[dict], discarded: list[str], user: str) -> dict:
                     person_key = re.sub(r"\D", "", data.get("cpf") or "") or plain(data.get("nome"))
                     if item.get("funcionario_id") or not person_key:
                         raise EmployeeError(422, "sem_funcionario", "Escolha de quem é este holerite.")
-                    if person_key not in new_people:
-                        new_people[person_key] = _new_person(data)
+                    # o holerite do mês traz o CPF e o do 13º, não: é uma pessoa nova só, com os dados dos dois
+                    same, how = registry.find(data.get("cpf") or "", data.get("nome") or "", data.get("codigo") or "",
+                                              [{**p, "key": k} for k, p in new_people.items()])
+                    person_key = same["key"] if how in ("cpf", "nome") else person_key
+                    new_people[person_key] = {**_new_person(data), **{k: v for k, v in new_people.get(person_key, {}).items() if v}}
                     employee = {"id": None, **new_people[person_key]}
                 who = person_key or employee["id"]
                 fields = {**clean({name: item.get(name) for name in ("competencia", "tipo", "parcela", "valor", *AMOUNTS,

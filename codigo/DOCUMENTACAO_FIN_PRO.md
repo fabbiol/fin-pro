@@ -1175,8 +1175,11 @@ Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Prestação d
   imagem da sua parte.
 - **Pessoa nova** entra no Cadastro com os dados do holerite. Em quem já está no cadastro, só os campos vazios são
   completados; o salário só muda se você marcar **Mudar o salário do cadastro**.
-- **CPF no cadastro errado**: a pessoa é achada pelo CPF. Se o nome do holerite for outro, a tela avisa, para ele não ir
-  para a pasta de outra pessoa.
+- **De quem é o holerite**: a pessoa é achada pelo CPF ou, quando ele não vem (como nos recibos do 13º), pelo nome. Também
+  serve o nome abreviado, cortado ou com uma letra trocada: se o código e a admissão forem os do cadastro, a pessoa já vem
+  escolhida; se faltar um deles, a tela sugere e pede para conferir. Com dois parecidos no cadastro, você escolhe.
+- **CPF no cadastro errado**: se o CPF for de uma pessoa e o nome do holerite for outro, a tela avisa, para ele não ir para a
+  pasta de outra pessoa.
 - **Holerite repetido** (mesma pessoa, tipo, mês e parcela): a tela avisa e você escolhe não guardar, **substituir** o
   antigo (o pagamento e o comprovante dele continuam) ou guardar os dois.
 - O **recibo de férias** com as datas do descanso já marca as férias da pessoa.

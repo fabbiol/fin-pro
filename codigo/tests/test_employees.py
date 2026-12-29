@@ -8,7 +8,7 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
-from payslip_samples import COMPANY, JOAO, MARIA, PEDRO, everyone, pdf, two_copies, vacation_slip
+from payslip_samples import COMPANY, JOAO, MARIA, PEDRO, THIRTEENTH_FINAL, THIRTEENTH_FIRST, everyone, pdf, two_copies, vacation_slip
 
 from app import acesso, contexto, main, relatorio_geral, usuarios
 from app.arquivos import RepositorioArquivos
@@ -205,6 +205,40 @@ def test_avisa_quando_o_cpf_do_holerite_esta_no_cadastro_de_outra_pessoa(client)
     # o mesmo nome escrito mais curto não é outra pessoa
     assert client.patch(f"{URL}/{joao['id']}", json={"nome": "Maria Santos"}).status_code == 200
     assert not any("no nome de" in w for w in _read(client, pdf([two_copies(MARIA)]))[0]["avisos"])
+
+
+@pytest.mark.parametrize("employee, how, note", [
+    ({"nome": "Maria Exemplo dos Santos"}, "nome", ""),
+    ({"nome": "Maria Exemplo", "codigo": "12"}, "codigo", ""),  # o mesmo código e a mesma admissão: é a pessoa
+    ({"nome": "Maria Ezemplo dos Santos", "codigo": "12"}, "codigo", ""),
+    ({"nome": "Maria E. Santos"}, "parecido", "Reconheci pelo nome parecido"),
+    ({"nome": "Maria"}, "parecido", "Reconheci pelo nome parecido"),
+    ({"nome": "Maria Exemplo", "codigo": "99"}, "", "No cadastro já há Maria Exemplo"),
+    ({"nome": "Maria Exemplo", "admissao": "2020-01-06"}, "", "No cadastro já há Maria Exemplo"),
+    ({"nome": "Marta Exemplo dos Santos"}, "", "")])
+def test_holerite_sem_cpf_acha_a_pessoa_no_cadastro(client, employee, how, note):
+    saved = _employee(client, **{"cpf": None, "salario": 6000, **employee})
+    found = _read(client, pdf([two_copies(MARIA, **THIRTEENTH_FIRST)]))[0]
+    assert (found["achado_por"], found["funcionario_id"]) == (how, saved["id"] if how else None)
+    assert [text.startswith(note) for text in found["avisos"]] == ([True] if note else []), found["avisos"]
+
+
+def test_dois_parecidos_no_cadastro_a_pessoa_escolhe(client):
+    for name in ("Maria Exemplo", "Maria dos Santos"):
+        _employee(client, nome=name, cpf=None)
+    found = _read(client, pdf([two_copies(MARIA, **THIRTEENTH_FIRST)]))[0]
+    assert found["funcionario_id"] is None and found["avisos"][0].startswith("No cadastro já há Maria Exemplo e Maria dos Santos")
+
+
+@pytest.mark.parametrize("bonus_first", [False, True], ids=["mensal antes", "13º antes"])
+def test_o_holerite_do_mes_e_o_do_13_juntos_cadastram_a_pessoa_uma_vez_so(client, bonus_first):
+    """O do mês traz o CPF e o do 13º, não: é a mesma pessoa nova, e o cadastro fica com o CPF."""
+    files = [everyone(), everyone(**THIRTEENTH_FIRST)]
+    found = [line for data in (reversed(files) if bonus_first else files) for line in _read(client, data)]
+    saved = _save(client, [_line(f) for f in found])
+    assert saved.status_code == 201 and (saved.json()["novos_funcionarios"], len(saved.json()["guardados"])) == (3, 6), saved.text
+    people = client.get(URL).json()["funcionarios"]
+    assert sorted((e["nome"], e["cpf"]) for e in people) == sorted((p["name"], p["cpf"]) for p in (MARIA, JOAO, PEDRO))
 
 
 def test_recibo_de_ferias_ja_marca_as_ferias(client):
