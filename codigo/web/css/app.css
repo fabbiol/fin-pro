@@ -1466,6 +1466,7 @@ body.arrastando .soltar-overlay { display: grid; }
 .nav-contador.info { background: var(--info); color: #fff; }
 @media (max-width: 720px) {
   .caixa-lista li { flex-wrap: wrap; }
+  .caixa-info { flex-basis: 200px; } /* sem espaço para o texto, os botões descem */
   .caixa-info .sutil { white-space: normal; }
   .caixa-acoes { flex: 0 1 auto; }
 }
@@ -1960,6 +1961,7 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-pagamento legend { padding: 0 4px; font-size: 12.5px; font-weight: 600; color: var(--texto-2); }
 .rh-pagamento label { display: inline-flex; align-items: center; gap: 7px; }
 .rh-pagamento input[type="radio"] { margin: 0; }
+.rh-pagamento:has(input[value="1"]:checked) small { display: none; }
 .rh-pagamento .input { width: auto; }
 .rh-mais > summary, .rh-campos summary { padding: 4px 0; color: var(--marca); font-size: 13px; font-weight: 600; cursor: pointer; }
 .rh-mais[open] > summary { margin-bottom: 8px; }

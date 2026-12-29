@@ -212,6 +212,7 @@ export function paymentFields(name, { pago = false, data = "" } = {}) {
     <label><input type="radio" name="${name}" value="" ${pago ? "" : "checked"}> Ainda vou pagar</label>
     <label><input type="radio" name="${name}" value="1" ${pago ? "checked" : ""}> Já paguei</label>
     <label>Dia <input type="date" class="input input-sm" data-dia value="${esc(data || "")}"></label>
+    <small class="sutil">Sem o dia, vale o prazo da lei.</small>
   </fieldset>`;
 }
 
