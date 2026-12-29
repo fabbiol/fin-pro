@@ -61,6 +61,8 @@ LABELS = {
 RE_LABEL_WORD = re.compile(r"\b(?:nome|cbo|funcao|cargo|admissao|codigo|matricula|departamento|setor|secao|filial|cpf|pis|data|banco|agencia|conta|"
                            r"endereco|empresa|empregador|cidade|bairro|recibo|pagamento|referencia|descricao|competencia|mes|folha)\b")
 RE_EMPLOYER_LABEL = re.compile(r"(?i)^\s*(?:empresa|empregador|raz[aã]o social)\s*[:.-]+")  # "Empresa Modelo Ltda" não é rótulo
+# "12 MARIA EXEMPLO (AUXILIAR)": sem rótulo e sem CPF, como nos recibos do 13º. O código na frente e a função depois dizem que é a pessoa
+RE_PERSON = re.compile(r"^\s*(?P<code>\d{1,10}\s*[-.]?\s*)?[^\W\d_][^\d(]+\([^()]{2,60}\)?\s*$")
 RE_COMPANY = re.compile(r"\b(?:ltda|eireli|epp|me|s/?\.?a|mei|cia|industria|comercio|servicos|construtora|mineracao|transportes)\b")
 # rótulos do rodapé e o campo que cada um preenche ("" = só para não confundir a posição)
 FOOTER = (
@@ -346,7 +348,7 @@ def _kind(head: str) -> tuple[str, str]:
     """O tipo e a parcela, só pelo que está no cabeçalho (nos itens aparecem férias e 13º de outros recibos)."""
     if re.search(r"rescis|quitacao", head):
         return TERMINATION, ""
-    if re.search(r"13\s*[o.]?\s*(?:sal|parc)|decimo\s+terceiro|gratificacao\s+natalina", head):
+    if re.search(r"(?:13|\b[il]3)\S{0,2}\s*(?:sal|parc)|decimo\s+terceiro|gratificacao\s+natalina", head):  # na foto, "13º" pode virar "i3°"
         first = re.search(r"\b(?:1|primeira)\s*[ao.]?\s*parc|adianta", head)
         second = re.search(r"\b(?:2|segunda)\s*[ao.]?\s*parc|parcela\s+final", head)
         whole = re.search(r"parcela\s+unica|integral", head)
@@ -420,6 +422,14 @@ def _iso_day(text: str) -> str:
     return day.isoformat() if day else ""
 
 
+def _known_name(text: str, known: list[str]) -> str:
+    """O nome de quem já está no cadastro e aparece no holerite, em qualquer lugar dele. Só vale se for um só."""
+    text = plain(text)
+    found = {plain(name): name for name in known if " " in plain(name) and re.search(rf"\b{re.escape(plain(name))}\b", text)}
+    whole = [name for key, name in found.items() if not any(key != other and key in other for other in found)]
+    return whole[0] if len(whole) == 1 else ""
+
+
 def _person(lines: list[list[Segmento]]) -> dict:
     """Nome, CPF, código, cargo, departamento e admissão."""
     found = dict.fromkeys(("nome", "cpf", "codigo", "cargo", "departamento", "admissao"), "")
@@ -443,6 +453,12 @@ def _person(lines: list[list[Segmento]]) -> dict:
             raw = whole[:where]
             break
     raw = raw or _labelled(lines, LABELS["nome"], lambda text: text if _clean_name(text) else "")
+    for n, whole in enumerate(map(_line_text, lines if not raw else []), 1):
+        match = RE_PERSON.search(whole)
+        # na foto, o código às vezes não é lido: sem ele, só vale a linha logo acima da tabela, que é a do nome
+        if match and (match["code"] or n == len(lines)) and _clean_name(whole):
+            raw = whole
+            break
     if raw:
         found["nome"] = _clean_name(raw)
         code = re.match(r"\s*(\d{1,10})\b", raw)
@@ -489,7 +505,9 @@ def _items(lines: list[list[Segmento]], header: int) -> tuple[list[dict], float 
         described = re.sub(r"[^a-z]", "", text)
         if RE_NET.search(text) or any(pattern.search(text) for _, pattern in FOOTER[:3]):
             break
-        if values and (not described or re.search(r"\btota(?:l|is)\b", text)):
+        # nenhum item tem vencimento e desconto juntos: são os totais, mesmo com um aviso escrito ao lado ("Saída-> … Motivo-> …")
+        both = any(x <= boundary for _, x in values) and any(x > boundary for _, x in values)
+        if values and (not described or both or re.search(r"\btota(?:l|is)\b", text)):
             totals = (next((v for v, x in values if x <= boundary), None), next((v for v, x in values if x > boundary), None))
             break
         if not values or not described:
@@ -542,8 +560,10 @@ def _footer(lines: list[list[Segmento]]) -> dict:
     return {"salario_base": base} if base else {}
 
 
-def parse(lines: list[list[Segmento]]) -> dict:
-    """Os dados de um holerite. O que não foi lido vem vazio (textos) ou ``None`` (valores)."""
+def parse(lines: list[list[Segmento]], known: list[str] = ()) -> dict:
+    """Os dados de um holerite. O que não foi lido vem vazio (textos) ou ``None`` (valores).
+
+    ``known``: os nomes do cadastro, para achar a pessoa num modelo de holerite em que o lugar do nome não foi reconhecido."""
     header = next((i for i, line in enumerate(lines) if _is_header(line)), None)
     first_amount = next((i for i, line in enumerate(lines) if _tokens(line)), 10)
     head_lines = lines[:header if header is not None else first_amount]
@@ -585,6 +605,8 @@ def parse(lines: list[list[Segmento]]) -> dict:
         sold = RE_SOLD.search(text)
         data["dias_vendidos"] = int(sold.group(1)) if sold else None
         data["competencia"] = (_month(head) if RE_MONTH_NAME.search(head) or RE_MONTH_LABEL.search(head) else "") or data["data_inicio"][:7]
+    if not (data["nome"] or data["cpf"]):
+        data["nome"] = _known_name(text, known)
     if kind == THIRTEENTH and not data["competencia"]:
         year = re.search(r"\b(20\d{2})\b", head)
         data["competencia"] = f"{year.group(1)}-{'11' if installment == INSTALLMENTS[0] else '12'}" if year else ""
@@ -620,13 +642,13 @@ def _merge(draft: Draft, data: dict, page: int) -> None:
         draft.pages.append(page)
 
 
-def read(data: bytes, on_progress=None) -> list[Draft]:
-    """Os holerites que estão no arquivo, cada um com os seus dados e as suas páginas."""
+def read(data: bytes, on_progress=None, known: list[str] = ()) -> list[Draft]:
+    """Os holerites que estão no arquivo, cada um com os seus dados e as suas páginas. ``known``: os nomes do cadastro."""
     drafts: list[Draft] = []
     for page in read_pages(data, on_progress):
         on_page: list[Draft] = []
         for lines in _blocks(page) or [[]]:
-            fields = parse(lines)
+            fields = parse(lines, known)
             identified = bool(fields["nome"] or fields["cpf"])
             whole = fields["valor"] is not None
             if not identified and not whole and drafts and not page.scanned and not any(_is_title(line) for line in lines):

@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import re
 from datetime import date, timedelta
+from difflib import SequenceMatcher
 
 from ..boleto.texto import cnpj_valido
 from ..pix import cpf_valido
 from . import labor_rules as rules
 from .base import EmployeeError, add, as_day, center, change, get, lock, remove, rows, service_center, text, write
 from .models import OVERTIME
-from .payslip_reader import plain
+from .payslip_reader import name_parts, plain
 
 SHEET = "funcionarios"
 CHILDREN = ("holerites", "horas", "ferias")
@@ -84,21 +85,48 @@ def by_id() -> dict[int, dict]:
     return {e["id"]: e for e in rows(SHEET)}
 
 
-def find(cpf: str = "", name: str = "", code: str = "", people: list[dict] | None = None) -> tuple[dict | None, str]:
-    """Acha a pessoa pelo CPF e, sem ele, pelo nome completo. Devolve ``(funcionário, como achou)``.
+def look_alike(one: str, other: str) -> bool:
+    """Um nome é o outro com sobrenomes a menos, abreviados ou cortados ("MARIA E. SANTOS" e "Maria Exemplo dos Santos")."""
+    (first, few), (second, many) = sorted((name_parts(one), name_parts(other)), key=lambda parts: len(parts[1]))
+    return first == second and all(any(a.startswith(b) or b.startswith(a) for b in many) for a in few)
 
-    Dois com o mesmo nome: o código desempata; se não desempatar, ninguém é escolhido (a pessoa decide na tela)."""
+
+def _evidence(employee: dict, name: str, code: str, admission: str) -> int | None:
+    """O nome não é igual: quantas provas (código e admissão) dizem que é esta pessoa? ``None`` = não é ela."""
+    admitted = as_day(employee.get("admissao"))
+    same_code = bool(code) and code == employee.get("codigo")
+    other_code = bool(code and employee.get("codigo")) and not same_code
+    same_day = admitted is not None and admission == admitted.isoformat()
+    other_day = bool(admitted and admission) and not same_day
+    # com o mesmo código, vale também uma letra trocada (Souza e Sousa, ou uma foto mal lida)
+    close = look_alike(name, employee["nome"]) or (
+        same_code and SequenceMatcher(None, plain(name), plain(employee["nome"])).ratio() >= 0.8)
+    return same_code + same_day if close and not other_code and not other_day else None
+
+
+def find(cpf: str = "", name: str = "", code: str = "", people: list[dict] | None = None, admission: str = "") -> tuple[dict | None, str]:
+    """Acha a pessoa pelo CPF, pelo nome completo ou, sem os dois, pelo nome parecido. Devolve ``(funcionário, como achou)``.
+
+    * Dois com o mesmo nome: o código desempata; se não desempatar, ninguém é escolhido (a pessoa decide na tela).
+    * Nome abreviado, cortado ou com uma letra trocada: com o mesmo código e a mesma admissão, é a pessoa ("codigo"); sem
+      essas provas, só se for a única parecida ("parecido"), e a tela pede para conferir."""
     people = rows(SHEET) if people is None else people
     digits, wanted = re.sub(r"\D", "", cpf or ""), plain(name)
     if digits:
         match = next((e for e in people if re.sub(r"\D", "", e.get("cpf") or "") == digits), None)
         if match:
             return match, "cpf"
-    # nome igual, mas com outro CPF, é outra pessoa
-    same = [e for e in people if wanted and plain(e["nome"]) == wanted and not (digits and e.get("cpf"))]
-    if len(same) > 1 and code:
-        same = [e for e in same if e.get("codigo") == code]
-    return (same[0], "nome") if len(same) == 1 else (None, "")
+    people = [e for e in people if wanted and not (digits and e.get("cpf"))]  # nome igual, mas com outro CPF, é outra pessoa
+    same = [e for e in people if plain(e["nome"]) == wanted]
+    if same:
+        if len(same) > 1 and code:
+            same = [e for e in same if e.get("codigo") == code]
+        return (same[0], "nome") if len(same) == 1 else (None, "")
+    near = [(e, proofs) for e in people if (proofs := _evidence(e, name, code, admission)) is not None]
+    sure = [e for e, proofs in near if proofs == 2]
+    if len(sure) == 1:
+        return sure[0], "codigo"
+    return (near[0][0], "parecido") if len(near) == 1 else (None, "")
 
 
 # --------------------------------------------------------------------------- gravação

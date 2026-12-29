@@ -7,7 +7,10 @@ De onde vêm as regras:
 * **Prestação de Serviço**: é a conta da empresa. 8 horas valem 1 diária, e a diária é o salário do mês dividido por 26,
   com 50% a mais, em qualquer dia. O período fecha todo dia 20;
 * **férias**: CLT, arts. 129 a 145, e 1/3 a mais (Constituição, art. 7º, XVII);
-* **13º**: Leis 4.090/1962 e 4.749/1965; Decreto 10.854/2021, arts. 76 a 80.
+* **13º**: Leis 4.090/1962 e 4.749/1965; Decreto 10.854/2021, arts. 76 a 80. A 1ª parcela sai inteira; os descontos são
+  todos na 2ª, sobre o 13º inteiro: o INSS (Portaria Interministerial MPS/MF 13/2026) e o imposto de renda (IN RFB
+  1.500/2014, art. 13, com a tabela da Lei 15.191/2025 e a redução da Lei 15.270/2025). Os centavos são cortados, e não
+  arredondados, em cada faixa (Manual do eSocial).
 
 Feriados municipais e estaduais, Carnaval e Corpus Christi não aparecem: só os nacionais.
 """
@@ -15,7 +18,7 @@ Feriados municipais e estaduais, Carnaval e Corpus Christi não aparecem: só os
 from __future__ import annotations
 
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from functools import lru_cache
 
 SERVICE_DAY_MINUTES = 8 * 60  # Prestação de Serviço: quantos minutos valem 1 diária
@@ -26,11 +29,25 @@ FIXED_HOLIDAYS = {(1, 1): "Ano-Novo", (4, 21): "Tiradentes", (5, 1): "Dia do Tra
                   (12, 25): "Natal"}
 FULL_VACATION = 30
 THIRTEENTH_FIRST, THIRTEENTH_SECOND = (11, 30), (12, 20)  # prazos das duas parcelas do 13º
+# As tabelas de cada ano, para estimar os descontos do 13º. Um ano que ainda não está aqui usa a mais nova que houver.
+TAX_TABLES = {2026: {
+    "inss": (("1621.00", "7.5"), ("2902.84", "9"), ("4354.27", "12"), ("8475.55", "14")),  # até quanto vai a faixa e a alíquota dela
+    # até quanto vai a base de cálculo, a alíquota e a parcela a deduzir
+    "irrf": (("2428.80", "0", "0"), ("2826.65", "7.5", "182.16"), ("3751.05", "15", "394.16"), ("4664.68", "22.5", "675.49"),
+             ("Infinity", "27.5", "908.73")),
+    "simplified": "607.20",  # sai da base no lugar do INSS, quando é maior
+    "reduction": ("5000", "7350", "978.62", "0.133145"),  # sem imposto até, com redução até, e a redução: 978,62 - 0,133145 x o 13º
+}}
 
 
 def money(value) -> float:
     """Arredonda para centavos como numa conta de papel (meio centavo sobe)."""
     return float(Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def cut(value) -> float:
+    """Corta o que passa dos centavos, sem arredondar: é como a contabilidade calcula os descontos e a metade do 13º."""
+    return float(Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_DOWN))
 
 
 # --------------------------------------------------------------------------- calendário
@@ -190,3 +207,29 @@ def thirteenth_deadline(year: int, installment: int) -> date:
     """Último dia para pagar a parcela, já antecipado quando cai em fim de semana ou feriado."""
     month, day = THIRTEENTH_FIRST if installment == 1 else THIRTEENTH_SECOND
     return previous_business_day(date(year, month, day))
+
+
+def tax_year(year: int) -> int:
+    """De que ano são as tabelas usadas nesse ano."""
+    return max((known for known in TAX_TABLES if known <= year), default=min(TAX_TABLES))
+
+
+def social_security(gross: float, year: int) -> float:
+    """O INSS do 13º: cada faixa do valor paga a sua alíquota, até o teto."""
+    value, start, total = Decimal(str(gross)), Decimal(0), Decimal(0)
+    for limit, rate in TAX_TABLES[tax_year(year)]["inss"]:
+        total += Decimal(str(cut(max(min(value, Decimal(limit)) - start, Decimal(0)) * Decimal(rate) / 100)))
+        start = Decimal(limit)
+    return float(total)
+
+
+def income_tax(gross: float, contribution: float, year: int) -> float:
+    """O imposto de renda do 13º, depois do INSS (``contribution``). Não considera dependentes nem pensão, que diminuem o imposto."""
+    tables, value = TAX_TABLES[tax_year(year)], Decimal(str(gross))
+    free, reduced, fixed, share = map(Decimal, tables["reduction"])
+    if value <= free:
+        return 0.0
+    base = value - max(Decimal(str(contribution)), Decimal(tables["simplified"]))
+    rate, deduction = next((Decimal(rate), Decimal(deduction)) for limit, rate, deduction in tables["irrf"] if base <= Decimal(limit))
+    tax = base * rate / 100 - deduction - (fixed - share * value if value <= reduced else 0)
+    return cut(max(tax, Decimal(0)))

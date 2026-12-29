@@ -5,7 +5,8 @@ import io
 import pypdfium2 as pdfium
 import pytest
 from payslip_samples import (
-    COMPANY, COMPANY_CNPJ, HEIGHT, JOAO, MARIA, PEDRO, SALARY_ITEMS, classic_slip, everyone, pdf, slip, two_copies, vacation_slip)
+    COMPANY, COMPANY_CNPJ, HEIGHT, JOAO, MARIA, PEDRO, SALARY_ITEMS, THIRTEENTH_FINAL, THIRTEENTH_FIRST, classic_slip, everyone, pdf, slip,
+    two_copies, vacation_slip)
 from PIL import Image
 
 from app.boleto import leitores
@@ -54,6 +55,50 @@ def test_recibo_tradicional_e_decimo_terceiro():
     assert (first["nome"], first["tipo"], first["competencia"], first["valor"]) == (MARIA["name"], "Pagamento", "2026-11", 2277.27)
     assert (first["codigo"], first["cargo"], first["admissao"]) == ("12", MARIA["role"], "2024-03-10")
     assert (second["nome"], second["tipo"], second["parcela"], second["competencia"]) == (JOAO["name"], "13º salário", "2ª parcela", "2026-12")
+
+
+def test_recibo_do_13_sem_cpf_traz_a_pessoa_e_os_descontos():
+    """Só o código, o nome e a função. As datas do afastamento, na linha dos totais, não são mais um desconto."""
+    note = "Saída-> 02/03/2026 Retorno-> 16/03/2026 Motivo->"
+    first, final = (reader.read(everyone(note=note, **model)) for model in (THIRTEENTH_FIRST, THIRTEENTH_FINAL))
+    for drafts, month, installment in ((first, "2026-11", "1ª parcela"), (final, "2026-12", "2ª parcela")):
+        assert [(d.data["nome"], d.data["codigo"], d.data["cargo"], d.data["cpf"]) for d in drafts] == [
+            (p["name"], p["code"], p["role"], "") for p in (MARIA, JOAO, PEDRO)]  # e as duas vias continuam um holerite só
+        assert {(d.data["tipo"], d.data["competencia"], d.data["parcela"]) for d in drafts} == {("13º salário", month, installment)}
+    values = [[d.data[name] for name in ("proventos", "descontos", "inss", "irrf", "valor")] for d in (first[0], final[0])]
+    assert values == [[3000.0, 0, None, None, 3000.0], [6000.0, 4026.6, 641.5, 385.1, 1973.4]]
+    assert [i["descricao"] for i in final[0].data["itens"]] == ["13o. SALARIO", "13o. SALARIO (1a. PARCELA)", "INSS", "IRRF"]
+
+
+def test_recibo_do_13_em_que_o_codigo_nao_foi_lido():
+    """Na foto, o número do código pode sumir: a pessoa é a da linha logo acima da tabela, e não a empresa."""
+    branch = {**MARIA, "department": "PEDREIRA EXEMPLO (MATRIZ)"}
+    found = reader.read(pdf([two_copies({**person, "code": ""}, **THIRTEENTH_FINAL) for person in (MARIA, branch)]))
+    assert [(d.data["nome"], d.data["cargo"], d.data["codigo"], d.pages) for d in found] == [(MARIA["name"], MARIA["role"], "", [0, 1])]
+
+
+@pytest.mark.parametrize("title", ["13º salário", "13o. salário", "i3° salário", "l3º salário", "139 salário", "décimo terceiro"])
+def test_o_titulo_do_13_mal_lido_na_foto(title):
+    assert reader._kind(reader.normalizar(f"Recibo de pagamento - Parcela final {title}")) == ("13º salário", "2ª parcela")
+
+
+def test_foto_do_recibo_do_13():
+    found = reader.read(_photo(pdf([two_copies(JOAO, **THIRTEENTH_FINAL)]), 1.2))
+    assert [(reader.plain(d.data["nome"]), d.data["tipo"], d.data["parcela"], d.data["inss"], d.data["irrf"], d.data["valor"]) for d in found] == [
+        ("joao modelo de souza", "13º salário", "2ª parcela", 641.5, 385.1, 1973.4)]
+
+
+def test_nome_do_cadastro_e_achado_em_um_modelo_desconhecido():
+    def receipt(*names):
+        def draw(c):
+            for n, text in enumerate(("RECIBO DE PAGAMENTO", "Novembro/2026", "Declaro que recebi o salário deste mês.", *names,
+                                      "Valor Líquido 2.277,27")):
+                c.drawString(60, 760 - 24 * n, text)
+        return pdf([draw])
+    known = ["Maria Exemplo dos Santos", "Maria", "João Modelo de Souza"]
+    found = [reader.read(receipt(*names), known=known)[0].data["nome"] for names in (
+        ("MARIA EXEMPLO DOS SANTOS",), ("MARIA EXEMPLO DOS SANTOS", "JOAO MODELO DE SOUZA"), ("OUTRA PESSOA QUALQUER",))]
+    assert found == ["Maria Exemplo dos Santos", "", ""]  # com dois nomes não dá para saber de quem é
 
 
 def test_recibo_de_ferias_traz_o_periodo_e_os_dias_vendidos():

@@ -20,6 +20,12 @@ PEDRO = {"code": "31", "name": "PEDRO TESTE PEREIRA", "role": "MOTORISTA", "cpf"
          "department": "TRANSPORTE"}
 SALARY_ITEMS = [("0001", "SALARIO EMPREGADO", "30 Dias", 2310.00, None), ("0150", "HORAS EXTRAS 50%", "10,00", 165.00, None),
                 ("0151", "DSR S/ HORAS EXTRAS", "", 27.50, None), ("9001", "INSS", "9.00 %", None, 225.23)]
+# O 13º de quem ganha R$ 6.000,00, com as tabelas de 2026. Estes recibos não trazem o CPF.
+THIRTEENTH_FIRST = {"title": "Recibo de pagamento - Adiantamento 13º salário", "month": "Novembro/2026", "salary": 6000.00, "cpf": False,
+                    "items": [("20001", "13o. SALARIO (1a. PARCELA)", "1º", 3000.00, None)]}
+THIRTEENTH_FINAL = {"title": "Recibo de pagamento - Parcela final 13º salário", "month": "Dezembro/2026", "salary": 6000.00, "cpf": False,
+                    "items": [("20002", "13o. SALARIO", "12 Avos", 6000.00, None), ("20001", "13o. SALARIO (1a. PARCELA)", "1º", None, 3000.00),
+                              ("90001", "INSS", "10.69 %", None, 641.50), ("90002", "IRRF", "27.5 %", None, 385.10)]}
 
 
 def brl(value: float | None) -> str:
@@ -31,8 +37,8 @@ def _totals(items) -> tuple[float, float]:
 
 
 def slip(c, top: float, person: dict, *, title="Recibo de Pagamento Mensal", month="Novembro/2026", items=SALARY_ITEMS, extra=(),
-         salary=2310.00, net_line=True) -> None:
-    """Uma via do holerite, com o alto em ``top``."""
+         salary=2310.00, net_line=True, cpf=True, note="") -> None:
+    """Uma via do holerite, com o alto em ``top``. ``note``: o aviso de afastamento, que sai na mesma linha dos totais."""
     income, discounts = _totals(items)
     y = top
 
@@ -56,7 +62,7 @@ def slip(c, top: float, person: dict, *, title="Recibo de Pagamento Mensal", mon
     c.drawString(275, y, "CIDADE MODELO-MT")
     line()
     c.drawString(22, y, person["code"])
-    c.drawString(49, y, f"{person['name']} ({person['role']}) - CPF: {person['cpf']}")
+    c.drawString(49, y, f"{person['name']} ({person['role']})" + (f" - CPF: {person['cpf']}" if cpf else ""))
     for text in extra:
         line()
         c.drawString(21, y, text)
@@ -75,6 +81,7 @@ def slip(c, top: float, person: dict, *, title="Recibo de Pagamento Mensal", mon
     if not net_line:
         return
     line(16)
+    c.drawString(21, y, note)
     c.drawRightString(392, y, brl(income))
     c.drawRightString(496, y, brl(discounts))
     line(14)
