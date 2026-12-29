@@ -4,8 +4,8 @@ import { api } from "../../api.js";
 import { icone } from "../../icons.js";
 import { brl, confirmar, dataBR, esc, hojeISO, mensagemErro, numeroBR, parseValor, toast, uid } from "../../ui.js";
 import {
-  API, busy, checkPayment, count, goTo, INSTALLMENTS, notice, options, PAID, paymentFields, PAYSLIP_TYPES, peopleOptions, personOf,
-  THIRTEENTH, uploadButton, VACATION, view,
+  API, busy, checkPayment, count, goTo, INSTALLMENTS, kindOf, kindOptions, kindValue, notice, options, PAID, paymentFields, peopleOptions,
+  personOf, THIRTEENTH, uploadButton, VACATION, view,
 } from "./state.js";
 
 const NEW = "novo"; // no campo Funcionário: cadastrar a pessoa que veio no holerite
@@ -14,6 +14,7 @@ const AMOUNTS = [["proventos", "Total de vencimentos"], ["descontos", "Total de 
 const NEW_PERSON = [["nome", "Nome completo", "text", "col-2"], ["cpf", "CPF", "text"], ["admissao", "Admissão", "date"], ["cargo", "Função", "text", "col-2"]];
 const PERSON_FIELDS = ["nome", "cpf", "codigo", "cargo", "departamento", "empregador", "empregador_cnpj", "admissao"];
 const PATIENCE = 8; // falhas seguidas de conexão antes de desistir de acompanhar uma leitura
+const LOOSE = { key: "avulsos", name: "Arquivos de uma pessoa só" }; // na conferência, eles ficam juntos num grupo
 
 const queue = []; // arquivos sendo enviados e lidos, e os que deram erro
 const drafts = []; // holerites lidos, à espera da conferência
@@ -66,7 +67,8 @@ async function read(file, entry) {
       entry.text = done ? "Lendo…" : "Enviando…";
       paintQueue();
     });
-    const found = (await follow(task, entry)).map(draftOf);
+    const payslips = await follow(task, entry);
+    const found = payslips.map((payslip) => draftOf(payslip, payslips.length > 1 ? entry : LOOSE));
     drafts.push(...found);
     if (drafts.length === 1) drafts[0].open = true;
     queue.splice(queue.indexOf(entry), 1);
@@ -81,13 +83,13 @@ async function read(file, entry) {
   }
 }
 
-/** O holerite lido, do jeito que a tela precisa: valores em texto e as escolhas da pessoa. */
-function draftOf(found) {
+/** O holerite lido, do jeito que a tela precisa: valores em texto e as escolhas da pessoa. `group`: o arquivo de onde ele veio. */
+function draftOf(found, group) {
   const person = Object.fromEntries(PERSON_FIELDS.map((name) => [name, found[name] || ""]));
   return {
     ...found,
     ...Object.fromEntries(["valor", ...AMOUNTS.map(([name]) => name)].map((name) => [name, numeroBR(found[name])])),
-    key: uid(), read: person, newPerson: { ...person }, salary: found.salario_base,
+    key: uid(), group, read: person, newPerson: { ...person }, salary: found.salario_base,
     person: found.funcionario_id ? String(found.funcionario_id) : found.nome ? NEW : "",
     keep: !found.repetido, repeat: found.repetido ? "skip" : "", twin: false, open: false, problem: "", observacoes: "",
     updateSalary: false, markVacation: found.tipo === VACATION && hasVacationDates(found), pay: "", payDate: found.data_pagamento || "",
@@ -98,8 +100,10 @@ const hasVacationDates = (d) => Boolean(d.periodo_inicio && d.data_inicio && d.d
 const vacationDays = (d) => Math.round((new Date(`${d.data_fim}T12:00`) - new Date(`${d.data_inicio}T12:00`)) / 86400000) + 1;
 const kept = () => drafts.filter((d) => d.keep);
 const nameOf = (d) => (d.person === NEW ? d.newPerson.nome : personOf(d.person)?.nome) || d.nome || "Sem nome";
-const doubt = (d) => Boolean(d.problem || d.avisos.length || d.repetido || d.twin || !d.person || !d.competencia || !d.valor);
+const noInstallment = (d) => d.tipo === THIRTEENTH && !d.parcela;
+const doubt = (d) => Boolean(d.problem || d.avisos.length || d.repetido || d.twin || !d.person || !d.competencia || !d.valor || noInstallment(d));
 const draftOfElement = (el) => drafts.find((d) => d.key === el.closest("[data-rascunho]")?.dataset.rascunho);
+const groupOfElement = (el) => drafts.filter((d) => d.group.key === el.closest("[data-grupo]").dataset.grupo);
 
 // ------------------------------------------------------------------ desenho
 
@@ -139,7 +143,7 @@ function reviewHtml() {
       <div class="card-cabecalho"><h3>${icone("scan", 17)} Confira ${count(drafts.length, "holerite", "holerites")} antes de guardar</h3>
         ${uploadButton("Enviar mais", "btn btn-sm btn-fantasma")}</div>
       <div class="card-corpo">
-        <p class="sutil">Compare o nome, o mês, o tipo e o valor com o arquivo e corrija o que estiver diferente. O pagamento abaixo vale para todos.</p>
+        <p class="sutil">Compare o nome, o mês, o tipo (no 13º, também a parcela) e o valor com o arquivo e corrija o que estiver diferente. O pagamento abaixo vale para todos.</p>
         <div data-mudar="pagamento-de-todos">${paymentFields("rh-pago", payment)}</div>
         ${suggested ? `<div class="sugestoes">No holerite está a data ${dataBR(suggested)}.
           <button class="sugestao" data-acao="usar-data-do-holerite" data-dia="${suggested}">Já paguei nesse dia</button></div>` : ""}
@@ -148,7 +152,8 @@ function reviewHtml() {
           <button class="chip-filtro ${onlyDoubts ? "ativo" : ""}" data-acao="ver-duvidas">Precisam de atenção (${doubts})</button></div>` : ""}
       </div>
     </section>
-    <div id="rh-rascunhos">${shown.map(draftHtml).join("")}</div>
+    <div id="rh-rascunhos">${[...new Set(shown.map((d) => d.group))].map((group) => `${drafts.length > 1 ? groupHtml(group) : ""}${
+      shown.filter((d) => d.group === group).map(draftHtml).join("")}`).join("")}</div>
     <section class="card rh-barra">
       <div><strong id="rh-total-rascunhos"></strong><span class="sutil" id="rh-fora"></span></div>
       <span class="espaco"></span>
@@ -156,6 +161,29 @@ function reviewHtml() {
       <button class="btn btn-primario" data-acao="guardar-rascunhos" id="rh-guardar"></button>
     </section>`;
 }
+
+/** O cabeçalho de um arquivo com várias pessoas: o que for escolhido aqui vale para todos os holerites dele. */
+function groupHtml(group) {
+  const all = drafts.filter((d) => d.group === group);
+  const shared = (read) => (all.every((d) => read(d) === read(all[0])) ? read(all[0]) : null);
+  const field = (name, label, control) => `<div class="campo"><label for="rh-${group.key}-${name}">${label}</label>${control(
+    `id="rh-${group.key}-${name}" class="input" data-mudar="mudar-grupo" data-campo="${name}"`)}</div>`;
+  const pay = shared((d) => d.pay);
+  const manyFiles = drafts.some((d) => d.group !== group);
+  return `<section class="rh-grupo" data-grupo="${group.key}">
+    <div class="rh-grupo-topo"><h4>${icone("arquivo", 16)} ${esc(group === LOOSE && all.length === 1 ? all[0].arquivo_nome : group.name)}</h4>
+      <span class="sutil">${count(all.length, "holerite", "holerites")}</span><span class="espaco"></span>
+      ${all.length > 1 ? `<button class="btn btn-sm rh-excluir" data-acao="tirar-grupo">${icone("lixeira", 14)} Tirar os ${all.length}</button>` : ""}</div>
+    ${all.length > 1 ? `<div class="rh-grupo-campos">
+      ${field("tipo", "Tipo de todos", (attributes) => `<select ${attributes}>${kindOptions(shared(kindValue), "Vários tipos")}</select>`)}
+      ${field("competencia", "Mês de todos", (attributes) => `<input type="month" ${attributes} value="${esc(shared((d) => d.competencia) || "")}">`)}
+      ${manyFiles ? field("pay", "Pagamento de todos", (attributes) => `<select ${attributes}>${pay === null ? `<option value="" selected disabled>Cada um de um jeito</option>` : ""}${
+        payOptions(pay ?? "varios", "Igual aos outros arquivos")}</select>`) : ""}
+      ${manyFiles && pay ? field("payDate", "Dia do pagamento", (attributes) => `<input type="date" ${attributes} value="${esc(shared((d) => d.payDate) || "")}">`) : ""}
+    </div>` : ""}</section>`;
+}
+
+const payOptions = (chosen, same) => options([["", same], ["yes", "Já paguei em"], ["no", "Vou pagar em"]], chosen);
 
 function draftHtml(d) {
   const id = (name) => `rh-${d.key}-${name}`;
@@ -171,9 +199,10 @@ function draftHtml(d) {
         ${peopleOptions(d.person)}<option value="${NEW}" ${d.person === NEW ? "selected" : ""}>${esc(newLabel)}</option></select>`)}
       ${field("competencia", "Mês", `<input id="${id("competencia")}" type="month" class="input" data-mudar="campo-rascunho" data-campo="competencia"
         value="${esc(d.competencia)}">`)}
-      ${field("tipo", "Tipo", `<select id="${id("tipo")}" class="input" data-mudar="campo-rascunho" data-campo="tipo">${options(PAYSLIP_TYPES, d.tipo)}</select>`)}
+      ${field("tipo", "Tipo", `<select id="${id("tipo")}" class="input" data-mudar="campo-rascunho" data-campo="tipo">${kindOptions(kindValue(d))}</select>`)}
       ${field("valor", "Valor líquido", moneyInput("valor"))}
-      <button class="btn btn-sm" data-acao="abrir-rascunho" aria-expanded="${d.open}">${icone(d.open ? "seta-cima" : "olho", 15)} ${d.open ? "Fechar" : "Ver holerite"}</button>
+      <div class="rh-botoes"><button class="btn btn-sm" data-acao="abrir-rascunho" aria-expanded="${d.open}" aria-label="${d.open ? "Fechar" : "Ver"} o holerite de ${esc(nameOf(d))}">${icone(d.open ? "seta-cima" : "olho", 15)} ${d.open ? "Fechar" : "Ver"}</button>
+        <button class="btn-icone perigo" data-acao="tirar-rascunho" title="Tirar da lista" aria-label="Tirar da lista o holerite de ${esc(nameOf(d))}">${icone("lixeira", 16)}</button></div>
     </div>
     ${notesHtml(d)}
     ${d.open ? detailHtml(d, field, moneyInput, id) : ""}
@@ -190,6 +219,7 @@ function notesHtml(d) {
       ${old.status === PAID ? "já pago" : "ainda não pago"}, guardado em ${dataBR(old.data_lancamento)}.` : "Há dois holerites iguais nesta lista (mesma pessoa, tipo e mês)."}</p>
       <div class="chips-situacao">${choice("skip", "Não guardar este")}${old ? choice("replace", old.status === PAID ? "Trocar o antigo por este (o pagamento continua)" : "Trocar o antigo por este") : ""}${choice("both", "Guardar os dois")}</div>`));
   }
+  if (noInstallment(d)) notes.push(notice("aviso", "Não achei a parcela neste holerite. Escolha em Tipo se é a 1ª, a 2ª ou a parcela única."));
   d.avisos.forEach((text) => notes.push(notice("aviso", esc(text))));
   if (d.person === NEW) {
     notes.push(notice("info", `<strong>Pessoa nova.</strong> ${esc([d.newPerson.nome || "Ela", d.newPerson.cargo].filter(Boolean).join(", "))}${d.newPerson.cargo ? "," : ""} entra no cadastro ao guardar${d.open ? "" : " (abra para ver os dados)"}.`));
@@ -223,11 +253,9 @@ function detailHtml(d, field, moneyInput, id) {
       ${d.person === NEW ? `<h4>Dados para o cadastro</h4><div class="grade-campos">${NEW_PERSON.map(personInput).join("")}</div>` : ""}
       <h4>Valores do holerite</h4>
       <div class="grade-campos">
-        ${d.tipo === THIRTEENTH ? field("parcela", "Parcela do 13º", `<select id="${id("parcela")}" class="input" data-mudar="campo-rascunho" data-campo="parcela">
-          ${options([["", "Não informada"], ...INSTALLMENTS], d.parcela)}</select>`) : ""}
         ${AMOUNTS.map(([name, label]) => field(name, label, moneyInput(name))).join("")}
         ${field("pay", "Pagamento deste holerite", `<select id="${id("pay")}" class="input" data-mudar="campo-rascunho" data-campo="pay">
-          ${options([["", "Igual aos outros"], ["yes", "Já paguei em"], ["no", "Vou pagar em"]], d.pay)}</select>`)}
+          ${payOptions(d.pay, "Igual aos outros")}</select>`)}
         ${d.pay ? field("payDate", "Dia do pagamento", `<input id="${id("payDate")}" type="date" class="input" data-mudar="campo-rascunho" data-campo="payDate" value="${esc(d.payDate)}">`) : ""}
         <div class="campo col-2"><label for="${id("observacoes")}">Observações</label><input id="${id("observacoes")}" class="input" maxlength="500"
           data-digitar="campo-rascunho" data-campo="observacoes" value="${esc(d.observacoes)}" autocomplete="off"></div>
@@ -242,14 +270,41 @@ export const itemsTable = (items) => `<div class="tabela-wrap"><table class="tab
   <td data-rotulo="Referência">${esc(i.referencia) || "—"}</td><td class="num" data-rotulo="Vencimento">${i.vencimento ? brl(i.vencimento) : "—"}</td>
   <td class="num" data-rotulo="Desconto">${i.desconto ? brl(i.desconto) : "—"}</td></tr>`).join("")}</tbody></table></div>`;
 
-/** Redesenha um holerite só, sem tirar a pessoa do campo em que ela está. */
+/** Redesenha um holerite só (e o cabeçalho do arquivo dele), sem tirar a pessoa do campo em que ela está. */
 function repaint(d, focus = "") {
   const old = view.root?.querySelector(`[data-rascunho="${d.key}"]`);
   if (!old) return;
   old.outerHTML = draftHtml(d);
+  repaintGroup(d.group);
   updateTotals();
   if (focus) view.root.querySelector(`[data-rascunho="${d.key}"] ${focus}`)?.focus();
 }
+
+function repaintGroup(group) {
+  const old = view.root?.querySelector(`[data-grupo="${group.key}"]`);
+  if (old) old.outerHTML = groupHtml(group);
+}
+
+/** O que a pessoa mudou num holerite. Mudou de quem, o quê ou de quando: a repetição é conferida de novo ao guardar. */
+function change(d, name, value) {
+  Object.assign(d, name === "tipo" ? kindOf(value) : { [name]: value });
+  if (!["person", "competencia", "tipo"].includes(name)) return;
+  if (d.repetido || d.twin) Object.assign(d, { repetido: null, twin: false, repeat: "", keep: true });
+  d.problem = "";
+  if (name === "person" && value === NEW) d.open = true;
+  if (name === "competencia") d.mes_suposto = false;
+  else if (d.mes_suposto && d.tipo === THIRTEENTH) d.competencia = `${d.competencia.slice(0, 4)}-${d.parcela === INSTALLMENTS[0] ? 11 : 12}`; // o arquivo só traz o ano
+}
+
+/** Tira holerites da conferência e apaga os arquivos deles, que ainda não foram guardados. */
+const drop = (list, button) => busy(button, async () => {
+  await api.post(`${API}/holerites/descartar`, { rascunhos: list.map((d) => d.rascunho) });
+  drafts.splice(0, drafts.length, ...drafts.filter((d) => !list.includes(d)));
+  const same = (a, b) => ["person", "tipo", "parcela", "competencia"].every((name) => a[name] === b[name]) && nameOf(a) === nameOf(b);
+  drafts.filter((d) => d.twin && !drafts.some((other) => other !== d && same(d, other)))
+    .forEach((d) => Object.assign(d, { twin: false, repeat: "", keep: true, problem: "" })); // o igual a ele saiu da lista
+  await view.redraw();
+});
 
 function updateTotals() {
   const total = view.root?.querySelector("#rh-total-rascunhos");
@@ -384,15 +439,37 @@ export const actions = {
   "campo-rascunho": (input) => {
     const d = draftOfElement(input);
     const name = input.dataset.campo;
-    d[name] = input.value;
-    if (["person", "competencia", "tipo"].includes(name)) { // mudou de quem, de quando ou o quê: a repetição é conferida de novo ao guardar
-      if (d.repetido || d.twin) Object.assign(d, { repetido: null, twin: false, repeat: "", keep: true });
-      d.problem = "";
-      if (name === "person" && d.person === NEW) d.open = true;
-    }
+    change(d, name, input.value);
     if (input.tagName === "SELECT") return repaint(d, `[data-campo="${name}"]`);
-    if (name === "competencia") input.closest("[data-rascunho]").querySelector(".rh-notas").outerHTML = notesHtml(d);
+    if (name === "competencia") {
+      input.closest("[data-rascunho]").querySelector(".rh-notas").outerHTML = notesHtml(d);
+      repaintGroup(d.group);
+    }
     return updateTotals();
+  },
+  "mudar-grupo": (input) => {
+    const all = groupOfElement(input);
+    const { campo: name } = input.dataset;
+    if (name === "tipo" && !input.value) return; // "Vários tipos" não é uma escolha
+    all.forEach((d) => change(d, name, input.value));
+    all.forEach((d) => {
+      const card = view.root.querySelector(`[data-rascunho="${d.key}"]`);
+      if (card) card.outerHTML = draftHtml(d);
+    });
+    if (input.tagName === "SELECT") {
+      repaintGroup(all[0].group);
+      document.getElementById(input.id)?.focus();
+    }
+    updateTotals();
+  },
+  "tirar-rascunho": (button) => drop([draftOfElement(button)], button),
+  "tirar-grupo": async (button) => {
+    const all = groupOfElement(button);
+    const ok = await confirmar({
+      titulo: `Tirar os ${all.length} holerites?`, textoConfirmar: `Tirar os ${all.length}`, perigo: true,
+      mensagem: `${all[0].group === LOOSE ? "Os holerites" : `Os holerites de ${all[0].group.name}`} saem desta conferência e não são guardados. O arquivo original continua com você.`,
+    });
+    if (ok) await drop(all, button);
   },
   "abrir-rascunho": (button) => {
     const d = draftOfElement(button);
@@ -405,11 +482,6 @@ export const actions = {
       titulo: "Não guardar nenhum?", mensagem: `Os ${drafts.length} holerites lidos saem desta tela. O arquivo original continua com você.`,
       textoConfirmar: "Não guardar", perigo: true,
     });
-    if (!ok) return;
-    await busy(button, async () => {
-      await api.post(`${API}/holerites/descartar`, { rascunhos: drafts.map((d) => d.rascunho) });
-      drafts.length = 0;
-      await view.redraw();
-    });
+    if (ok) await drop([...drafts], button);
   },
 };

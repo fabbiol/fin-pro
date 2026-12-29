@@ -1897,6 +1897,16 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-falta { color: var(--aviso); }
 .rh-falta a { color: inherit; text-decoration: underline; }
 .rh-estimado { color: var(--texto-3); font-weight: 400; }
+@media (min-width: 721px) { /* numa janela estreita, a tabela rola para o lado e os botões da linha continuam à vista */
+  .rh .tabela .col-acoes { position: sticky; right: 0; background: var(--superficie); }
+  .rh .tabela thead .col-acoes { background: var(--superficie-2); }
+  .rh .tabela tbody tr:hover .col-acoes { background: var(--superficie-2); }
+  .rh .tabela tr.selecionado .col-acoes { background: color-mix(in srgb, var(--marca-suave) 60%, var(--superficie)); }
+}
+@media (min-width: 721px) and (max-width: 1240px) {
+  .rh .tabela :is(th, td) { padding-inline: 8px; }
+  .rh-arquivos { flex-wrap: wrap; max-width: 152px; }
+}
 .rh-curto { flex: none; width: auto; }
 .rh-cabecalho { padding: 14px 14px 12px; border-bottom: 1px solid var(--borda); }
 .rh-cabecalho > .chip { margin-right: auto; }
@@ -1909,6 +1919,11 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .tabela.rh-quanto th { white-space: normal; }
 .rh select.input { text-overflow: ellipsis; }
 .rh-ocupado { opacity: .55; pointer-events: none; }
+.rh-excluir { color: var(--erro); }
+.rh-guardados { padding: 14px 18px 4px; }
+.rh-guardados li { padding: 8px 0; }
+.rh-guardados .info { flex-flow: row wrap; align-items: baseline; gap: 2px 10px; }
+.rh-guardados h3 { display: flex; align-items: center; gap: 8px; font-size: 15px; }
 .rh-notas { display: flex; flex-direction: column; gap: 8px; }
 .rh-notas:empty { display: none; }
 .rh-notas .chips-situacao { margin-top: 7px; }
@@ -1934,8 +1949,13 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-rascunho.duvida { border-left-color: var(--aviso); }
 .rh-rascunho.fora { border-left-color: var(--borda-forte); }
 .rh-rascunho.fora .campo { opacity: .55; }
-.rh-linha { display: grid; grid-template-columns: auto minmax(0, 2.2fr) minmax(190px, 1fr) minmax(140px, 1fr) minmax(130px, 1fr) auto; align-items: end; gap: 10px 12px; }
-.rh-linha > .btn { height: 38px; }
+.rh-linha { display: grid; grid-template-columns: auto minmax(0, 2.2fr) minmax(180px, 1fr) minmax(212px, 1fr) minmax(128px, 1fr) auto; align-items: end; gap: 10px 12px; }
+.rh-botoes { display: flex; align-items: center; gap: 4px; }
+.rh-botoes .btn { height: 38px; }
+.rh-grupo { margin: 18px 0 10px; padding: 12px 16px; border: 1px solid var(--borda); border-radius: var(--raio); background: var(--superficie-2); }
+.rh-grupo-topo { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; }
+.rh-grupo h4 { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.rh-grupo-campos { display: grid; grid-template-columns: repeat(auto-fill, minmax(212px, 1fr)); gap: 10px 12px; margin-top: 10px; }
 .rh-guardar { display: grid; place-items: center; height: 38px; }
 .rh-guardar input { width: 18px; height: 18px; margin: 0; }
 .rh-detalhe { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 18px; padding-top: 14px; border-top: 1px solid var(--borda); }
@@ -2020,7 +2040,7 @@ html:has(.rh-grade) { scroll-padding-block: 96px; } /* a célula em foco não fi
   .rh-linha { grid-template-columns: auto repeat(2, minmax(0, 1fr)); }
   .rh-linha > .campo:nth-child(2) { grid-column: span 2; }
   .rh-linha > .campo:nth-child(3), .rh-linha > .campo:nth-child(5) { grid-column: 2; }
-  .rh-linha > .btn { grid-column: 2 / -1; justify-self: start; }
+  .rh-linha > .rh-botoes { grid-column: 3; }
   .rh-quanto :is(th, td, tfoot td) { padding-inline: 8px; }
   .rh-quanto .col-acoes { width: auto; white-space: normal; } /* sem espaço, os botões ficam um embaixo do outro */
 }
@@ -2029,7 +2049,7 @@ html:has(.rh-grade) { scroll-padding-block: 96px; } /* a célula em foco não fi
 }
 @media (max-width: 480px) { /* "dezembro de 2026" e "Adiantamento" não cabem em meia tela */
   .rh-linha { grid-template-columns: auto minmax(0, 1fr); }
-  .rh-linha > .campo:nth-child(n), .rh-linha > .btn { grid-column: 2; }
+  .rh-linha > .campo:nth-child(n), .rh-linha > .rh-botoes { grid-column: 2; }
 }
 @media (max-width: 720px) {
   .rh-quatro, .rh-datas { grid-template-columns: repeat(2, minmax(0, 1fr)); }

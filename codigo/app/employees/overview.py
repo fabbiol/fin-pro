@@ -25,11 +25,6 @@ def _names(people: list[str], limit: int = 4) -> str:
 # --------------------------------------------------------------------------- 13º salário
 
 
-def _installment(payslip: dict) -> str:
-    """A parcela do holerite; sem ela, o mês diz qual é (até novembro, a 1ª)."""
-    return payslip.get("parcela") or (FIRST if (payslip["competencia"] or "")[5:] <= "11" else SECOND)
-
-
 def _sum(slips: list[dict], name: str) -> float:
     return rules.money(sum(p.get(name) or 0 for p in slips))
 
@@ -88,7 +83,7 @@ def thirteenth(year: int) -> dict:
         left = departure is not None and departure <= last_day
         twelfths = rules.thirteenth_twelfths(admission, departure, year)
         mine = [p for p in stored if p["funcionario_id"] == employee["id"]]
-        first, final = [p for p in mine if _installment(p) == FIRST], [p for p in mine if _installment(p) != FIRST]
+        first, final = [p for p in mine if payslips.installment_of(p) == FIRST], [p for p in mine if payslips.installment_of(p) != FIRST]
         bonus = _bonus(employee, twelfths, left, first, final, year)
         parts = []
         for name, slips, value in ((FIRST, first, bonus.pop("primeira")), (SECOND, final, bonus.pop("segunda"))):
@@ -97,7 +92,7 @@ def thirteenth(year: int) -> dict:
             if slips:
                 paid = all(p["status"] == PAID for p in slips)
                 status = "Paga" if paid else "Nada a pagar" if not real else "Atrasada" if overdue else "A pagar"
-            elif name == FIRST and (real or any(_installment(p) == WHOLE for p in final)):
+            elif name == FIRST and (real or any(payslips.installment_of(p) == WHOLE for p in final)):
                 status = "No holerite da 2ª" if real else WHOLE  # o último holerite já diz o que houve com a 1ª
             elif left or not twelfths:
                 status = "Na rescisão" if left else "Sem direito"
@@ -110,7 +105,10 @@ def thirteenth(year: int) -> dict:
     totals = {name: _sum(people, name) for name in ("total", "inss", "irrf", "outros")}
     for name, index in (("primeira", 0), ("segunda", 1)):
         totals[name] = rules.money(sum(p["parcelas"][index]["valor"] or p["parcelas"][index]["estimativa"] or 0 for p in people))
+    # os holerites guardados de cada parcela: a tela mostra, corrige e exclui daqui mesmo
+    saved = [{"parcela": name, "holerites": [payslips.public(p) for p in stored if payslips.installment_of(p) == name]} for name in INSTALLMENTS]
     return {"ano": year, "tabelas": rules.tax_year(year), "prazos": deadlines, "pessoas": people,
+            "guardados": [group for group in saved if group["holerites"]],
             "total": {**totals, "sem_salario": sum(p["total"] is None for p in people),
                       "estimados": sum(p["estimado"] and bool(p["total"]) for p in people),
                       "pago": _sum([p for p in stored if p["status"] == PAID], "valor"),

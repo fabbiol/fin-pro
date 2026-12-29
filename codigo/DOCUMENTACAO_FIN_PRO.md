@@ -1177,12 +1177,18 @@ Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Prestação d
 
 1. Em **Funcionários → Holerites**, toque em **Enviar holerites** (ou arraste os arquivos para a tela, ou cole com
    `Ctrl` + `V`). Serve o **PDF com todo mundo junto**, um arquivo por pessoa ou uma foto. Dá para enviar vários de uma vez.
-2. O Fin Pro lê, separa e mostra **uma linha para cada pessoa**: nome, tipo (Pagamento, Férias, 13º salário, Prestação
-   de Serviço, Adiantamento ou Rescisão), mês e valor líquido, com o holerite ao lado para comparar. O que ele não
-   conseguiu ler vem vazio e marcado.
+2. O Fin Pro lê, separa e mostra **uma linha para cada pessoa**: nome, mês, tipo (Pagamento, Férias, 13º salário com a
+   parcela, Prestação de Serviço, Adiantamento ou Rescisão) e valor líquido, com o holerite ao lado para comparar. O que
+   ele não conseguiu ler vem vazio e marcado.
 3. Confira, corrija o que precisar, diga se **já pagou** (e o dia) ou se **ainda vai pagar** (e quando) e toque em
    **Guardar**. Antes disso nada é guardado. Se uma linha tiver problema, nenhuma entra e as erradas aparecem em vermelho.
 
+- **13º salário**: em **Tipo** você diz se é a **1ª parcela**, a **2ª parcela** ou a **parcela única**. Se o Fin Pro não
+  achar a parcela no arquivo, a linha pede para você escolher.
+- **Arquivo com várias pessoas**: o tipo, o mês e o pagamento escolhidos no alto do arquivo valem para todos os holerites
+  dele. Assim, a 1ª e a 2ª parcela podem ser enviadas juntas, cada uma com o seu dia de pagamento.
+- **Tirar da lista**: a lixeira tira um holerite, e **Tirar os…**, no alto do arquivo, tira todos os daquele arquivo. O que
+  é tirado não é guardado.
 - **Duas vias na mesma folha** (a da empresa e a do funcionário) viram um holerite só.
 - Cada pessoa fica com um arquivo **só com as páginas dela**. Se a mesma página tiver duas pessoas, cada uma fica com a
   imagem da sua parte.
@@ -1200,10 +1206,14 @@ Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Prestação d
 
 ### 24.2 Lista dos holerites
 
-- Filtros por mês (setas ou lista), tipo, pessoa, situação e busca pelo nome ou pela função. No alto: o total, quanto já
-  foi pago, quanto falta pagar e **quem está sem holerite** no mês.
-- **Marcar como pago**: um por um ou vários de uma vez, com o dia do pagamento. **Anexar comprovante** (PDF ou foto) em
-  cada um. **Corrigir** e **Excluir** ficam na mesma linha.
+- Filtros por mês ou ano, tipo (no 13º, também a parcela), situação e busca pelo nome ou pela função. No alto: o total,
+  quanto já foi pago, quanto falta pagar e **quem está sem holerite** no mês.
+- **Um por um**, nos botões da linha: marcar como pago, **Corrigir** (lápis), **Excluir** (lixeira) e anexar o comprovante
+  (PDF ou foto).
+- **Vários de uma vez**: marque as linhas, ou **Marcar todos**, e escolha **Marcar como pagos**, **Mudar tipo ou parcela** ou
+  **Excluir**.
+- **Excluir** tira o holerite da lista, dos Gastos e do Fechamento do mês, mesmo que já esteja pago. A pessoa continua no
+  Cadastro, e as férias dela continuam marcadas. O mesmo arquivo pode ser enviado de novo depois.
 - Botão **Excel**: baixa a planilha com os holerites do filtro.
 
 ### 24.3 Prestação de Serviço
@@ -1254,6 +1264,8 @@ São as horas a mais (no almoço, no sábado…), pagas por **diária**. A tela 
 - Para cada ano, a conta de cada um **como no holerite**: o 13º inteiro, a **1ª parcela** (a metade, sem descontos, até 30/11), o
   **INSS**, o **imposto de renda** e o **líquido da 2ª parcela** (até 20/12, ou o dia útil anterior). Embaixo, o total de cada
   coluna. Cada parcela mostra a situação: paga, a pagar, atrasada…
+- **Holerites guardados**: uma linha para cada parcela, com a quantidade e o total. Ali dá para **Ver**, **Mudar a parcela**
+  (se foi guardada como a errada) e **Excluir** todos os holerites daquela parcela. **Enviar holerites do 13º** guarda mais.
 - **Com o holerite** da 2ª parcela (ou da parcela única) guardado, valem os números dele. **Sem ele**, os valores são
   estimados pelo salário do cadastro e aparecem mais claros. A estimativa não conta dependentes nem pensão, que diminuem o
   imposto e o líquido.

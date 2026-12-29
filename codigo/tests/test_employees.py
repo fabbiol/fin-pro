@@ -250,7 +250,7 @@ def test_recibo_de_ferias_ja_marca_as_ferias(client):
     payslip = saved.json()["guardados"][0]
     period = client.get(f"{URL}/ferias").json()["pessoas"][0]["periodos"][0]
     assert (period["situacao"], period["saldo"], period["marcadas"][0]["holerite_id"]) == ("Marcada", 0, payslip["id"])
-    assert client.delete(f"{URL}/holerites/{payslip['id']}").status_code == 204
+    assert client.post(f"{URL}/holerites/excluir", json={"ids": [payslip["id"]]}).json() == {"excluidos": 1}
     assert client.get(f"{URL}/ferias").json()["pessoas"][0]["periodos"][0]["marcadas"][0]["holerite_id"] is None  # as férias ficam
     assert maria["id"] == client.get(f"{URL}/ferias").json()["agenda"][0]["funcionario_id"]
 
@@ -291,6 +291,83 @@ def test_pagar_corrigir_e_comprovante(client):
     assert client.post(f"{URL}/holerites/{ids[1]}/comprovante", files={"arquivo": ("x.txt", b"nada", "text/plain")}).status_code == 422
     assert client.delete(f"{URL}/holerites/{ids[1]}/comprovante").json()["tem_comprovante"] is False
     _error(client.get(f"{URL}/holerites/{ids[1]}/comprovante"), 404, "arquivo_nao_encontrado")
+
+
+@pytest.fixture
+def bonuses(client) -> dict:
+    """Os dois arquivos do 13º guardados, com três pessoas cada: os números dos holerites de cada parcela. Só a 1ª foi paga."""
+    ids = {}
+    for name, model in (("1ª parcela", THIRTEENTH_FIRST), ("2ª parcela", THIRTEENTH_FINAL)):
+        lines = [_line(f, pago=name == "1ª parcela", data="2026-12-18") for f in _read(client, everyone(**model))]
+        ids[name] = [p["id"] for p in _save(client, lines).json()["guardados"]]
+    return ids
+
+
+def _saved_bonuses(client) -> dict:
+    """Os holerites guardados que a aba do 13º mostra, por parcela."""
+    return {group["parcela"]: [p["id"] for p in group["holerites"]] for group in _thirteenth(client)[0]["guardados"]}
+
+
+def test_o_13_separado_por_parcela(client, bonuses):
+    assert _saved_bonuses(client) == bonuses
+    _save(client, [_line(f) for f in _read(client, everyone())])
+    page = client.get(f"{URL}/holerites", params={"mes": "2026-12", "parcela": "2ª parcela"}).json()
+    assert sorted(p["id"] for p in page["holerites"]) == bonuses["2ª parcela"] and page["sem_holerite"] == []
+    page = client.get(f"{URL}/holerites", params={"ano": "2026", "parcela": "1ª parcela"}).json()
+    assert (page["total"], page["pagos"]["quantidade"]) == ({"quantidade": 3, "valor": 9000}, 3)
+    assert [(i["parcela"], i["quantidade"]) for i in page["por_parcela"]] == [("1ª parcela", 3), ("2ª parcela", 3)]
+    sheet = client.get(f"{URL}/holerites/exportar", params={"ano": "2026", "tipo": "13º salário", "parcela": "1ª parcela"}).content
+    rows = list(load_workbook(io.BytesIO(sheet)).active.iter_rows(values_only=True))
+    assert "13º salário · 1ª parcela" in rows[1][0] and [row[4] for row in rows[4:7]] == ["1ª parcela"] * 3
+
+
+def test_excluir_varios_holerites_de_uma_vez(client, bonuses):
+    def spent() -> float:
+        return round(sum(line["valor"] for line in overview.for_spending()), 2)
+
+    before, first = spent(), bonuses["1ª parcela"]
+    _error(client.post(f"{URL}/holerites/excluir", json={"ids": [*first, 999]}), 404, "nao_encontrado")
+    assert client.post(f"{URL}/holerites/excluir", json={"ids": []}).status_code == 422
+    assert (_saved_bonuses(client), spent()) == (bonuses, before)  # um deles não existe: nenhum é excluído
+    assert client.post(f"{URL}/holerites/excluir", json={"ids": [*first, first[0]]}).json() == {"excluidos": 3}  # mesmo já pagos
+    assert (_saved_bonuses(client), spent()) == ({"2ª parcela": bonuses["2ª parcela"]}, round(before - 9000, 2))
+    assert len(client.get(URL).json()["funcionarios"]) == 3  # as pessoas continuam no cadastro
+    assert [f["repetido"] for f in _read(client, everyone(**THIRTEENTH_FIRST))] == [None] * 3  # e o arquivo pode ser enviado de novo
+
+
+def test_mudar_a_parcela_o_tipo_ou_o_mes_de_varios(client, bonuses):
+    first, second = bonuses.values()
+
+    def move(ids: list, **changes) -> int:
+        answer = client.post(f"{URL}/holerites/tipo", json={"ids": ids, **changes})
+        assert answer.status_code == 200, answer.text
+        return answer.json()["alterados"]
+
+    whole = {"tipo": "13º salário", "parcela": "Parcela única"}
+    assert (move(second, **whole), move(second, **whole)) == (3, 0)  # na segunda vez já estava assim
+    assert _saved_bonuses(client) == {"1ª parcela": first, "Parcela única": second}
+    assert move(second[:1], competencia="2026-10") == 1
+    one = client.get(f"{URL}/holerites", params={"mes": "2026-10"}).json()["holerites"][0]
+    assert (one["id"], one["parcela"], one["status"]) == (second[0], "Parcela única", "Pendente")  # só o mês mudou
+
+    # o mesmo tipo, mês e parcela de outro holerite da pessoa: a tela pergunta antes
+    clash = {"ids": second, "tipo": "13º salário", "parcela": "1ª parcela", "competencia": "2026-11"}
+    repeated = _error(client.post(f"{URL}/holerites/tipo", json=clash), 409, "repetido")
+    assert all(p["name"] in repeated["mensagem"] for p in (MARIA, JOAO, PEDRO)) and _saved_bonuses(client)["1ª parcela"] == first
+    assert move(second, tipo="13º salário", parcela="1ª parcela", competencia="2026-11", confirmado=True) == 3
+    assert sorted(_saved_bonuses(client)["1ª parcela"]) == sorted(first + second)
+
+    # a Prestação de Serviço tem centro de custo próprio, na ida e na volta
+    for kind, cost_center in (("Prestação de Serviço", "Prestação de Serviço"), ("Pagamento", "Pessoal")):
+        assert move(second, tipo=kind) == 3 and _saved_bonuses(client) == {"1ª parcela": first}
+        moved = client.get(f"{URL}/holerites", params={"tipo": kind}).json()["holerites"]
+        assert [(p["parcela"] or "", p["centro_custo"]) for p in moved] == [("", cost_center)] * 3
+
+    for wrong, code in (({"tipo": "Outro"}, "tipo_invalido"), ({"tipo": "13º salário", "parcela": "3ª"}, "parcela_invalida"),
+                        ({"competencia": ""}, "mes_invalido"), ({"competencia": "2028-01"}, "mes_invalido")):
+        _error(client.post(f"{URL}/holerites/tipo", json={"ids": first, **wrong}), 422, code)
+    _error(client.post(f"{URL}/holerites/tipo", json={"ids": [*first, 999], **whole}), 404, "nao_encontrado")
+    assert _saved_bonuses(client) == {"1ª parcela": first}
 
 
 # --------------------------------------------------------------------------- Prestação de Serviço

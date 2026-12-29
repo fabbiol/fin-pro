@@ -70,6 +70,15 @@ def test_recibo_do_13_sem_cpf_traz_a_pessoa_e_os_descontos():
     assert [i["descricao"] for i in final[0].data["itens"]] == ["13o. SALARIO", "13o. SALARIO (1a. PARCELA)", "INSS", "IRRF"]
 
 
+def test_recibo_do_13_so_com_o_ano_usa_o_mes_da_parcela():
+    """O mês sai da parcela e vai marcado como suposto: se a pessoa trocar a parcela na tela, o mês troca junto."""
+    found = [reader.read(everyone([MARIA], **{**model, "month": month}))[0].data
+             for model in (THIRTEENTH_FIRST, THIRTEENTH_FINAL) for month in ("2026", "Outubro/2026")]
+    assert [(d["competencia"], d["mes_suposto"]) for d in found] == [("2026-11", True), ("2026-10", False), ("2026-12", True), ("2026-10", False)]
+    without = reader.read(everyone([MARIA], **{**THIRTEENTH_FIRST, "month": ""}))[0].data
+    assert (without["admissao"], without["competencia"], without["mes_suposto"]) == ("2024-03-10", "", False)  # o ano da admissão não serve
+
+
 def test_recibo_do_13_em_que_o_codigo_nao_foi_lido():
     """Na foto, o número do código pode sumir: a pessoa é a da linha logo acima da tabela, e não a empresa."""
     branch = {**MARIA, "department": "PEDREIRA EXEMPLO (MATRIZ)"}

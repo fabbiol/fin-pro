@@ -5,19 +5,20 @@ import { icone } from "../../icons.js";
 import { brl, confirmar, dataBR, debounce, esc, hojeISO, numeroBR, parseValor, toast } from "../../ui.js";
 import * as reading from "./reading.js";
 import {
-  API, busy, cardLink, count, currentMonth, empty, formModal, INSTALLMENTS, isMonth, loadPeople, moneyField, monthName, notice, options, PAID,
-  paymentFields, paymentStatus, PAYSLIP_TYPES, PENDING, peopleOptions, personCell, readPayment, shortMonth, summaryItem, THIRTEENTH, typeTag,
+  API, busy, cardLink, count, currentMonth, empty, formModal, isMonth, kindOf, kindOptions, kindValue, loadPeople, moneyField, monthName, notice,
+  options, PAID, paymentFields, paymentStatus, PENDING, peopleOptions, personCell, readPayment, shortMonth, summaryItem, THIRTEENTH, typeTag,
   uploadButton, view,
 } from "./state.js";
 
-const filters = { period: null, kind: "", status: "", q: "" }; // period: "2026-11", "2026", "" (todos) ou null (ainda não escolhido)
-const selected = new Set(); // holerites marcados para pagar juntos
+// period: "2026-11", "2026", "" (todos) ou null (ainda não escolhido) · part: uma das parcelas do 13º
+const filters = { period: null, kind: "", part: "", status: "", q: "" };
+const selected = new Set(); // holerites marcados para pagar, corrigir ou excluir juntos
 const shown = new Map(); // os holerites que estão na tela (nesta lista ou na ficha de uma pessoa), pelo número
 let data = null;
 
 const query = () => ({
   mes: filters.period?.length === 7 ? filters.period : "", ano: filters.period?.length === 4 ? filters.period : "",
-  tipo: filters.kind, status: filters.status, q: filters.q.trim(),
+  tipo: filters.kind, parcela: filters.part, status: filters.status, q: filters.q.trim(),
 });
 /** Guarda os holerites que vão para a tela, para os botões de cada linha acharem o seu. */
 export function remember(payslips) {
@@ -31,7 +32,8 @@ export const describe = (p) => `${p.tipo}${p.parcela ? ` (${p.parcela.toLowerCas
 export function open(params) {
   if (!["mes", "ano", "tipo", "status"].some((name) => params.has(name))) return;
   Object.assign(filters, {
-    period: isMonth(params.get("mes")) ? params.get("mes") : params.get("ano") || "", kind: params.get("tipo") || "", status: params.get("status") || "", q: "",
+    period: isMonth(params.get("mes")) ? params.get("mes") : params.get("ano") || "", kind: params.get("tipo") || "", part: params.get("parcela") || "",
+    status: params.get("status") || "", q: "",
   });
   selected.clear();
 }
@@ -85,12 +87,13 @@ function paintResult() {
 }
 
 function resultHtml() {
-  const all = data.por_tipo.reduce((sum, t) => sum + t.quantidade, 0);
-  const chip = (kind, label, total) => `<button class="chip-filtro ${filters.kind === kind ? "ativo" : ""}" data-acao="tipo-holerites" data-tipo="${esc(kind)}"
-    aria-pressed="${filters.kind === kind}">${label} (${total})</button>`;
+  const chips = (action, chosen, all, groups) => `<div class="chips-situacao rh-tipos">${
+    [["", all, groups.reduce((sum, [, , total]) => sum + total, 0)], ...groups].map(([value, label, total]) => `<button data-acao="${action}"
+      class="chip-filtro ${chosen === value ? "ativo" : ""}" data-valor="${esc(value)}" aria-pressed="${chosen === value}">${esc(label)} (${total})</button>`).join("")}</div>`;
   const late = data.atrasados;
   return `
-    <div class="chips-situacao rh-tipos">${chip("", "Todos", all)}${data.por_tipo.map((t) => chip(t.tipo, esc(t.tipo), t.quantidade)).join("")}</div>
+    ${chips("tipo-holerites", filters.kind, "Todos", data.por_tipo.map((t) => [t.tipo, t.tipo, t.quantidade]))}
+    ${filters.kind === THIRTEENTH ? chips("parcela-holerites", filters.part, "Todas as parcelas", data.por_parcela.map((i) => [i.parcela, i.parcela, i.quantidade])) : ""}
     <section class="resumo-lista rh-quatro">
       ${summaryItem("Total líquido", brl(data.total.valor), count(data.total.quantidade, "holerite", "holerites"))}
       ${summaryItem("Pago", brl(data.pagos.valor), count(data.pagos.quantidade, "holerite", "holerites"), "ok")}
@@ -111,18 +114,23 @@ function resultHtml() {
 
 const exportUrl = () => `${API}/holerites/exportar?${new URLSearchParams(Object.entries(query()).filter(([, value]) => value))}`;
 
+const total = (payslips) => payslips.reduce((sum, p) => sum + p.valor, 0);
+const chosenOnes = () => data.holerites.filter((p) => selected.has(p.id));
+
 function batchHtml() {
-  const chosen = data.holerites.filter((p) => selected.has(p.id));
-  return `<span>${count(chosen.length, "marcado", "marcados")} · ${brl(chosen.reduce((sum, p) => sum + p.valor, 0))}</span><span class="espaco"></span>
-    <button class="btn btn-sm" data-acao="desmarcar-holerites">Desmarcar</button>
-    <button class="btn btn-sm btn-primario" data-acao="pagar-holerites">${icone("check", 15)} Marcar como pagos</button>`;
+  const chosen = chosenOnes();
+  return `<span>${count(chosen.length, "marcado", "marcados")} · ${brl(total(chosen))}</span>
+    ${chosen.length < data.holerites.length ? `<button class="btn btn-sm" data-acao="marcar-todos-holerites">Marcar todos (${data.holerites.length})</button>` : ""}
+    <button class="btn btn-sm" data-acao="desmarcar-holerites">Desmarcar</button><span class="espaco"></span>
+    <button class="btn btn-sm" data-acao="mudar-tipo-holerites">${icone("editar", 14)} Mudar tipo ou parcela</button>
+    <button class="btn btn-sm rh-excluir" data-acao="excluir-holerites">${icone("lixeira", 14)} Excluir</button>
+    ${chosen.some((p) => p.status === PENDING) ? `<button class="btn btn-sm btn-primario" data-acao="pagar-holerites">${icone("check", 15)} Marcar como pagos</button>` : ""}`;
 }
 
 function tableHtml() {
-  const pending = data.holerites.filter((p) => p.status === PENDING);
   return `<table class="tabela"><thead><tr>
-    <th class="col-check"><input type="checkbox" data-mudar="marcar-holerites" value="todos" aria-label="Marcar todos os que falta pagar"
-      ${pending.length ? "" : "disabled"} ${pending.length && pending.every((p) => selected.has(p.id)) ? "checked" : ""}></th>
+    <th class="col-check"><input type="checkbox" data-mudar="marcar-holerites" value="todos" aria-label="Marcar todos"
+      ${data.holerites.every((p) => selected.has(p.id)) ? "checked" : ""}></th>
     <th>Funcionário</th><th>Tipo</th><th>Mês</th><th class="num">Líquido</th><th>Situação</th><th>Arquivos</th><th class="col-acoes">Ações</th></tr></thead>
     <tbody>${data.holerites.map((p) => rowHtml(p)).join("")}</tbody></table>`;
 }
@@ -131,8 +139,8 @@ function tableHtml() {
 export function rowHtml(p, { card = false } = {}) {
   const file = `${API}/holerites/${p.id}`;
   return `<tr class="${selected.has(p.id) && !card ? "selecionado" : ""}">
-    ${card ? "" : `<td class="col-check">${p.status === PENDING ? `<input type="checkbox" data-mudar="marcar-holerites" value="${p.id}" ${selected.has(p.id) ? "checked" : ""}
-      aria-label="Marcar o holerite de ${esc(p.funcionario)}">` : ""}</td>
+    ${card ? "" : `<td class="col-check"><input type="checkbox" data-mudar="marcar-holerites" value="${p.id}" ${selected.has(p.id) ? "checked" : ""}
+      aria-label="Marcar o holerite de ${esc(p.funcionario)}"></td>
     <td data-rotulo="Funcionário">${personCell(p.funcionario_id, p.funcionario)}${p.observacoes ? `<div class="sutil">${esc(p.observacoes)}</div>` : ""}</td>`}
     <td data-rotulo="Tipo">${typeTag(p.tipo, p.parcela)}</td>
     <td data-rotulo="Mês">${shortMonth(p.competencia)}</td>
@@ -169,11 +177,10 @@ async function refresh() {
 const searchSoon = debounce(refresh, 300);
 
 function pay(payslips) {
-  const value = payslips.reduce((sum, p) => sum + p.valor, 0);
   const one = payslips.length === 1 ? payslips[0] : null;
   formModal({
     titulo: one ? "Marcar como pago" : `Marcar ${payslips.length} holerites como pagos`,
-    corpo: `<p>${one ? `${esc(one.funcionario)} · ${esc(describe(one))}` : count(payslips.length, "holerite", "holerites")} · <strong>${brl(value)}</strong></p>
+    corpo: `<p>${one ? `${esc(one.funcionario)} · ${esc(describe(one))}` : count(payslips.length, "holerite", "holerites")} · <strong>${brl(total(payslips))}</strong></p>
       <div class="campo"><label for="rh-dia-pago">Dia em que foi pago</label>
       <input id="rh-dia-pago" name="data" type="date" class="input" max="${hojeISO()}" value="${hojeISO()}" autofocus></div>`,
     salvar: "Marcar como pago",
@@ -188,6 +195,67 @@ function pay(payslips) {
   });
 }
 
+/** Exclui um ou vários holerites, depois de dizer quais são. */
+export async function removePayslips(payslips, button) {
+  const one = payslips.length === 1 ? payslips[0] : null;
+  const kinds = [...new Set(payslips.map(describe))];
+  const paid = payslips.filter((p) => p.status === PAID).length;
+  const what = one ? `${one.funcionario} · ${describe(one)}` : `${payslips.length} holerites${kinds.length === 1 ? ` · ${kinds[0]}` : ""}`;
+  const already = one ? `, pago em ${dataBR(one.data_pagamento)}` : `, ${paid === payslips.length ? "todos já pagos" : count(paid, "já pago", "já pagos")}`;
+  const ok = await confirmar({
+    titulo: one ? "Excluir holerite" : `Excluir ${payslips.length} holerites`, perigo: true, textoConfirmar: one ? "Excluir" : `Excluir os ${payslips.length}`,
+    mensagem: `${what} · ${brl(total(payslips))}${paid ? already : ""}. ${one ? "Ele sai" : "Eles saem"} da lista, dos Gastos e do Fechamento do mês. ${
+      one ? "A pessoa continua" : "As pessoas continuam"} no cadastro.`,
+  });
+  if (!ok) return;
+  await busy(button, async () => {
+    const { excluidos } = await api.post(`${API}/holerites/excluir`, { ids: payslips.map((p) => p.id) });
+    selected.clear();
+    toast(`${count(excluidos, "holerite excluído", "holerites excluídos")}.`, "ok");
+    await view.redraw();
+  });
+}
+
+/** Grava; se ficar igual a outro holerite guardado, pergunta antes. Devolve false se a pessoa desistir. */
+async function unlessRepeated(send, question) {
+  try {
+    await send({});
+  } catch (erro) {
+    if (erro.codigo !== "repetido") throw erro;
+    if (!await confirmar({ titulo: "Holerite repetido", ...question(erro) })) return false;
+    await send({ confirmado: true });
+  }
+  return true;
+}
+
+/** Muda o tipo, a parcela do 13º ou o mês de vários holerites de uma vez. */
+export function changeKind(payslips) {
+  const same = payslips.every((p) => kindValue(p) === kindValue(payslips[0]));
+  formModal({
+    titulo: "Mudar tipo ou parcela",
+    corpo: `<p>${payslips.length === 1 ? `${esc(payslips[0].funcionario)} · ${esc(describe(payslips[0]))}` : `Vale para os ${payslips.length} holerites.`}</p>
+      <div class="grade-campos"><div class="campo"><label for="rh-novo-tipo">Tipo</label><select id="rh-novo-tipo" name="tipo" class="input" autofocus>${
+        kindOptions(same ? kindValue(payslips[0]) : "", "Não mudar")}</select></div>
+      <div class="campo"><label for="rh-novo-mes">Mês</label><input id="rh-novo-mes" name="competencia" type="month" class="input">
+        <small class="sutil">Em branco, o mês não muda.</small></div></div>`,
+    salvar: "Mudar",
+    onSave: async (form) => {
+      const { tipo, competencia } = form.elements;
+      const body = { ids: payslips.map((p) => p.id), ...(tipo.value ? kindOf(tipo.value) : {}), ...(competencia.value ? { competencia: competencia.value } : {}) };
+      let changed = 0;
+      const done = await unlessRepeated(async (extra) => { changed = (await api.post(`${API}/holerites/tipo`, { ...body, ...extra })).alterados; },
+        (erro) => ({ mensagem: `${erro.message} Mudar mesmo assim?`, textoConfirmar: "Mudar mesmo assim" }));
+      if (!done) return false;
+      if (filters.kind && body.tipo) Object.assign(filters, { kind: body.tipo, part: filters.part && body.parcela }); // a lista continua mostrando os que mudaram
+      if (filters.period?.length === 7 && body.competencia) filters.period = body.competencia;
+      selected.clear();
+      toast(changed ? `${count(changed, "holerite mudado", "holerites mudados")}.` : "Nada mudou: já estava assim.", changed ? "ok" : "info");
+      await view.redraw();
+      return true;
+    },
+  });
+}
+
 async function edit(payslip) {
   const centers = await carregarCentros().catch(() => []);
   formModal({
@@ -197,10 +265,8 @@ async function edit(payslip) {
       <span class="espaco"></span>` : "",
     corpo: `<div class="grade-campos">
       <div class="campo col-2"><label for="rh-pessoa">Funcionário</label><select id="rh-pessoa" name="funcionario_id" class="input">${peopleOptions(payslip.funcionario_id)}</select></div>
-      <div class="campo"><label for="rh-tipo">Tipo</label><select id="rh-tipo" name="tipo" class="input">${options(PAYSLIP_TYPES, payslip.tipo)}</select></div>
+      <div class="campo"><label for="rh-tipo">Tipo</label><select id="rh-tipo" name="tipo" class="input">${kindOptions(kindValue(payslip))}</select></div>
       <div class="campo"><label for="rh-mes">Mês</label><input id="rh-mes" name="competencia" type="month" class="input" value="${esc(payslip.competencia)}"></div>
-      <div class="campo" data-so-decimo><label for="rh-parcela">Parcela do 13º</label><select id="rh-parcela" name="parcela" class="input">
-        ${options([["", "Não informada"], ...INSTALLMENTS], payslip.parcela)}</select></div>
       ${moneyField("valor", "Valor líquido", numeroBR(payslip.valor), { required: true })}
       ${moneyField("proventos", "Total de vencimentos", numeroBR(payslip.proventos))}
       ${moneyField("descontos", "Total de descontos", numeroBR(payslip.descontos))}
@@ -215,11 +281,6 @@ async function edit(payslip) {
       ${payslip.itens?.length ? `<details class="col-2"><summary>Itens do holerite (${payslip.itens.length})</summary>${reading.itemsTable(payslip.itens)}</details>` : ""}
     </div>`,
     onReady: (form) => {
-      const kind = form.elements.tipo;
-      const installment = form.querySelector("[data-so-decimo]");
-      const showInstallment = () => { installment.hidden = kind.value !== THIRTEENTH; };
-      kind.addEventListener("change", showInstallment);
-      showInstallment();
       let center = payslip.centro_custo || "";
       form.elements.centro_custo.addEventListener("change", async (e) => { center = await tratarNovoCentro(e.target, center); });
     },
@@ -232,20 +293,12 @@ async function edit(payslip) {
       if (amounts.valor === null) throw new Error("Informe o valor líquido.");
       if (Object.values(amounts).some(Number.isNaN)) throw new Error("Confira os valores. Use só números, como 1.234,56.");
       const body = {
-        funcionario_id: Number(field.funcionario_id.value), tipo: field.tipo.value, competencia: field.competencia.value,
-        parcela: field.tipo.value === THIRTEENTH ? field.parcela.value || null : null, ...amounts, centro_custo: field.centro_custo.value,
+        funcionario_id: Number(field.funcionario_id.value), ...kindOf(field.tipo.value), competencia: field.competencia.value, ...amounts, centro_custo: field.centro_custo.value,
         observacoes: field.observacoes.value, ...readPayment(form),
       };
-      try {
-        await api.patch(`${API}/holerites/${payslip.id}`, body);
-      } catch (erro) {
-        if (erro.codigo !== "repetido") throw erro;
-        const ok = await confirmar({
-          titulo: "Holerite repetido", mensagem: `${erro.message} O outro é de ${brl(erro.detalhe.repetido.valor)}. Ficar com os dois?`, textoConfirmar: "Ficar com os dois",
-        });
-        if (!ok) return false;
-        await api.patch(`${API}/holerites/${payslip.id}`, { ...body, confirmado: true });
-      }
+      const done = await unlessRepeated((extra) => api.patch(`${API}/holerites/${payslip.id}`, { ...body, ...extra }),
+        (erro) => ({ mensagem: `${erro.message} O outro é de ${brl(erro.detalhe.repetido.valor)}. Ficar com os dois?`, textoConfirmar: "Ficar com os dois" }));
+      if (!done) return false;
       toast("Holerite corrigido.", "ok");
       await view.redraw();
       return true;
@@ -260,8 +313,7 @@ export const actions = {
     searchSoon();
   },
   "periodo-holerites": (select) => {
-    filters.period = select.value;
-    filters.kind = "";
+    Object.assign(filters, { period: select.value, kind: "", part: "" });
     selected.clear();
     refresh();
   },
@@ -271,42 +323,40 @@ export const actions = {
     refresh();
   },
   "tipo-holerites": (button) => {
-    filters.kind = button.dataset.tipo;
+    Object.assign(filters, { kind: button.dataset.valor, part: "" });
+    selected.clear();
+    refresh();
+  },
+  "parcela-holerites": (button) => {
+    filters.part = button.dataset.valor;
     selected.clear();
     refresh();
   },
   "limpar-filtros-holerites": () => {
-    Object.assign(filters, { period: "", kind: "", status: "", q: "" });
+    Object.assign(filters, { period: "", kind: "", part: "", status: "", q: "" });
     view.redraw();
   },
   "marcar-holerites": (input) => {
-    const chosen = input.value === "todos" ? data.holerites.filter((p) => p.status === PENDING).map((p) => p.id) : [Number(input.value)];
+    const chosen = input.value === "todos" ? data.holerites.map((p) => p.id) : [Number(input.value)];
     chosen.forEach((id) => (input.checked ? selected.add(id) : selected.delete(id)));
     const { value } = input;
     paintResult();
     view.root.querySelector(`#rh-lista input[data-mudar=marcar-holerites][value="${value}"]`)?.focus();
   },
+  "marcar-todos-holerites": () => {
+    data.holerites.forEach((p) => selected.add(p.id));
+    paintResult();
+  },
   "desmarcar-holerites": () => {
     selected.clear();
     paintResult();
   },
-  "pagar-holerites": () => pay(data.holerites.filter((p) => selected.has(p.id))),
+  "mudar-tipo-holerites": () => changeKind(chosenOnes()),
+  "excluir-holerites": (button) => removePayslips(chosenOnes(), button),
+  "pagar-holerites": () => pay(chosenOnes().filter((p) => p.status === PENDING)),
   "pagar-holerite": (button) => pay([payslipOf(button.dataset.id)]),
   "editar-holerite": (button) => busy(button, () => edit(payslipOf(button.dataset.id))),
-  "excluir-holerite": async (button) => {
-    const p = payslipOf(button.dataset.id);
-    const ok = await confirmar({
-      titulo: "Excluir holerite", perigo: true, textoConfirmar: "Excluir",
-      mensagem: `${p.funcionario} · ${describe(p)} · ${brl(p.valor)}${p.status === PAID ? `, pago em ${dataBR(p.data_pagamento)}` : ""}. Ele sai da lista, dos Gastos e do Fechamento do mês.`,
-    });
-    if (!ok) return;
-    await busy(button, async () => {
-      await api.del(`${API}/holerites/${p.id}`);
-      selected.delete(p.id);
-      toast("Holerite excluído.", "ok");
-      await view.redraw();
-    });
-  },
+  "excluir-holerite": (button) => removePayslips([payslipOf(button.dataset.id)], button),
   "anexar-comprovante": async (input) => {
     const file = input.files[0];
     input.value = "";

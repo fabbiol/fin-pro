@@ -437,3 +437,56 @@ def test_funcionarios_prestacao_de_servico_e_ferias(pagina, sistema):
     _ir(pagina, "funcionarios?aba=decimo")
     assert "Motorista" in _texto(pagina, "#view")
     assert not pagina.erros, pagina.erros
+
+
+def test_funcionarios_tira_holerites_e_escolhe_a_parcela(pagina, tmp_path_factory):
+    """Os dois arquivos do 13º, com três pessoas cada: tirar antes de guardar, dizer a parcela de todos, mudar depois e excluir de uma vez."""
+    from payslip_samples import THIRTEENTH_FINAL, THIRTEENTH_FIRST, everyone
+
+    ano = date.today().year - 1  # longe dos holerites dos outros testes
+    pessoas = [{"code": f"9{i}", "name": nome, "role": "AJUDANTE", "cpf": "", "admission": f"05/01/{ano}", "department": "PRODUCAO"}
+               for i, nome in enumerate(("ANA EXEMPLO PINHEIRO", "BRUNO MODELO TAVARES", "CARLA TESTE MOREIRA"))]
+    pasta = tmp_path_factory.mktemp("decimo")
+    for nome, modelo, mes in (("primeira.pdf", THIRTEENTH_FIRST, "Novembro"), ("final.pdf", THIRTEENTH_FINAL, "Dezembro")):
+        (pasta / nome).write_bytes(everyone(pessoas, **{**modelo, "month": f"{mes}/{ano}"}))
+    rascunhos = pagina.locator("[data-rascunho]")
+
+    def tipos() -> list[str]:
+        return rascunhos.locator("select[data-campo=tipo] >> option:checked").all_inner_texts()
+
+    _ir(pagina, "funcionarios?aba=holerites")
+    pagina.set_input_files("[data-mudar=enviar-holerites]", [str(pasta / "primeira.pdf"), str(pasta / "final.pdf")])
+    pagina.wait_for_function("document.querySelectorAll('[data-rascunho]').length === 6", timeout=60_000)
+    assert sorted(tipos()) == ["13º salário · 1ª parcela"] * 3 + ["13º salário · 2ª parcela"] * 3
+    pagina.locator("[data-grupo]", has_text="primeira.pdf").locator("[data-acao=tirar-grupo]").click()
+    pagina.click(".modal .btn-perigo")
+    pagina.wait_for_function("document.querySelectorAll('[data-rascunho]').length === 3", timeout=20_000)
+    pagina.locator("[data-grupo] select[data-campo=tipo]").select_option(label="13º salário · parcela única")
+    assert tipos() == ["13º salário · parcela única"] * 3
+    rascunhos.filter(has_text="CARLA").locator("[data-acao=tirar-rascunho]").click()
+    pagina.wait_for_function("document.querySelectorAll('[data-rascunho]').length === 2", timeout=20_000)
+    pagina.click("#rh-guardar")
+    pagina.wait_for_selector(".toast >> text=2 holerites guardados", timeout=20_000)
+
+    _ir(pagina, f"funcionarios?aba=decimo&ano={ano}")
+    assert "Parcela única\n2 holerites" in _texto(pagina, ".rh-guardados")
+    pagina.click("[data-acao=mudar-parcela]")
+    pagina.select_option("#rh-novo-tipo", label="13º salário · 2ª parcela")
+    pagina.click(".modal [data-salvar]")
+    pagina.wait_for_selector(".rh-guardados [data-parcela='2ª parcela']", timeout=20_000)
+
+    pagina.set_viewport_size({"width": 1024, "height": 800})  # numa janela estreita a lixeira ficava fora da vista
+    pagina.click(".rh-guardados >> text=Ver")
+    pagina.wait_for_selector("#rh-lista [data-acao=excluir-holerite]", timeout=20_000)
+    lixeira = pagina.locator("#rh-lista [data-acao=excluir-holerite]").first.bounding_box()
+    tabela = pagina.locator("#rh-lista .tabela-wrap").bounding_box()
+    assert lixeira["x"] + lixeira["width"] <= tabela["x"] + tabela["width"]
+    pagina.set_viewport_size({"width": 1400, "height": 1000})
+    pagina.check("#rh-lista thead input")
+    pagina.click("[data-acao=excluir-holerites]")
+    assert "2 holerites · 13º salário (2ª parcela)" in _texto(pagina, ".modal")
+    pagina.click(".modal .btn-perigo")
+    pagina.wait_for_selector(".toast >> text=2 holerites excluídos", timeout=20_000)
+    _ir(pagina, f"funcionarios?aba=decimo&ano={ano}")
+    assert pagina.locator(".rh-guardados").count() == 0
+    assert not pagina.erros, pagina.erros
