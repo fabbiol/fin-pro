@@ -374,9 +374,9 @@ FUNCIONARIOS = [  # nome, CPF (de teste), cargo, meses de casa, salário, valor 
 
 
 def _funcionarios_de_exemplo(hoje: date, sorteio: random.Random) -> int:
-    """Cinco pessoas inventadas, com três meses de holerites, dois meses de Prestação de Serviço e férias marcadas."""
+    """Cinco pessoas inventadas, com três meses de holerites, dois meses de Prestação de Serviço, um vale e férias marcadas."""
     from . import contexto as ctx
-    from .employees import overtime, payslips, registry, vacation
+    from .employees import advances, overtime, payslips, registry, vacation
     from .employees import labor_rules as rules
     from .employees.base import month_name
 
@@ -415,7 +415,7 @@ def _funcionarios_de_exemplo(hoje: date, sorteio: random.Random) -> int:
         for pessoa in sorteio.sample(pessoas, 3) if sabado else sorteio.sample(pessoas, 1) if sorteio.random() < 0.5 else []:
             planilhas[rules.period_of(dia)].append({
                 "funcionario_id": pessoa["id"], "data": dia, "minutos": sorteio.choice((240, 480) if sabado else (60, 90, 120)),
-                "antes": 0, "observacoes": "Sábado" if sabado else "Almoço"})
+                "antes": 0, "observacoes": "Sábado" if sabado else "Almoço", "adicional": None})
     for periodo, celulas in planilhas.items():
         overtime.save(periodo, celulas, [], "Demonstração")
 
@@ -430,6 +430,9 @@ def _funcionarios_de_exemplo(hoje: date, sorteio: random.Random) -> int:
                 "vencimento": pago_em, "centro_custo": periodo["centro_custo"], "descricao": f"Prestação de Serviço · {periodo['nome']}",
                 "lancado_por": PESSOAS[1], "status": "Pago", "data_pagamento": pago_em, "valor_pago": pessoa["total"],
                 "pago_por": PESSOAS[1]}, "pix")
+
+    advances.save({"funcionario_id": pessoas[2]["id"], "data": hoje - timedelta(days=6), "valor": 600.0, "parcelas": 3,
+                   "primeiro_mes": f"{hoje:%Y-%m}", "observacoes": "Conserto do carro"}, "Demonstração")
 
     inicio = hoje + timedelta(days=42 - hoje.weekday())  # uma segunda-feira, com tempo para o aviso de 30 dias
     vacation.save({"funcionario_id": pessoas[0]["id"], "periodo_inicio": registry.open_since(pessoas[0]), "data_inicio": inicio,
