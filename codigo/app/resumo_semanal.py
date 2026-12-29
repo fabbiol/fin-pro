@@ -66,9 +66,10 @@ def semana(hoje: date) -> tuple[date, date]:
 # --------------------------------------------------------------------------- coleta
 
 
-def _a_pagar() -> list[dict]:
-    """Boletos e Pix pendentes, num formato só (nome, vencimento, valor, tipo)."""
-    itens = []
+def _a_pagar(hoje: date) -> list[dict]:
+    """Boletos, Pix e folha pendentes, num formato só (nome, vencimento, valor, tipo)."""
+    itens = [{"nome": r["beneficiario"], "vencimento": _data(r["vencimento"]), "valor": _num(r["valor"]), "tipo": "folha"}
+             for r in ctx.folha(hoje, semana(hoje)[1] + timedelta(days=7)) if r["status"] == "Pendente"]
     for r in ctx.repositorio.listar():
         if r.get("status") == "Pendente":
             itens.append({"nome": r.get("beneficiario") or "Beneficiário não informado", "vencimento": _data(r.get("vencimento")),
@@ -91,6 +92,18 @@ def _pagos_entre(repositorio, inicio: date, fim: date, campo_nome: str) -> list[
                           "juros": round(_num(r.get("juros_multa")), 2), "desconto": round(_num(r.get("desconto")), 2),
                           "dias_atraso": (quando - vencimento).days if vencimento and quando > vencimento else 0})
     return saida
+
+
+def _folha_paga(inicio: date, fim: date) -> list[dict]:
+    """A folha paga no período, como em Gastos: somada por tipo e centro de custo, sem nomes (nunca derruba o resumo)."""
+    from .employees.overview import for_spending
+
+    try:
+        return [{"nome": r["beneficiario"], "valor": _pago(r), "centro": r["centro_custo"]} for r in for_spending()
+                if r["status"] == "Pago" and r["data_pagamento"] and inicio <= r["data_pagamento"] <= fim]
+    except Exception:
+        log.exception("Resumo da semana: falha ao ler a folha")
+        return []
 
 
 def _empresas(inicio: date, fim: date, hoje: date) -> dict:
@@ -150,7 +163,7 @@ def _caixa(inicio: date, fim: date) -> dict:
 def coletar(tipo: str, hoje: date | None = None) -> dict:
     hoje = hoje or date.today()
     inicio, fim = semana(hoje)
-    pendentes = _a_pagar()
+    pendentes = _a_pagar(hoje)
     vencidos = sorted([i for i in pendentes if i["vencimento"] and i["vencimento"] < hoje], key=lambda i: i["vencimento"])
     dados = {"tipo": tipo, "hoje": hoje, "inicio": inicio, "fim": fim, "vencidos": vencidos}
 
@@ -165,8 +178,9 @@ def coletar(tipo: str, hoje: date | None = None) -> dict:
     boletos = _pagos_entre(ctx.repositorio, inicio, ate, "beneficiario")
     pix = _pagos_entre(ctx.repositorio_pix, inicio, ate, "recebedor")
     caixa = _caixa(inicio, ate)
+    folha = _folha_paga(inicio, ate)
     centros: dict[str, float] = {}
-    for item in [*boletos, *pix, *caixa["lista_saidas"]]:
+    for item in [*boletos, *pix, *caixa["lista_saidas"], *folha]:
         for nome, parte in cost_center.allocate(item["centro"], item["valor"]):
             nome = nome or "Sem centro de custo"
             centros[nome] = centros.get(nome, 0.0) + parte
@@ -174,7 +188,7 @@ def coletar(tipo: str, hoje: date | None = None) -> dict:
     proxima_fim = proxima_inicio + timedelta(days=6)
     dados.update(
         ate=ate,
-        boletos=_bloco(boletos), pix=_bloco(pix), caixa=caixa,
+        boletos=_bloco(boletos), pix=_bloco(pix), caixa=caixa, folha=_bloco(folha),
         juros={"boletos": round(sum(b["juros"] for b in boletos), 2), "pix": round(sum(p["juros"] for p in pix), 2),
                "desconto": round(sum(i["desconto"] for i in [*boletos, *pix]), 2),
                "lista": sorted([{**i, "tipo": tipo} for tipo, lista in (("boleto", boletos), ("pix", pix))
@@ -189,7 +203,7 @@ def coletar(tipo: str, hoje: date | None = None) -> dict:
                               key=lambda i: (i["vencimento"], i["nome"].lower())),
         proxima=(proxima_inicio, proxima_fim),
     )
-    dados["total_saiu"] = round(dados["boletos"]["total"] + dados["pix"]["total"] + caixa["saidas"]["total"], 2)
+    dados["total_saiu"] = round(dados["boletos"]["total"] + dados["pix"]["total"] + caixa["saidas"]["total"] + dados["folha"]["total"], 2)
     dados["total_recebido"] = round(sum(r["valor"] for r in dados["empresas"]["recebido"]) + caixa["entradas"]["total"], 2)
     return dados
 
@@ -266,10 +280,11 @@ def _mensagem_segunda(d: dict, link: str) -> Mensagem:
     a_pagar = d["a_pagar"]
     boletos = [i for i in a_pagar if i["tipo"] == "boleto"]
     pix = [i for i in a_pagar if i["tipo"] == "pix"]
+    folha = [i for i in a_pagar if i["tipo"] == "folha"]
     total = sum(i["valor"] for i in a_pagar)
     if a_pagar:
-        partes = [p for p in (_qtd(len(boletos), "boleto", "boletos") if boletos else "",
-                              _qtd(len(pix), "Pix", "Pix") if pix else "") if p]
+        partes = [p for p in (_qtd(len(boletos), "boleto", "boletos") if boletos else "", _qtd(len(pix), "Pix", "Pix") if pix else "",
+                              "funcionários" if folha else "") if p]
         t.secao(f"💸 A pagar nesta semana ({' e '.join(partes)})", _linhas_a_pagar(a_pagar), brl(total))
     else:
         t.secao("💸 A pagar nesta semana", ["Nada vence nesta semana."])
@@ -312,6 +327,7 @@ def _mensagem_sexta(d: dict, link: str) -> Mensagem:
         f"Pix: {_qtd(d['pix']['quantidade'], 'pago', 'pagos')} — {brl(d['pix']['total'])}{com_juros(juros['pix'])}",
         f"Gastos em dinheiro (caixa): {_qtd(caixa['saidas']['quantidade'], 'lançamento', 'lançamentos')} — "
         f"{brl(caixa['saidas']['total'])}",
+        *([f"Funcionários (folha, férias e 13º) — {brl(d['folha']['total'])}"] if d["folha"]["total"] else []),
     ], brl(d["total_saiu"]))
     total_juros = round(juros["boletos"] + juros["pix"], 2)
     linhas_juros = [f"• {i['nome']}{' (Pix)' if i['tipo'] == 'pix' else ''} — juros/multa {brl(i['juros'])}"
@@ -355,7 +371,8 @@ def _mensagem_sexta(d: dict, link: str) -> Mensagem:
 
     titulo = f"Semana: pago {brl(d['total_saiu'])}"
     resumo = (f"Boletos {brl(d['boletos']['total'])} · Pix {brl(d['pix']['total'])} · "
-              f"Caixa {brl(caixa['saidas']['total'])}" + (f" · juros {brl(total_juros)}" if total_juros else ""))
+              f"Caixa {brl(caixa['saidas']['total'])}" + (f" · Funcionários {brl(d['folha']['total'])}" if d["folha"]["total"] else "")
+              + (f" · juros {brl(total_juros)}" if total_juros else ""))
     return Mensagem(titulo, resumo, t.texto(link), t.html(link),
                     t.telegram(f"<b>Total pago na semana:</b> {brl(d['total_saiu'])}"), [(titulo, resumo, None)])
 

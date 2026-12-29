@@ -436,7 +436,7 @@ class ServicoNotificacoes:
                     url_pago = None
                     if isinstance(id_registro, str) and id_registro.startswith("pix-"):
                         url_pago = self.montar_link(f"pix?pagar={id_registro[4:]}")
-                    elif id_registro:
+                    elif isinstance(id_registro, int):  # cheque, folha e férias não têm o botão de pagar
                         url_pago = self.montar_link(f"boletos?pagar={id_registro}")
                     canais.enviar_windows(titulo, corpo, url, url_pago)
             else:

@@ -478,6 +478,7 @@ select.input { padding-right: 28px; }
 .data-bloco.aviso span { color: var(--aviso); }
 .lista-mini .info { flex: 1; min-width: 0; }
 .lista-mini .titulo { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lista-mini .titulo.quebra { white-space: normal; }
 .lista-mini .info .sutil { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lista-mini .valor { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lista-mini .acoes { display: flex; gap: 2px; }
@@ -1039,6 +1040,7 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   inset: 0;
   z-index: 100;
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* um texto comprido não deixa a janela passar da largura do celular */
   place-items: center;
   padding: 20px;
   background: rgba(6, 14, 17, .55);
@@ -1504,6 +1506,7 @@ body.arrastando .soltar-overlay { display: grid; }
 .previsao .legenda i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
 .prev-boleto { background: var(--marca); }
 .prev-pix { background: #2a62c7; }
+.prev-folha { background: #d97706; }
 .prev-atraso { background: var(--erro); }
 .prev-totais { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
 .prev-totais div { display: flex; flex-direction: column; padding: 10px 12px; border-radius: var(--raio-sm); background: var(--superficie-2); }

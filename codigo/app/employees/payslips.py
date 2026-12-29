@@ -103,19 +103,22 @@ def same_as(payslip: dict, stored: list[dict] | None = None, ignore: int | None 
     return next((p for p in (rows(SHEET) if stored is None else stored) if p["id"] != ignore and key(p) == key(payslip)), None)
 
 
-def without_payslip(month: str) -> list[dict]:
-    """Quem deveria ter o holerite de pagamento do mês e ainda não tem. No mês que não acabou, a folha nem foi feita.
+def lacking(month: str) -> list[dict]:
+    """Quem deve ter o holerite de pagamento do mês e ainda não tem, mesmo que o mês não tenha acabado.
 
     Não se espera o de quem ficou afastado o mês todo, nem o de quem saiu e já tem a rescisão, que acerta os últimos dias."""
     first, last = rules.month_bounds(month)
-    if last >= date.today():
-        return []
     stored = [p for p in rows(SHEET) if p["tipo"] in (PAYMENT, TERMINATION)]
     have = {p["funcionario_id"] for p in stored if p["competencia"] == month}
     settled = {p["funcionario_id"] for p in stored if p["tipo"] == TERMINATION}  # a rescisão pode ter o mês em que foi paga
-    return [{"id": e["id"], "nome": e["nome"]} for e in registry.employees()
+    return [e for e in registry.employees()
             if registry.has(e, PAYMENT) and e["id"] not in have and registry.worked_in(e, first, last) and not registry.away(e, first, last)
             and not (e["id"] in settled and first <= (as_day(e.get("desligamento")) or date.min) <= last)]
+
+
+def without_payslip(month: str) -> list[dict]:
+    """De quem falta o holerite do mês. Enquanto o mês não acaba, a folha nem foi feita: não falta nenhum."""
+    return [{"id": e["id"], "nome": e["nome"]} for e in lacking(month)] if rules.month_bounds(month)[1] < date.today() else []
 
 
 def raises() -> list[dict]:

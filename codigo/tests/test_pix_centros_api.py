@@ -209,5 +209,5 @@ def test_previsao_de_saidas_por_semana(cliente):
     assert [s["total"] for s in p["semanas"]] == [225.5, 300.0, 0.0, 0.0]
     assert p["semanas"][0]["pix"] == 25.5 and [i["nome"] for i in p["semanas"][0]["itens"]] == ["Hoje", "Frete"]
     assert (p["em_atraso"]["total"], p["sem_vencimento"]["quantidade"]) == (100.0, 1)
-    assert p["totais"] == {"7_dias": 225.5, "30_dias": 525.5, "periodo": 525.5, "com_atraso": 625.5}
+    assert p["totais"] == {"7_dias": 225.5, "30_dias": 525.5, "periodo": 525.5, "com_atraso": 625.5, "estimado": 0}
     assert cliente.get("/api/previsao", params={"semanas": 12}).json()["semanas"].__len__() == 12

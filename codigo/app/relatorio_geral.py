@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import io
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Callable
 
 from openpyxl import Workbook
@@ -146,7 +146,7 @@ def montar(mes: date, pode: Callable[[str], bool], hoje: date | None = None) -> 
         folha = folha if isinstance(folha, list) else []
         saida["contas"] = _parte("contas", _contas, boletos, pix, caixa, folha, mes, hoje)
         saida["historico"] = _parte("histórico", _historico, boletos, pix, caixa, folha, mes, hoje)
-    previsao = servicos.previsao_saidas(boletos, pix, hoje, semanas=5)
+    previsao = servicos.previsao_saidas(boletos, pix, hoje, semanas=5, folha=ctx.folha(hoje, hoje + timedelta(days=34)))
     saida["previsao"] = {"em_atraso": {k: previsao["em_atraso"][k] for k in ("total", "quantidade")},
                          **{k: previsao["totais"][k] for k in ("7_dias", "30_dias")}}
     if pode("caixa"):
