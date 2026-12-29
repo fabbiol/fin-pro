@@ -1927,6 +1927,7 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-curto { flex: none; width: auto; max-width: 100%; } /* no celular, uma opção comprida não passa da borda do cartão */
 .rh-cabecalho { padding: 14px 14px 12px; border-bottom: 1px solid var(--borda); }
 .rh-cabecalho > .chip { margin-right: auto; }
+.rh-cabecalho .linha-botoes { align-items: center; }
 .rh-rodape-tabela { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; }
 .rh-arquivos { display: flex; align-items: center; gap: 2px; }
 .rh-arquivos .btn { padding: 0 8px; }
@@ -2032,6 +2033,15 @@ html:has(.rh-grade) { scroll-padding-block: 96px; } /* a célula em foco não fi
 .rh-calculo .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rh-calculo .total td { font-weight: 700; }
 
+/* vales */
+.rh-lista { margin: 0; padding: 4px 18px; list-style: none; }
+.rh-lista li { display: flex; align-items: baseline; gap: 6px 12px; padding: 10px 0; }
+.rh-lista li + li { border-top: 1px solid var(--borda); }
+.rh-lista li > span { flex: 1; min-width: 0; }
+.rh-lista strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rh-parcelas { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.rh-parcelas li { display: grid; grid-template-columns: 62px 92px auto; align-items: center; justify-content: start; gap: 8px; font-variant-numeric: tabular-nums; }
+
 /* ficha e resumo */
 .rh-ficha { display: flex; flex-direction: column; gap: 14px; padding: 16px 18px; }
 .rh-ficha-topo { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -2079,6 +2089,8 @@ html:has(.rh-grade) { scroll-padding-block: 96px; } /* a célula em foco não fi
   .rh .tabela .rh-arquivos, .rh .tabela .col-acoes { margin-left: -8px; }
   .rh-sem-marcar tr { padding-left: 14px; }
   .rh-solta tr { padding: 8px 0; }
+  .rh-lista li { flex-wrap: wrap; }
+  .rh-lista li > span { flex-basis: 60%; }
   .rh-pergunta { grid-template-columns: minmax(0, 1fr) auto; }
   .rh-pergunta label { grid-column: 1 / -1; }
   .rh-rodape-tabela { flex-wrap: wrap; }

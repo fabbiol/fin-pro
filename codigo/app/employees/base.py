@@ -30,7 +30,8 @@ def rows(sheet: str) -> list[dict]:
 
 
 def get(id_: int | None, sheet: str) -> dict:
-    names = {"funcionarios": "Funcionário não encontrado.", "holerites": "Holerite não encontrado.", "ferias": "Férias não encontradas."}
+    names = {"funcionarios": "Funcionário não encontrado.", "holerites": "Holerite não encontrado.", "ferias": "Férias não encontradas.",
+             "vales": "Vale não encontrado."}
     try:
         return ctx.funcionarios.obter(id_, sheet)
     except RegistroNaoEncontrado:

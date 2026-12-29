@@ -22,7 +22,7 @@ from .models import BONDS, OVERTIME, PAYMENT, REGISTERED, THIRTEENTH, VACATION
 from .payslip_reader import name_parts, plain
 
 SHEET = "funcionarios"
-CHILDREN = ("holerites", "horas", "ferias")
+CHILDREN = ("holerites", "horas", "ferias", "vales")
 TEXTS = {"codigo": 20, "cargo": 80, "departamento": 60, "empregador": 120, "observacoes": 500}
 LABELS = {"admissao": "a data de admissão", "salario": "o salário", "cpf": "o CPF",
           "ferias_desde": "desde quando as férias estão em aberto"}
@@ -222,7 +222,7 @@ def hours_again(employee: dict, since: date | None) -> list[dict]:
 
 
 def save(data: dict, user: str, id_: int | None = None, recalculate_since: date | None = None) -> dict:
-    """Cadastra ou altera um funcionário. O nome novo vai também para os holerites, as horas e as férias dele."""
+    """Cadastra ou altera um funcionário. O nome novo vai também para os holerites, as horas, as férias e os vales dele."""
     with lock:
         if id_ is None:
             return public(write([add(SHEET, clean(data))], user)[0])
@@ -243,9 +243,9 @@ def center_for(employee: dict, kind: str) -> str:
 
 
 def rename_center(old: str, new: str, user: str) -> None:
-    """O centro de custo mudou de nome em Gastos: o cadastro, os holerites e as horas acompanham."""
+    """O centro de custo mudou de nome em Gastos: o cadastro, os holerites, as horas e os vales acompanham."""
     with lock:
-        write([change(sheet, r["id"], {"centro_custo": new}) for sheet in (SHEET, "holerites", "horas") for r in rows(sheet)
+        write([change(sheet, r["id"], {"centro_custo": new}) for sheet in (SHEET, "holerites", "horas", "vales") for r in rows(sheet)
                if (r.get("centro_custo") or "").lower() == old.lower() and r["centro_custo"] != new], user)
 
 
@@ -254,10 +254,10 @@ def records_of(id_: int) -> dict[str, int]:
 
 
 def delete(id_: int, user: str) -> dict:
-    """Exclui um cadastro feito por engano. Com holerite, horas ou férias guardados, o certo é informar a saída."""
+    """Exclui um cadastro feito por engano. Com holerite, horas, férias ou vales guardados, o certo é informar a saída."""
     with lock:
         employee = get(id_, SHEET)
         if any(records_of(id_).values()):
-            raise EmployeeError(409, "tem_registros", f"{employee['nome']} tem holerites, horas ou férias guardados e não pode ser "
+            raise EmployeeError(409, "tem_registros", f"{employee['nome']} tem holerites, horas, férias ou vales guardados e não pode ser "
                                 "excluído. Se a pessoa saiu da empresa, informe a data de saída no cadastro.")
         return write([remove(SHEET, id_)], user)[0]

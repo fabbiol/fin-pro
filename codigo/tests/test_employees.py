@@ -14,7 +14,7 @@ from app import acesso, contexto, main, relatorio_geral, usuarios
 from app.arquivos import RepositorioArquivos
 from app.banco import BancoBoletos
 from app.boleto import leitores
-from app.employees import base, overtime, overview, payslips, receipts, registry, vacation
+from app.employees import advances, base, overtime, overview, payslips, receipts, registry, vacation
 from app.employees.models import EMPLOYEE_SHEETS, OVERTIME
 
 URL = "/api/funcionarios"
@@ -38,7 +38,7 @@ def system(tmp_path, monkeypatch):
     monkeypatch.setattr(contexto, "funcionarios", bank)
     monkeypatch.setattr(contexto, "planilha", accounts)
     monkeypatch.setattr(contexto, "holerites", RepositorioArquivos(tmp_path / "holerites"))
-    for module in (base, overtime, overview, payslips, receipts, registry, vacation):
+    for module in (advances, base, overtime, overview, payslips, receipts, registry, vacation):
         monkeypatch.setattr(module, "date", FrozenDate)
     yield bank
     bank.parar()
@@ -781,7 +781,7 @@ def test_quem_tem_registros_nao_e_excluido_e_o_nome_novo_vai_para_todos(client):
     _error(client.delete(f"{URL}/{maria['id']}"), 409, "tem_registros")
     client.patch(f"{URL}/{maria['id']}", json={"nome": "Maria Exemplo Souza"})
     card = client.get(f"{URL}/{maria['id']}").json()
-    assert card["registros"] == {"holerites": 0, "horas": 1, "ferias": 0}
+    assert card["registros"] == {"holerites": 0, "horas": 1, "ferias": 0, "vales": 0}
     assert [(s["mes"], s["nome"], s["minutos"]) for s in card["servicos"]] == [("2026-12", "novembro/dezembro de 2026", 60)]
     assert _services(client, "2026-12")["pessoas"][0]["funcionario"] == "Maria Exemplo Souza"
     left = client.patch(f"{URL}/{maria['id']}", json={"desligamento": "2026-12-20"}).json()

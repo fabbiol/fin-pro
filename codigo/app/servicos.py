@@ -306,7 +306,7 @@ def analise_gastos(
 ) -> dict:
     """Quanto foi gasto em cada centro de custo (boletos + Pix + dinheiro do caixa + holerites), por mês e por beneficiário.
 
-    ``folha``: os holerites somados, sem o nome de ninguém (``employees.overview.for_spending``)."""
+    ``folha``: os holerites e os vales somados, sem o nome de ninguém (``employees.overview.for_spending``)."""
     hoje = hoje or date.today()
     itens = []
     if tipo in ("todos", "boleto"):

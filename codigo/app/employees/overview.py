@@ -7,17 +7,17 @@ from datetime import date, datetime, timedelta
 
 from ..caixa.servico import moeda
 from . import labor_rules as rules
-from . import overtime, payments, payslips, registry, vacation
+from . import advances, overtime, payments, payslips, registry, vacation
 from .base import as_day, get, month_name, rows, service_center
 from .models import (
-    ADVANCE, INSTALLMENTS, OVERTIME, PAID, PAYMENT, PAYSLIP_TYPES, PENDING, REGISTERED, TERMINATION, THIRTEENTH, VACATION,
+    ADVANCE, INSTALLMENTS, LOAN, OVERTIME, PAID, PAYMENT, PAYSLIP_TYPES, PENDING, REGISTERED, TERMINATION, THIRTEENTH, VACATION,
 )
 from .payslip_reader import plain
 
 FIRST, SECOND, WHOLE = INSTALLMENTS
 # a Prestação de Serviço fica de fora: em Gastos conta o Pix (ou o Caixa) em que ela foi paga
 SPENDING_NAMES = {PAYMENT: "Folha de pagamento", VACATION: "Férias", THIRTEENTH: "13º salário", ADVANCE: "Adiantamento de salário",
-                  TERMINATION: "Rescisão"}
+                  TERMINATION: "Rescisão", LOAN: "Vales e empréstimos"}
 NO_PAYSLIP, WAITING = "Sem holerite", "Aguardando"  # parcela do 13º que ainda não tem holerite: depois e antes do prazo
 SOON = 7  # dias antes de um prazo em que ele entra nos avisos
 
@@ -153,13 +153,17 @@ def thirteenth(year: int) -> dict:
 
 
 def _series(today: date) -> list[dict]:
-    """O custo dos últimos 12 meses por tipo: o líquido dos holerites e a Prestação de Serviço do período que fecha em cada mês."""
+    """O custo dos últimos 12 meses por tipo: o líquido dos holerites, a Prestação de Serviço do período que fecha em cada mês e os vales."""
     months = [f"{rules.add_months(today.replace(day=1), -n):%Y-%m}" for n in range(11, -1, -1)]
     services = overtime.totals()
     values = {month: {**dict.fromkeys(PAYSLIP_TYPES, 0.0), OVERTIME: services.get(month, 0.0)} for month in months}
     for payslip in rows(payslips.SHEET):
         if payslip["competencia"] in values and payslip["tipo"] != OVERTIME:  # o recibo repete o que já foi somado das horas
             values[payslip["competencia"]][payslip["tipo"]] += payslip["valor"] or 0
+    for advance in rows(advances.SHEET):  # o desconto dele já diminuiu o líquido do holerite
+        month = f"{as_day(advance['data']):%Y-%m}"
+        if month in values:
+            values[month][ADVANCE] += advance["valor"]
     return [{"mes": month, "nome": month_name(month), "total": rules.money(sum(values[month].values())),
              "tipos": {kind: rules.money(value) for kind, value in values[month].items() if value}} for month in months]
 
@@ -217,6 +221,10 @@ def _alerts(people: list[dict], today: date, closed: dict) -> list[dict]:
         alert("aviso", f"Pague até {day:%d/%m/%Y}: {len(chosen)} holerite{'s' if len(chosen) > 1 else ''}",
               f"{', '.join(kinds)} · {moeda(sum(p['valor'] for p in chosen))}", "holerites&status=Pendente")
 
+    owed = advances.missed(advances.listing()["vales"])
+    if owed:
+        alert("aviso", f"{len(owed)} vale{'s não foram descontados' if len(owed) > 1 else ' não foi descontado'} no holerite",
+              f"{_names(list(dict.fromkeys(a['funcionario'] for a in owed)))}. Fale com a contabilidade ou mude o mês do desconto.", "vales")
     twice = _counted_twice(stored)
     if twice:
         alert("aviso", f"{len(twice)} pagamento{'s podem' if len(twice) > 1 else ' pode'} estar duas vezes em Gastos",
@@ -319,14 +327,19 @@ def card(id_: int) -> dict:
 # --------------------------------------------------------------------------- Gastos, Fechamento do mês e Relatórios
 
 
+def paid_out() -> list[dict]:
+    """O que conta em Gastos: os holerites e os vales, estes no formato de um holerite já pago. Os que estão em Pix ou no Caixa contam lá."""
+    loans = [{**a, "tipo": LOAN, "parcela": "", "competencia": f"{as_day(a['data']):%Y-%m}", "status": PAID, "vencimento": a["data"],
+              "data_pagamento": a["data"]} for a in advances.spent()]
+    return [p for p in [*rows(payslips.SHEET), *loans] if p.get("valor") and p["tipo"] in SPENDING_NAMES]
+
+
 def for_spending() -> list[dict]:
     """A folha no formato da análise de Gastos: somada por tipo, mês, centro de custo e datas, sem o nome de ninguém.
 
     Quem vê os Gastos pode não ter permissão para ver os salários. O mês fica fora do nome porque Gastos soma por nome."""
     groups: dict[tuple, list[dict]] = {}
-    for payslip in rows(payslips.SHEET):
-        if not payslip.get("valor") or payslip["tipo"] not in SPENDING_NAMES:
-            continue
+    for payslip in paid_out():
         paid_on, stored_on = as_day(payslip.get("data_pagamento")), as_day(payslip.get("data_lancamento"))
         due = as_day(payslip.get("vencimento")) or paid_on or rules.month_bounds(payslip["competencia"])[1]
         groups.setdefault((payslip["tipo"], payslip.get("parcela") or "", payslip["competencia"], payslip.get("centro_custo") or "",
@@ -334,7 +347,8 @@ def for_spending() -> list[dict]:
     result = []
     for (kind, installment, month, center, status, due, paid_on, stored_on), found in groups.items():
         value = rules.money(sum(p["valor"] for p in found))
-        detail = " · ".join(filter(None, (installment, month_name(month), f"{len(found)} holerite{'s' if len(found) > 1 else ''}")))
+        amount = f"{len(found)} {'vale' if kind == LOAN else 'holerite'}{'s' if len(found) > 1 else ''}"
+        detail = " · ".join(filter(None, (installment, month_name(month), amount)))
         result.append({"id": min(p["id"] for p in found), "valor": value, "valor_pago": value if status == PAID else None,
                        "centro_custo": center, "status": status, "vencimento": due, "data_pagamento": paid_on,
                        "data_lancamento": datetime.combine(stored_on, datetime.min.time()) if stored_on else None,

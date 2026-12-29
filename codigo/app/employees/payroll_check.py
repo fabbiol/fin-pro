@@ -11,7 +11,7 @@ from datetime import timedelta
 from difflib import get_close_matches
 
 from . import labor_rules as rules
-from . import payslips, registry, vacation
+from . import advances, payslips, registry, vacation
 from .base import as_day, month_name, rows
 from .models import PAYMENT, PENDING
 from .payslip_reader import plain
@@ -55,10 +55,11 @@ def _adds_up(payslip: dict) -> bool:
     return bool(payslip["itens"]) and abs(net - (payslip["valor"] or 0)) < 0.05
 
 
-def compare(now: dict, before: dict) -> list[dict]:
+def compare(now: dict, before: dict, known: bool = False) -> list[dict]:
     """O que mudou de um holerite para o outro: ``[{"tipo", "item", "referencia", "de", "para", "atencao"}, ...]``. Os itens vêm em lista.
 
-    ``atencao``: a pessoa passa a receber menos por um desconto, uma falta ou um salário menor."""
+    ``atencao``: a pessoa passa a receber menos por um desconto, uma falta ou um salário menor. ``known``: o desconto de vale é o de um
+    vale lançado, e não pede atenção."""
     old_salary, new_salary = before.get("salario_base"), now.get("salario_base")
     raised = new_salary / old_salary if old_salary and new_salary else 1
     changes: list[dict] = []
@@ -82,7 +83,7 @@ def compare(now: dict, before: dict) -> list[dict]:
                     add("Falta ou atraso", None, value, new, less=True)
                 elif abs(value - was) > abs(income - past_income) / 2 + MIN_VALUE if discount and RE_TAX.search(name) else matters(was, value):
                     add(f"{label} novo" if not old else f"Sem o {label.lower()}" if not new else f"{label} {'maior' if value > was else 'menor'}",
-                        was or None, value or None, new or old, less=discount and value > was)
+                        was or None, value or None, new or old, less=discount and value > was and not (known and advances.is_advance(name)))
     else:
         for name, label in (("proventos", "Total de vencimentos"), ("descontos", "Total de descontos")):
             if None not in (now.get(name), before.get(name)) and matters(before[name], now[name]):
@@ -114,7 +115,8 @@ def of_draft(fields: dict) -> dict:
     """O holerite que acabou de ser lido, comparado com o anterior da pessoa: ``{"mudancas": [...], "comparado_com": "outubro de 2026"}``."""
     comparable = fields["funcionario_id"] and fields["tipo"] == PAYMENT and fields["competencia"] and fields["valor"] is not None
     before = _previous(fields["funcionario_id"], fields["competencia"], _payrolls()) if comparable else None
-    return {"mudancas": compare(fields, before) if before else [], "comparado_com": month_name(before["competencia"]) if before else ""}
+    return {"mudancas": compare(fields, before, advances.check(fields)[1]) if before else [],
+            "comparado_com": month_name(before["competencia"]) if before else ""}
 
 
 def of_month(month: str) -> dict | None:
@@ -135,7 +137,8 @@ def of_month(month: str) -> dict | None:
             recent = admission and admission >= rules.month_bounds(previous)[0]
             joined.append({**person, "motivo": f"entrou em {admission:%d/%m/%Y}" if recent else "é o primeiro holerite guardado"})
             continue
-        changes = compare({**payslip, "itens": payslips.items_from_text(payslip["itens"])}, before)
+        payslip = {**payslip, "itens": payslips.items_from_text(payslip["itens"])}
+        changes = compare(payslip, before, advances.check(payslip)[1])
         if changes:
             trip = trips.get(id_)
             changed.append({**person, "de": before["valor"], "para": payslip["valor"], "mudancas": changes,

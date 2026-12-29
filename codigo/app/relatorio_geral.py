@@ -192,7 +192,7 @@ def gerar_xlsx(r: dict) -> bytes:
             ("  · Pix", contas["por_tipo"]["Pix"]["valor"], f"{contas['por_tipo']['Pix']['quantidade']} pago(s)", True),
             ("  · Dinheiro (caixa)", contas["por_tipo"]["Dinheiro"]["valor"],
              f"{contas['por_tipo']['Dinheiro']['quantidade']} saída(s)", True),
-            ("  · Folha de pagamento", contas["por_tipo"]["Folha"]["valor"], "holerites pagos, somados", True),
+            ("  · Folha de pagamento", contas["por_tipo"]["Folha"]["valor"], "holerites pagos e vales, somados", True),
             ("Juros e multas pagos", contas["juros_multa"], f"{contas['pagos_com_atraso']} pago(s) com atraso", True),
             ("Descontos", contas["desconto"], "", True),
             ("Vence no mês (total)", contas["vencimento"]["total"], f"{contas['vencimento']['quantidade']} lançamento(s)", True),

@@ -1,4 +1,4 @@
-"""Abas do banco dos funcionários (cadastro, holerites, horas da Prestação de Serviço e férias).
+"""Abas do banco dos funcionários (cadastro, holerites, horas da Prestação de Serviço, férias e vales).
 
 Mesma estrutura das outras partes do sistema: banco SQLite, planilha Excel gerada sozinha (``dados/funcionarios.xlsx``),
 histórico de quem fez cada alteração e backup diário.
@@ -15,6 +15,7 @@ MOMENT = "dd/mm/yyyy hh:mm"
 # OVERTIME: as horas a mais, que a empresa paga por diária e chama de Prestação de Serviço
 PAYMENT, VACATION, THIRTEENTH, OVERTIME = "Pagamento", "Férias", "13º salário", "Prestação de Serviço"
 ADVANCE, TERMINATION = "Adiantamento", "Rescisão"
+LOAN = "Vale"  # o dinheiro adiantado sem holerite, lançado à mão (veja advances.py)
 PAYSLIP_TYPES = (PAYMENT, VACATION, THIRTEENTH, OVERTIME, ADVANCE, TERMINATION)
 INSTALLMENTS = ("1ª parcela", "2ª parcela", "Parcela única")  # só no 13º
 PENDING, PAID = "Pendente", "Pago"
@@ -114,6 +115,24 @@ VACATION_COLUMNS: list[Coluna] = [
 ]
 
 
+ADVANCE_COLUMNS: list[Coluna] = [
+    Coluna("id", "ID", 7, "0"),
+    Coluna("data", "Data", 12, DAY),
+    Coluna("funcionario_id", "Nº do Funcionário", 12, "0"),
+    Coluna("funcionario", "Funcionário", 38),
+    Coluna("valor", "Valor (R$)", 15, MONEY),
+    Coluna("parcelas", "Parcelas", 10, "0"),
+    Coluna("primeiro_mes", "Primeiro Desconto", 13, "@"),  # AAAA-MM: o mês do holerite
+    Coluna("quitado_em", "Quitado em", 13, DAY),  # o que faltava foi acertado fora do holerite
+    Coluna("ja_lancado", "Já em Pix ou Caixa", 13),  # "Sim" = já conta em Gastos por lá
+    Coluna("centro_custo", "Centro de Custo", 24),
+    Coluna("observacoes", "Motivo", 34),
+    Coluna("data_lancamento", "Lançado em", 19, MOMENT),
+    Coluna("lancado_por", "Lançado por", 20),
+    Coluna("atualizado_em", "Atualizado em", 19, MOMENT),
+]
+
+
 def _editable(columns: list[Coluna]) -> frozenset[str]:
     return frozenset(c.chave for c in columns) - {"id", "data_lancamento", "atualizado_em"} - CAMPOS_AUTORIA
 
@@ -133,4 +152,8 @@ EMPLOYEE_SHEETS: dict[str, DefinicaoAba] = {
     "ferias": DefinicaoAba(
         "ferias", "Férias", tuple(VACATION_COLUMNS), _editable(VACATION_COLUMNS), "funcionario",
         frozenset({"funcionario", "observacoes", "lancado_por"}), "9A4B2F", " (Férias)", campo_data="data_inicio"),
+    "vales": DefinicaoAba(
+        "vales", "Vales", tuple(ADVANCE_COLUMNS), _editable(ADVANCE_COLUMNS), "funcionario",
+        frozenset({"funcionario", "primeiro_mes", "ja_lancado", "centro_custo", "observacoes", "lancado_por"}), "8A6D1F", " (Vale)",
+        campo_data="data"),
 }

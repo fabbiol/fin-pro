@@ -9,10 +9,10 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from . import labor_rules as rules
-from . import payslips, registry, vacation
+from . import advances, payslips, registry, vacation
 from .base import as_day, month_name, rows
 from .models import INSTALLMENTS, PAID, PAYMENT, PENDING, REGISTERED, THIRTEENTH, VACATION
-from .overview import SPENDING_NAMES, WAITING, thirteenth
+from .overview import SPENDING_NAMES, WAITING, paid_out, thirteenth
 
 
 def _people(number: int) -> str:
@@ -46,14 +46,14 @@ def _grouped(entries: list[tuple]) -> list[dict]:
 
 
 def launched() -> list[dict]:
-    """Os holerites guardados, pagos ou não. O da Prestação de Serviço fica de fora: o gasto dela é o Pix (ou o Caixa) em que foi paga."""
+    """Os holerites guardados, pagos ou não, e os vales. O da Prestação de Serviço fica de fora: o gasto dela é o Pix (ou o Caixa) em que
+    foi paga."""
     due, found = payslips.deadlines(), []
-    for payslip in rows(payslips.SHEET):
-        if payslip["tipo"] in SPENDING_NAMES and payslip["valor"]:
-            paid_on = as_day(payslip["data_pagamento"]) if payslip["status"] == PAID else None
-            installment = payslips.installment_of(payslip) if payslip["tipo"] == THIRTEENTH else ""
-            found.append((_name(payslip["tipo"], payslip["competencia"], installment), due(payslip) or paid_on, paid_on, payslip["status"],
-                          payslip["funcionario_id"], payslip["valor"]))
+    for payslip in paid_out():
+        paid_on = as_day(payslip["data_pagamento"]) if payslip["status"] == PAID else None
+        installment = payslips.installment_of(payslip) if payslip["tipo"] == THIRTEENTH else ""
+        found.append((_name(payslip["tipo"], payslip["competencia"], installment), due(payslip) or paid_on, paid_on, payslip["status"],
+                      payslip["funcionario_id"], payslip["valor"]))
     return _grouped(found)
 
 
@@ -75,6 +75,7 @@ def expected(today: date, until: date) -> list[dict]:
     É uma estimativa e só vale até o dia do pagamento. Depois dele não dá para dizer que atrasou: pode ter sido pago sem ninguém
     guardar o holerite aqui."""
     trips, people, found = rows(vacation.SHEET), registry.by_id(), []
+    discounts = advances.due_by_month(advances.listing()["vales"])  # o vale já saiu do dinheiro da empresa: a folha dele vem menor
 
     def add(name: str, due: date, person: int, value: float | None) -> None:
         if value and today <= due <= until:
@@ -83,7 +84,7 @@ def expected(today: date, until: date) -> list[dict]:
     start = rules.add_months(today.replace(day=1), -1)
     while (due := rules.salary_deadline(month := f"{start:%Y-%m}")) <= until:
         for employee in payslips.lacking(month) if due >= today else ():
-            add(_name(PAYMENT, month), due, employee["id"], _salary(employee, month, trips))
+            add(_name(PAYMENT, month), due, employee["id"], max(0, _salary(employee, month, trips) - discounts.get((employee["id"], month), 0)))
         start = rules.add_months(start, 1)
     for trip in vacation.overview()["agenda"]:
         employee = people.get(trip["funcionario_id"])

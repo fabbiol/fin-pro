@@ -10,8 +10,9 @@ export const TABS = [
   ["resumo", "painel", "Resumo"],
   ["holerites", "arquivo", "Holerites"],
   ["ferias", "sol", "Férias"],
-  ["decimo", "carteira", "13º salário"],
+  ["decimo", "calendario", "13º salário"],
   ["horas", "relogio", "Prestação de Serviço"],
+  ["vales", "carteira", "Vales"],
   ["cadastro", "usuarios", "Cadastro"],
 ];
 
@@ -34,7 +35,7 @@ export const SERIES = [
   { chave: VACATION, rotulo: "Férias", cor: "#2a62c7" },
   { chave: THIRTEENTH, rotulo: "13º salário", cor: "#d97706" },
   { chave: SERVICE, rotulo: SERVICE, cor: "#8b5cf6" },
-  { chave: "outros", rotulo: "Adiantamento e rescisão", cor: "#db2777" },
+  { chave: "outros", rotulo: "Vales, adiantamento e rescisão", cor: "#db2777" },
 ];
 export const colorOf = (kind) => (SERIES.find((s) => s.chave === kind) || SERIES.at(-1)).cor;
 

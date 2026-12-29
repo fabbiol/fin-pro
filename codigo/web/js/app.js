@@ -30,7 +30,7 @@ const ROTAS = {
   caixa: { titulo: "Caixa", subtitulo: "Dinheiro que entra e que sai: por dia, semana, mês ou ano, com os relatórios", view: caixa },
   empresas: { titulo: "Empresas", subtitulo: "Vendas a prazo: notas fiscais, cheques, recebimentos e o fechamento de cada cliente", view: empresas },
   transferencias: { titulo: "Transferências de clientes", subtitulo: "Notas pagas por Pix ou TED/DOC que a Operações manda. Confirme os Pix recebidos no Bradesco ou ligue o comprovante do pagamento", view: transferencias },
-  funcionarios: { titulo: "Funcionários", subtitulo: "Holerites, férias, 13º e prestação de serviço de cada pessoa", view: funcionarios },
+  funcionarios: { titulo: "Funcionários", subtitulo: "Holerites, férias, 13º, vales e prestação de serviço de cada pessoa", view: funcionarios },
   notificacoes: { titulo: "Notificações", subtitulo: "Avisos de boletos e Pix a vencer no Windows, no Telegram e por e-mail", view: notificacoes },
   config: { titulo: "Configurações", subtitulo: "Aplicativo, usuários, backup, integrações e saúde do sistema", view: configuracoes },
 };

@@ -1,4 +1,4 @@
-"""API da aba Funcionários: cadastro, holerites, Prestação de Serviço, férias, 13º, feriados e o resumo.
+"""API da aba Funcionários: cadastro, holerites, Prestação de Serviço, férias, 13º, vales, feriados e o resumo.
 
 Tudo aqui exige a permissão "funcionarios" (veja ``acesso.permissao_da_rota``). Os holerites ficam numa pasta própria, que a
 rota geral dos arquivos não abre. O registro do servidor recebe só os números dos cadastros, nunca nomes ou valores.
@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import contexto as ctx
-from ..employees import holidays, overtime, overview, payments, payroll_check, payslips, receipts, registry, reports, vacation
+from ..employees import advances, holidays, overtime, overview, payments, payroll_check, payslips, receipts, registry, reports, vacation
 from ..employees import labor_rules as rules
 from ..employees.base import EmployeeError, as_day, get, month_name, valid_month
 from ..employees.models import PAYMENT
@@ -64,6 +64,18 @@ class VacationInput(BaseModel):
     dias_vendidos: int | None = Field(None, ge=0, le=10)
     faltas: int | None = Field(None, ge=0, le=366)
     observacoes: str | None = Field(None, max_length=500)
+
+
+class AdvanceInput(BaseModel):
+    funcionario_id: int | None = None
+    data: date | None = None  # o dia em que o dinheiro foi entregue
+    valor: float | None = None
+    parcelas: int | None = None
+    primeiro_mes: str | None = Field(None, max_length=7)  # AAAA-MM: o holerite do primeiro desconto
+    quitado_em: date | None = None  # o que faltava foi acertado de outro jeito
+    ja_lancado: bool | None = None  # o dinheiro já está em Pagamentos Pix ou no Caixa
+    observacoes: str | None = Field(None, max_length=300)
+    confirmado: bool = False  # a pessoa viu que é repetido e quis lançar mesmo assim
 
 
 class NoticeInput(BaseModel):
@@ -503,6 +515,36 @@ def vacation_notice(id_: int):
 def thirteenth(ano: int | None = None):
     year = ano if ano and 2000 <= ano <= date.today().year + 1 else date.today().year
     return overview.thirteenth(year)
+
+
+# --------------------------------------------------------------------------- vales e empréstimos
+
+
+@router.get("/vales")
+def list_advances():
+    found = advances.listing()
+    return {**found, "proxima_folha": advances.next_payroll(found["vales"])}
+
+
+@router.post("/vales", status_code=201)
+def create_advance(data: AdvanceInput, request: Request):
+    saved = advances.save(data.model_dump(exclude_unset=True), autor(request))
+    log.info("Vale lançado (nº %s)", saved["id"])
+    return saved
+
+
+@router.patch("/vales/{id_:int}")
+def update_advance(id_: int, data: AdvanceInput, request: Request):
+    saved = advances.save(data.model_dump(exclude_unset=True), autor(request), id_)
+    log.info("Vale alterado (nº %s)", id_)
+    return saved
+
+
+@router.delete("/vales/{id_:int}", status_code=204)
+def delete_advance(id_: int, request: Request):
+    advances.delete(id_, autor(request))
+    log.info("Vale excluído (nº %s)", id_)
+    return Response(status_code=204)
 
 
 # --------------------------------------------------------------------------- feriados
