@@ -113,18 +113,25 @@ class PayInput(BaseModel):
     data: date
 
 
-class HourLine(BaseModel):
-    id: int | None = None
-    funcionario_id: int | None = None
-    data: date | None = None
-    minutos: int | None = None
+class ServiceCell(BaseModel):
+    """As horas de uma pessoa num dia da planilha da Prestação de Serviço."""
+    funcionario_id: int
+    data: date
+    minutos: int
+    antes: int  # o que a tela mostrava, para ninguém gravar por cima do que outra pessoa mudou
     observacoes: str | None = Field(None, max_length=500)
 
 
-class HoursInput(BaseModel):
-    linhas: list[HourLine] = Field(default_factory=list, max_length=500)
-    excluir: list[int] = Field(default_factory=list, max_length=500)
-    confirmado: bool = False
+class ServiceDaily(BaseModel):
+    funcionario_id: int
+    diaria: float
+
+
+class ServiceSheet(BaseModel):
+    """O que mudou na planilha de um período."""
+    mes: str = Field(..., max_length=7)
+    celulas: list[ServiceCell] = Field(default_factory=list, max_length=5000)
+    diarias: list[ServiceDaily] = Field(default_factory=list, max_length=500)
 
 
 class ServicePaid(BaseModel):
@@ -136,6 +143,13 @@ class ServicePaid(BaseModel):
 def _period(value: str) -> str:
     """O período da Prestação de Serviço (o mês em que ele fecha) ou, sem ele, o que está aberto."""
     return valid_month(value) or rules.period_of(date.today())
+
+
+def _chosen_period(value: str) -> str:
+    """O período em que se vai gravar: aqui não se supõe qual é."""
+    if not valid_month(value):
+        raise erro(422, "mes_invalido", "Escolha o período da Prestação de Serviço.")
+    return value
 
 
 def _open(path, kind: str, name: str) -> FileResponse:
@@ -301,11 +315,12 @@ def services(mes: str = ""):
     return overtime.of_period(_period(mes))
 
 
-@router.post("/horas")
-def save_hours(data: HoursInput, request: Request):
-    result = overtime.save([line.model_dump() for line in data.linhas], data.excluir, autor(request), data.confirmado)
-    log.info("Prestação de Serviço: %d lançamento(s) gravado(s), %d excluído(s) (%s)", result["gravados"], result["excluidos"], autor(request))
-    return result
+@router.post("/horas", status_code=204)
+def save_services(data: ServiceSheet, request: Request):
+    overtime.save(_chosen_period(data.mes), [cell.model_dump() for cell in data.celulas], [item.model_dump() for item in data.diarias],
+                  autor(request))
+    log.info("Prestação de Serviço: %d célula(s) e %d diária(s) gravadas (%s)", len(data.celulas), len(data.diarias), autor(request))
+    return Response(status_code=204)
 
 
 @router.get("/horas/exportar")
@@ -327,18 +342,9 @@ def service_receipt(mes: str = "", funcionario_id: int | None = None):
 
 @router.post("/horas/pagar", status_code=201)
 def mark_services_paid(data: ServicePaid, request: Request):
-    if not valid_month(data.mes):
-        raise erro(422, "mes_invalido", "Escolha o período da Prestação de Serviço.")
-    result = overtime.mark_paid(data.mes, data.funcionarios, data.data, autor(request))
+    result = overtime.mark_paid(_chosen_period(data.mes), data.funcionarios, data.data, autor(request))
     log.info("%d recibo(s) de Prestação de Serviço guardado(s) (%s)", len(result["guardados"]), autor(request))
     return result
-
-
-@router.delete("/horas/{id_:int}", status_code=204)
-def delete_hours(id_: int, request: Request):
-    overtime.delete(id_, autor(request))
-    log.info("Lançamento de horas %s excluído (%s)", id_, autor(request))
-    return Response(status_code=204)
 
 
 # --------------------------------------------------------------------------- férias e 13º

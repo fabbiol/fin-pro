@@ -1,533 +1,506 @@
-// Funcionários · Prestação de Serviço: as horas a mais, lançadas por dia ou na folha de cada pessoa, e quanto cada uma recebe no período.
+// Funcionários · Prestação de Serviço, como na planilha da empresa: uma linha para cada pessoa e uma coluna para cada dia, a soma das
+// horas convertida em dias (÷ 8) e, embaixo, o resumo com o valor da diária e o total de cada um.
 import { api } from "../../api.js";
 import { pode } from "../../estado.js";
 import { icone } from "../../icons.js";
-import { brl, confirmar, dataBR, debounce, esc, hojeISO, mensagemErro, toast } from "../../ui.js";
+import { brl, confirmar, dataBR, esc, hojeISO, MESES, numeroBR, parseValor, toast } from "../../ui.js";
 import { abrirFormularioPix } from "../pix/formulario.js";
 import {
-  API, busy, CLOSING_DAY, count, currentPeriod, duration, empty, formModal, isMonth, keepFocus, loadPeople, monthNav, notice, optionLabel, PAGE,
-  periodOf, personCell, personOf, serviceDays, servicePayment, shiftDay, shiftMonth, summaryItem, view, weekday,
+  API, busy, cellText, count, currentPeriod, duration, empty, formModal, hoursText, isMonth, loadPeople, minutesIn, monthNav, notice,
+  optionLabel, PAGE, personCell, personOf, serviceDays, servicePayment, shiftDay, shiftMonth, view, weekday,
 } from "./state.js";
 
 const DAY_MINUTES = 24 * 60;
 const SERVICE_MINUTES = 8 * 60; // 8 horas = 1 dia trabalhado
-const REASONS = ["Almoço", "Sábado", "Domingo", "Feriado"];
-const BY_DAY = "dia"; // várias pessoas no mesmo dia
-const SHEET = "folha"; // vários dias da mesma pessoa, como na folha de papel
+const REASONS = ["Almoço", "Depois do expediente", "Sábado", "Domingo", "Feriado"];
+const NOTHING = { minutes: 0, reason: "", daily: null };
 
-let at = { mode: BY_DAY, period: currentPeriod(), day: hojeISO(), person: "" }; // o que está aberto na tela
-let wanted = null; // o que o endereço pediu para abrir
+let period = currentPeriod(); // o período aberto na tela
+let today = period; // o período de hoje, quando esta seção foi aberta pela última vez
+let wanted = {}; // o que o endereço ou um botão pediu para abrir: { period, person, last }
 let data = null; // o período, como veio do servidor
 let owed = null; // o período anterior, quando ainda falta pagar alguém dele
-let base = []; // os lançamentos que já estavam guardados no que está aberto
-let lines = []; // as linhas na tela; `id` = já estava guardada
-let brought = false; // as linhas que não estavam guardadas vieram do que estava aberto antes
-let seenOn = hojeISO(); // quando esta seção foi aberta pela última vez
+let days = []; // as colunas: os dias do período que já chegaram
+let team = []; // as linhas: quem aparece na planilha
+let saved = new Map(); // "pessoa|dia": { minutes, reason, daily }, o que está guardado
+const typed = new Map(); // "pessoa|dia": { minutes, reason, daily, text, problem }, o que mudou na tela e ainda não foi guardado
+const dailies = new Map(); // pessoa: o texto digitado em "Valor da diária" que ainda não foi guardado
+let selected = ""; // a célula de que a linha de detalhes fala
+let drawnSummary = ""; // o resumo como foi desenhado pela última vez
 
-const numberIn = (text) => (/^\d+$/.test(String(text).trim()) ? Number(text) : NaN);
-const minutesOf = (line) => (line.hours.trim() || line.minutes.trim() ? numberIn(line.hours.trim() || "0") * 60 + numberIn(line.minutes.trim() || "0") : 0);
-const typed = (text) => Boolean(text.trim()) && numberIn(text) !== 0; // "2x" também conta: a linha errada é avisada, não ignorada
-const filled = (l) => Boolean(l.id || typed(l.hours) || typed(l.minutes) || (l.touched && ((at.mode === BY_DAY ? l.person : l.date) || (!l.auto && l.reason.trim()))));
-const signature = (list) => JSON.stringify(list.filter(filled).map((l) => [l.id, l.person, l.date, minutesOf(l), l.reason.trim()]));
-const changed = (list = lines) => signature(list) !== signature(base.map(lineOf));
-const removedIds = () => base.map((h) => h.id).filter((id) => !lines.some((l) => l.id === id));
+const keyOf = (person, day) => `${person}|${day}`;
+const personIn = (key) => Number(key.split("|")[0]);
+const dayIn = (key) => key.split("|")[1];
+const inputOf = (key) => document.getElementById(`rh-${key}`);
+const keyFrom = (input) => input.id.slice("rh-".length);
+const cellOf = (key) => typed.get(key) || saved.get(key) || NOTHING;
+const pending = () => typed.size + dailies.size;
+const isWrong = ({ minutes }) => Number.isNaN(minutes) || minutes > DAY_MINUTES;
 
-const lineOf = (h) => ({
-  id: h.id, owner: String(h.funcionario_id), daily: h.diaria, person: String(h.funcionario_id), date: h.data,
-  hours: String(Math.floor(h.minutos / 60)), minutes: String(h.minutos % 60 || ""), reason: h.observacoes || "",
-});
-
-function newLine(person = "") {
-  if (at.mode === BY_DAY) return { person, date: at.day, hours: "", minutes: "", reason: reasonFor(at.day), auto: true };
-  const next = lines.at(-1)?.date ? shiftDay(lines.at(-1).date, 1) : ""; // na folha, o dia seguinte ao da última linha
-  const date = next > lastDay() ? "" : next;
-  return { person: at.person, date, hours: "", minutes: "", reason: reasonFor(date), auto: true };
+/** Anota o que mudou numa célula. Se ela voltou a ser como está guardada, deixa de ser uma mudança. */
+function change(key, fields) {
+  const before = saved.get(key) || NOTHING;
+  const now = { ...cellOf(key), problem: "", ...fields };
+  if (now.minutes === before.minutes && (!now.minutes || now.reason === before.reason)) typed.delete(key);
+  else typed.set(key, now);
 }
 
-/** O motivo mais provável do dia, que a pessoa pode trocar. Em dia de semana, repete o da linha anterior. */
-function reasonFor(date, others = lines) {
-  if (!date) return "";
-  if (data.feriados[date]) return "Feriado";
-  const number = new Date(`${date}T12:00`).getDay();
-  if (number === 6) return "Sábado";
-  if (number === 0) return "Domingo";
-  return others.map((l) => l.reason.trim()).filter((reason) => reason && !REASONS.slice(1).includes(reason)).at(-1) || "";
+// ------------------------------------------------------------------ a conta
+
+const totalOf = (id) => data.pessoas.find((p) => p.funcionario_id === id);
+/** A diária guardada: a que já está nas horas do período ou, sem horas, a do cadastro. */
+const savedDaily = (id) => totalOf(id)?.diaria || personOf(id).diaria || null;
+const dailyOf = (id) => (dailies.has(id) ? parseValor(dailies.get(id)) || null : savedDaily(id));
+
+/** A conta de uma pessoa com o que está na tela, igual à do servidor: horas ÷ 8 × diária, com meio centavo para cima. */
+function accountOf(id) {
+  const parts = new Map(); // diária: minutos. Só há mais de uma quando ela mudou no meio do período
+  days.forEach((day) => {
+    const cell = cellOf(keyOf(id, day));
+    const daily = (!dailies.has(id) && cell.daily) || dailyOf(id);
+    if (cell.minutes) parts.set(daily, (parts.get(daily) || 0) + cell.minutes);
+  });
+  const cents = [...parts].reduce((sum, [daily, minutes]) => sum + Math.round((minutes * Math.round(daily * 100)) / SERVICE_MINUTES), 0);
+  return { id, parts, minutes: [...parts.values()].reduce((sum, minutes) => sum + minutes, 0), total: cents / 100 };
 }
 
-/** A diária que vale para a linha: a de quando foi lançada ou, se é nova, a do cadastro. */
-const dailyOf = (line) => (line.id && line.owner === line.person && line.daily) || personOf(line.person)?.diaria || null;
-/** A mesma conta do servidor: horas ÷ 8 × diária, com meio centavo para cima. */
-const worth = (minutes, daily) => Math.round((minutes * Math.round(daily * 100)) / SERVICE_MINUTES) / 100;
-const lastDay = () => (data.fim < hojeISO() ? data.fim : hojeISO());
-/** O dia que fica aberto ao trocar de período: hoje ou, num que já fechou, o último dele. */
-const dayIn = (period) => (period === currentPeriod() ? hojeISO() : `${period}-${CLOSING_DAY}`);
+const accounts = () => team.map(accountOf).filter(({ minutes }) => minutes);
+const sumOf = (list, name) => list.reduce((sum, item) => sum + item[name], 0);
+const daysText = (minutes) => serviceDays(minutes / SERVICE_MINUTES);
 
-// ------------------------------------------------------------------ abrir um dia, uma folha ou outro período
+// ------------------------------------------------------------------ abrir um período
 
 export function open(params) {
-  const newDay = seenOn !== hojeISO(); // o Fin Pro ficou aberto de um dia para o outro: recomeça em hoje
-  seenOn = hojeISO();
-  const month = isMonth(params.get("mes")) && params.get("mes") <= currentPeriod() ? params.get("mes") : "";
-  if (params.get("pessoa")) wanted = { mode: SHEET, person: params.get("pessoa"), period: month || at.period };
-  else if (month && month !== at.period) wanted = { period: month, day: dayIn(month) };
-  else if (params.get("dia") === "hoje" || (newDay && at.mode === BY_DAY && !changed())) wanted = { mode: BY_DAY, day: hojeISO(), period: currentPeriod() };
+  const month = params.get("mes");
+  wanted = { period: isMonth(month) && month <= currentPeriod() ? month : "", person: Number(params.get("pessoa")), last: params.get("dia") === "hoje" };
+  if (wanted.last || (!wanted.period && today !== currentPeriod())) wanted.period = currentPeriod(); // pediram hoje, ou o período virou com o sistema aberto
+  today = currentPeriod();
 }
 
-async function fetchPeriod(period) {
-  const [fresh, before] = await Promise.all([
-    api.get(`${API}/horas`, { mes: period }), period === currentPeriod() ? api.get(`${API}/horas`, { mes: shiftMonth(period, -1) }) : null,
-  ]);
-  return { data: fresh, owed: before?.total.sem_pagamento ? before : null };
-}
-
-const samePlace = (a, b) => a.mode === b.mode && a.period === b.period && (a.mode === BY_DAY ? a.day === b.day : a.person === b.person);
-
-/** As linhas digitadas que acompanham a troca: quando só o dia ou só a pessoa estava errado, não é preciso digitar de novo. */
-const following = (next) => (next.mode === at.mode && next.carry !== false && (at.mode === BY_DAY || next.period === at.period)
-  ? lines.filter((l) => !l.id && filled(l)) : []);
-
-async function mayLeave(next) {
-  const loose = following(next);
-  return !changed(lines.filter((l) => !loose.includes(l))) || confirmar({
-    titulo: "Horas não guardadas", mensagem: "Você digitou horas e ainda não guardou. Trocar agora e perder o que foi digitado?", textoConfirmar: "Trocar e perder", perigo: true,
-  });
-}
-
-/** Passa a mostrar `next`, com os dados que já chegaram. */
-function arrive(next, found) {
-  const loose = following(next);
-  brought = loose.length > 0 && !samePlace(next, at);
-  at = { mode: next.mode, period: next.period, day: next.day, person: next.person };
-  if (found) ({ data, owed } = found);
-  const mine = at.mode === BY_DAY ? (h) => h.data === at.day : (h) => String(h.funcionario_id) === at.person;
-  base = data.lancamentos.filter(mine).reverse();
-  lines = base.map(lineOf);
-  loose.forEach((l) => {
-    const date = at.mode === BY_DAY ? at.day : l.date;
-    lines.push({ ...l, problem: "", date, person: at.mode === BY_DAY ? l.person : at.person, reason: l.auto ? reasonFor(date) : l.reason });
-  });
-  if (!lines.length && (at.mode === BY_DAY || at.person)) lines.push(newLine());
-}
-
-let asked = 0; // só vale a troca mais nova: a resposta atrasada de um clique anterior é ignorada
-
-async function switchTo(change) {
-  const next = { ...at, ...change };
-  if (samePlace(next, at)) return true;
-  if (!await mayLeave(next)) {
-    paintCard(); // o campo volta para o que está aberto
-    return false;
-  }
-  const mine = ++asked;
-  return busy(null, async () => {
-    const found = next.period === at.period ? null : await fetchPeriod(next.period);
-    if (mine !== asked || !view.root) return false;
-    arrive(next, found);
-    paintAll();
-    return true;
-  });
-}
+const mayLeave = () => !pending() || confirmar({
+  titulo: "A planilha não foi guardada", mensagem: "Você mudou a planilha e ainda não guardou. Trocar de período agora e perder o que foi digitado?",
+  textoConfirmar: "Trocar e perder", perigo: true,
+});
 
 export async function load() {
-  let next = { ...at, ...wanted, carry: !wanted };
-  if (samePlace(next, at)) next = at;
-  wanted = null;
-  if (next !== at && !await mayLeave(next)) next = at;
-  const mine = ++asked;
-  const [, found] = await Promise.all([loadPeople(), fetchPeriod(next.period)]);
-  if (mine !== asked) next = at; // abriram outro dia ou outra folha enquanto os dados vinham: é o que vale
-  if (found.data.mes !== next.period) return paint;
-  if (next !== at || !changed()) arrive(next, found);
-  else ({ data, owed } = found); // o que foi digitado e ainda não foi guardado continua, mesmo depois de passar por outra tela
-  return paint;
+  const goal = wanted;
+  if (goal.period && goal.period !== period && !await mayLeave()) goal.period = "";
+  const next = goal.period || period;
+  const [fresh, before] = await Promise.all([
+    api.get(`${API}/horas`, { mes: next }), next === currentPeriod() ? api.get(`${API}/horas`, { mes: shiftMonth(next, -1) }) : null, loadPeople(),
+  ]);
+  return (target) => { // só a resposta mais nova chega aqui: a de um clique anterior não troca o que está na tela
+    if (wanted === goal) wanted = {};
+    const old = next === period ? target.querySelector(".rh-grade") : null; // no mesmo período, a planilha continua rolada onde estava
+    const scroll = old && { left: old.scrollLeft, top: old.scrollTop };
+    arrive(next, fresh, before?.total.sem_pagamento ? before : null, goal.person);
+    paint(target, scroll, goal);
+  };
+}
+
+function arrive(next, fresh, before, person) {
+  if (next !== period) {
+    typed.clear();
+    dailies.clear();
+    team = [];
+    selected = "";
+  }
+  [period, data, owed] = [next, fresh, before];
+  days = [];
+  for (let day = data.inicio; day <= data.fim && day <= hojeISO(); day = shiftDay(day, 1)) days.push(day);
+  saved = new Map(data.lancamentos.map((h) => [keyOf(h.funcionario_id, h.data), { minutes: h.minutos, reason: h.observacoes || "", daily: h.diaria }]));
+  team = [...new Set([...team, ...data.equipe, person])].filter((id) => personOf(id)); // quem já estava na tela continua, mesmo sem horas
+  if (!personOf(personIn(selected))) selected = "";
+  dailies.forEach((text, id) => { if (!personOf(id)) dailies.delete(id); });
+  typed.forEach((cell, key) => { // o que já ficou igual ao guardado deixa de ser mudança
+    if (personOf(personIn(key))) change(key, { ...cell, daily: saved.get(key)?.daily || null });
+    else typed.delete(key);
+  });
 }
 
 // ------------------------------------------------------------------ desenho
 
-function paint(target) {
+function paint(target, scroll, goal) {
   if (!view.people.length) {
     target.innerHTML = `<section class="card">${empty("relogio", "Cadastre os funcionários primeiro",
-      "Para lançar as horas é preciso ter o nome e o salário de cada pessoa. Enviando os holerites, o cadastro se faz sozinho.",
+      "Para lançar as horas é preciso ter o nome de cada pessoa. Enviando os holerites, o cadastro se faz sozinho.",
       `<div class="linha-botoes"><a class="btn btn-primario" href="${PAGE}?aba=holerites">Enviar holerites</a>
         <a class="btn" href="${PAGE}?aba=cadastro">Cadastrar à mão</a></div>`)}</section>`;
     return;
   }
-  target.innerHTML = `<div id="rh-periodo"></div><section class="card" id="rh-lancar"></section><div id="rh-mes-horas"></div>`;
-  paintAll();
-}
-
-function paintAll() {
-  paintPeriod();
-  paintCard();
-  paintTotals();
-}
-
-function paintPeriod() {
-  const box = view.root?.querySelector("#rh-periodo");
-  if (!box) return;
-  keepFocus(box, () => {
-    box.innerHTML = `<section class="card barra-filtros caixa-periodo">
-      ${monthNav(at.period, "periodo-do-servico", { name: data.nome, now: currentPeriod(), unit: "período", last: currentPeriod() })}
-      <span class="sutil">${dataBR(data.inicio)} a ${dataBR(data.fim)}</span>
-      <span class="chip ${data.fechado ? "apagado" : "info"}">${data.fechado ? "Fechado" : `Fecha em ${dataBR(data.fim)}`}</span><span class="espaco"></span>
-      ${data.total.pessoas ? `<a class="btn btn-sm btn-fantasma" href="${API}/horas/exportar?mes=${at.period}">${icone("planilha", 15)} Excel</a>
-        <a class="btn btn-sm btn-fantasma" target="_blank" rel="noopener" href="${API}/horas/recibo?mes=${at.period}" title="O recibo de todos, uma folha para cada pessoa">${icone("arquivo", 15)} Recibos</a>` : ""}</section>
-      ${owed ? `<div class="rh-espaco">${notice("aviso", `Falta pagar ${count(owed.total.sem_pagamento, "pessoa", "pessoas")} do período de ${esc(owed.nome)}: <strong>${brl(owed.total.falta)}</strong>.
-        <button type="button" class="btn btn-sm" data-acao="periodo-do-servico" data-mes="${owed.mes}">Ver o período</button>`)}</div>` : ""}`;
+  drawnSummary = summaryHtml();
+  target.innerHTML = `${periodHtml()}<section class="card tabela-card" id="rh-planilha">${sheetHtml()}</section>
+    <section class="card tabela-card" id="rh-resumo">${drawnSummary}</section>
+    <div class="card rh-barra" id="rh-guardar" hidden><strong role="status"></strong><span class="espaco"></span>
+      <button type="button" class="btn btn-fantasma" data-acao="desfazer-planilha">Desfazer</button>
+      <button type="button" class="btn btn-primario" data-acao="guardar-planilha">${icone("check", 16)} Guardar</button></div>`;
+  paintPending();
+  const grid = target.querySelector(".rh-grade");
+  if (!grid) return;
+  [grid, target.querySelector("#rh-resumo")].forEach((part) => {
+    part.addEventListener("keydown", moveCell);
+    part.addEventListener("focusin", selectCell);
+    part.addEventListener("mousedown", clickAgain);
   });
+  if (scroll) grid.scrollTo(scroll);
+  else if (!data.fechado) grid.querySelector("thead .soma").previousElementSibling.scrollIntoView({ inline: "end", block: "nearest" }); // o dia de hoje
+  paintDetail();
+  const row = goal.person ? grid.querySelector(`tr[data-id="${goal.person}"]`) : goal.last && grid.querySelector("tbody tr");
+  if (row) startCell(row)?.focus();
 }
 
-/** O campo da data é desenhado uma vez só: refazê-lo no meio da digitação perderia as teclas e abriria outro dia. */
-function paintCard() {
-  const box = view.root?.querySelector("#rh-lancar");
-  if (!box) return;
-  if (box.dataset.modo !== at.mode) {
-    box.dataset.modo = at.mode;
-    keepFocus(box, () => { box.innerHTML = frameHtml(); });
-    box.querySelector("#rh-data-horas")?.addEventListener("blur", (e) => settleDate(e.target));
-  }
-  if (at.mode === BY_DAY) {
-    const date = box.querySelector("#rh-data-horas");
-    if (document.activeElement !== date) date.value = at.day;
-    box.querySelector("#rh-dia-antes").dataset.dia = shiftDay(at.day, -1);
-    box.querySelector("#rh-dia-depois").dataset.dia = shiftDay(at.day, 1);
-    box.querySelector("#rh-dia-depois").disabled = at.day >= hojeISO();
-    box.querySelector("#rh-dia-texto").innerHTML = `<strong>${esc(weekday(at.day))}</strong>${
-      data.feriados[at.day] ? `<span class="chip aviso">Feriado: ${esc(data.feriados[at.day])}</span>` : ""}`;
-  } else {
-    const inPeriod = view.people.filter((p) => String(p.id) === at.person || ((!p.admissao || p.admissao <= data.fim) && (!p.desligamento || p.desligamento >= data.inicio)));
-    box.querySelector("#rh-folha-de").innerHTML = `<option value="">Escolha o funcionário</option>${inPeriod.map((p) => `<option value="${p.id}" ${
-      String(p.id) === at.person ? "selected" : ""}>${optionLabel(p.id, p.nome)}</option>`).join("")}`;
-  }
-  const rest = box.querySelector("#rh-lancar-resto");
-  keepFocus(rest, () => { rest.innerHTML = linesHtml(); });
-  updateTotal();
+const periodHtml = () => `<section class="card barra-filtros caixa-periodo">
+    ${monthNav(period, "periodo-do-servico", { name: data.nome, now: currentPeriod(), unit: "período", last: currentPeriod() })}
+    <span class="sutil">${dataBR(data.inicio)} a ${dataBR(data.fim)}</span>
+    <span class="chip ${data.fechado ? "apagado" : "info"}">${data.fechado ? "Fechado" : `Fecha em ${dataBR(data.fim)}`}</span><span class="espaco"></span>
+    ${data.total.pessoas ? `<a class="btn btn-sm btn-fantasma" data-acao="so-com-tudo-guardado" href="${API}/horas/exportar?mes=${period}" title="O resumo e as horas de cada dia">${icone("planilha", 15)} Excel</a>
+      <a class="btn btn-sm btn-fantasma" data-acao="so-com-tudo-guardado" target="_blank" rel="noopener" href="${API}/horas/recibo?mes=${period}" title="O recibo de todos, uma folha para cada pessoa">${icone("arquivo", 15)} Recibos</a>` : ""}</section>
+  ${owed ? `<div class="rh-espaco">${notice("aviso", `Falta pagar ${count(owed.total.sem_pagamento, "pessoa", "pessoas")} do período de ${esc(owed.nome)}: <strong>${brl(owed.total.falta)}</strong>.
+    <button type="button" class="btn btn-sm" data-acao="periodo-do-servico" data-mes="${owed.mes}">Ver o período</button>`)}</div>` : ""}`;
+
+/** "2026-10-21" vira "21/out", como no alto da planilha da empresa. */
+const dayLabel = (day) => `${day.slice(8)}/${MESES[Number(day.slice(5, 7)) - 1]}`;
+const weekdayName = (day) => [weekday(day), data.feriados[day]].filter(Boolean).join(", ");
+const isRest = (day) => Boolean(data.feriados[day]) || ["sábado", "domingo"].includes(weekday(day));
+const wasHere = (p, first, last) => (!p.admissao || p.admissao <= last) && (!p.desligamento || p.desligamento >= first);
+
+function sheetHtml() {
+  const title = `<div class="card-cabecalho rh-cabecalho"><h3>${icone("relogio", 17)} Horas de cada dia</h3>${addPersonHtml()}</div>`;
+  if (!team.length) return `${title}${empty("usuarios", "Ninguém trabalhava na empresa neste período", "Se alguém trabalhava, confira a data de admissão em Cadastro.")}`;
+  const header = (day) => `<th scope="col" class="${isRest(day) ? "folga" : ""} ${day === hojeISO() ? "hoje" : ""}" title="${esc(weekdayName(day))}">${
+    dayLabel(day)}<small>${day === hojeISO() ? "hoje" : weekday(day).slice(0, 3)}</small></th>`;
+  return `${title}<div class="rh-celula"><p id="rh-celula-texto"></p><label id="rh-celula-motivo" hidden>Motivo <input class="input input-sm" list="rh-motivos" maxlength="300"
+      autocomplete="off" placeholder="Ex.: Almoço" data-digitar="motivo-da-celula"></label><datalist id="rh-motivos">${REASONS.map((reason) => `<option value="${reason}"></option>`).join("")}</datalist></div>
+    <div class="rh-grade"><table data-digitar="celula" data-mudar="celula-pronta" aria-label="Horas de cada pessoa em cada dia"><thead><tr><th scope="col" class="nome">Nome</th>${days.map(header).join("")}
+      <th scope="col" class="soma">Soma total</th><th scope="col" class="dias">Conversão para dias</th></tr></thead><tbody>${team.map(rowHtml).join("")}</tbody></table></div>`;
 }
 
-const frameHtml = () => `
-  <div class="card-cabecalho rh-lancar-topo"><h3>${icone("relogio", 17)} Lançar horas</h3><div class="alternar-modo" role="group" aria-label="Como lançar as horas">
-    ${[[BY_DAY, "calendario", "Por dia"], [SHEET, "pessoa", "Folha de uma pessoa"]].map(([key, icon, label]) => `<button type="button" id="rh-modo-${key}" data-acao="modo-de-lancar"
-      data-modo="${key}" class="${key === at.mode ? "ativo" : ""}" aria-pressed="${key === at.mode}">${icone(icon, 15)} ${label}</button>`).join("")}</div></div>
-  <form class="card-corpo" data-enviar="guardar-horas" novalidate>
-    <div class="rh-dia">${at.mode === BY_DAY ? `
-      <button type="button" id="rh-dia-antes" class="btn-icone" data-acao="mudar-dia" title="Dia anterior" aria-label="Dia anterior">‹</button>
-      <input type="date" id="rh-data-horas" class="input" max="${hojeISO()}" aria-label="Dia das horas" data-mudar="escolher-dia">
-      <button type="button" id="rh-dia-depois" class="btn-icone" data-acao="mudar-dia" title="Próximo dia" aria-label="Próximo dia">›</button>
-      <span id="rh-dia-texto"></span>`
-    : `<select id="rh-folha-de" class="input" aria-label="Folha de quem" data-mudar="folha-de"></select>`}</div>
-    <datalist id="rh-motivos">${REASONS.map((reason) => `<option value="${reason}"></option>`).join("")}</datalist>
-    <div id="rh-lancar-resto"></div>
-  </form>`;
-
-function linesHtml() {
-  if (at.mode === SHEET && !at.person) return `<p class="sutil">Escolha a pessoa para abrir a folha dela: uma linha para cada dia, como na folha de papel.</p>`;
-  const others = at.mode === BY_DAY && workingOn(at.day).some((p) => !lines.some((l) => l.person === String(p.id)));
-  return `
-      ${brought ? notice("info", `As horas que você digitou e ainda não guardou vieram junto para ${at.mode === BY_DAY ? "este dia" : "esta pessoa"}.`) : ""}
-      <div class="rh-horas">${lines.map(lineHtml).join("")}</div>
-      <div class="linha-botoes">
-        <button type="button" class="btn btn-sm" data-acao="mais-uma-linha">${icone("mais", 15)} ${at.mode === BY_DAY ? "Outra pessoa" : "Outro dia"}</button>
-        ${others ? `<button type="button" class="btn btn-sm btn-fantasma" data-acao="todas-as-pessoas"
-          title="Uma linha para cada pessoa. As que ficarem sem horas não são guardadas.">${icone("usuarios", 15)} Uma linha para cada pessoa</button>` : ""}
-      </div>
-      <div class="rh-pe"><span id="rh-total-horas"></span><span class="espaco"></span>
-        <button type="submit" class="btn btn-primario" id="rh-guardar-horas">${icone("check", 16)} ${at.mode === BY_DAY ? `Guardar as horas de ${dataBR(at.day)}` : "Guardar a folha"}</button></div>`;
+function addPersonHtml() {
+  const missing = view.people.filter((p) => !team.includes(p.id) && wasHere(p, days[0], days.at(-1)));
+  if (!missing.length) return "";
+  return `<select class="input input-sm rh-curto" data-mudar="mais-uma-pessoa" aria-label="Acrescentar pessoa na planilha"><option value="">Acrescentar pessoa…</option>
+    ${missing.length > 1 ? `<option value="todos">Todos os que faltam (${missing.length})</option>` : ""}${missing.map((p) => `<option value="${p.id}">${optionLabel(p.id, p.nome)}</option>`).join("")}</select>`;
 }
 
-const workingOn = (day) => view.people.filter((p) => (!p.admissao || p.admissao <= day) && (!p.desligamento || p.desligamento >= day));
-const dayText = (day) => [day && weekday(day), data.feriados[day]].filter(Boolean).join(" · ");
-
-function lineHtml(line, index) {
-  const id = (name) => `rh-h${index}-${name}`;
-  const field = (name, extra) => `id="${id(name)}" class="input" data-digitar="linha-de-horas" data-campo="${name}" value="${esc(line[name])}" autocomplete="off" ${extra}`;
-  const working = at.mode === BY_DAY ? workingOn(at.day) : [];
-  const gone = line.person && !working.some((p) => String(p.id) === line.person) ? [{ id: line.person, nome: personOf(line.person)?.nome }] : [];
-  return `<div class="rh-hora ${at.mode} ${line.problem ? "erro" : ""}" data-linha="${index}">
-    ${at.mode === BY_DAY ? `<div class="campo rh-quem"><label for="${id("person")}">Funcionário</label><select id="${id("person")}" class="input" data-mudar="linha-de-horas" data-campo="person">
-      <option value="">Escolha</option>${[...gone, ...working].map((p) => `<option value="${p.id}" ${String(p.id) === line.person ? "selected" : ""}>${optionLabel(p.id, p.nome)}</option>`).join("")}</select></div>`
-    : `<div class="campo rh-quem"><label for="${id("date")}">Dia</label><div class="rh-tempo"><input type="date" ${field("date", `min="${data.inicio}" max="${lastDay()}"`)}><span data-semana>${esc(dayText(line.date))}</span></div></div>`}
-    <div class="campo"><label for="${id("hours")}">Horas</label><div class="rh-tempo"><input ${field("hours", `inputmode="numeric" maxlength="5" placeholder="0"`)}><span>h</span>
-      <input ${field("minutes", `inputmode="numeric" maxlength="2" placeholder="00" aria-label="Minutos"`)}><span>min</span></div></div>
-    ${at.mode === BY_DAY ? `<div class="campo"><label for="${id("valor")}">Valor</label><output id="${id("valor")}" class="rh-valor" for="${id("hours")} ${id("minutes")}"></output></div>` : ""}
-    <div class="campo rh-obs"><label for="${id("reason")}">Motivo</label><input ${field("reason", `list="rh-motivos" maxlength="300" placeholder="Ex.: Almoço"`)}></div>
-    <button type="button" class="btn-icone perigo" data-acao="tirar-linha" title="Tirar esta linha" aria-label="Tirar esta linha">${icone("lixeira", 16)}</button>
-    ${line.problem ? `<p class="rh-problema" role="alert">${esc(line.problem)}</p>` : ""}
-  </div>`;
+function rowHtml(id) {
+  const p = personOf(id);
+  const { minutes } = accountOf(id);
+  return `<tr data-id="${id}"><th scope="row" class="nome">${personCell(id, p.nome)}</th>${days.map((day) => cellHtml(p, day)).join("")}
+    <td class="soma">${minutes ? hoursText(minutes) : ""}</td><td class="dias">${minutes ? daysText(minutes) : ""}</td></tr>`;
 }
 
-/** O valor de cada linha e o total, recalculados a cada tecla (o servidor faz a conta final). */
-function updateTotal() {
-  const box = view.root.querySelector("#rh-total-horas");
-  if (!box) return;
-  const parts = new Map(); // cada diária e os minutos dela
-  let all = 0;
-  let value = 0;
-  lines.forEach((line, index) => {
-    const minutes = minutesOf(line) || 0;
-    const daily = dailyOf(line);
-    const output = view.root.querySelector(`[data-linha="${index}"] output`);
-    if (output) {
-      output.textContent = line.person && !daily ? "falta o salário" : minutes && daily ? brl(worth(minutes, daily)) : "—";
-      output.classList.toggle("falta", Boolean(line.person && !daily));
-    }
-    all += minutes;
-    if (!minutes || !line.person) return;
-    parts.set(daily, (parts.get(daily) || 0) + minutes);
-    value += daily ? worth(minutes, daily) : 0;
-  });
-  const lacking = parts.has(null) ? ` <span class="rh-falta">falta o salário no cadastro</span>` : "";
-  const known = [...parts].filter(([daily]) => daily);
-  const account = known.map(([daily, part]) => `${serviceDays(part / SERVICE_MINUTES)} × ${brl(daily)}`).join(" + ");
-  const total = known.reduce((sum, [daily, part]) => sum + worth(part, daily), 0);
-  box.innerHTML = !all ? "" : at.mode === BY_DAY ? `Total do dia: <strong>${duration(all)}</strong> · <strong>${brl(value)}</strong>${lacking}`
-    : `<strong>${duration(all)}</strong> ÷ 8 = <strong>${serviceDays(all / SERVICE_MINUTES)}</strong> dias${account ? ` · ${account} = <strong>${brl(total)}</strong>` : ""}${lacking}`;
-  view.root.querySelector("#rh-guardar-horas").disabled = !changed();
+function cellHtml(p, day) {
+  const key = keyOf(p.id, day);
+  const cell = cellOf(key);
+  const away = !cell.minutes && !wasHere(p, day, day); // com horas já lançadas, dá para corrigir
+  return `<td class="${classOf(key)}"><input id="rh-${key}" inputmode="decimal" maxlength="8" autocomplete="off" value="${esc(cell.text ?? cellText(cell.minutes))}" aria-label="${esc(p.nome)}, ${dayLabel(day)}"
+    aria-invalid="${Boolean(cell.problem)}" title="${away ? "Não trabalhava na empresa neste dia" : esc(cell.reason)}" ${away ? "disabled" : ""}></td>`;
 }
 
-function paintTotals() {
-  const box = view.root?.querySelector("#rh-mes-horas");
-  if (!box) return;
-  const t = data.total;
-  if (!t.pessoas) {
-    box.innerHTML = `<section class="card">${empty("relogio", "Nenhuma hora neste período", `Lance acima as horas feitas de ${dataBR(data.inicio)} a ${dataBR(data.fim)}. O total de cada pessoa aparece aqui.`)}</section>`;
+function classOf(key) {
+  const cell = cellOf(key);
+  return [isRest(dayIn(key)) && "folga", cell.problem ? "erro" : typed.has(key) && "mudou", cell.minutes && cell.reason && "nota"].filter(Boolean).join(" ");
+}
+
+/** O que mudou numa célula aparece nela, na soma da linha, no resumo e no botão de guardar. */
+function refresh(key) {
+  const input = inputOf(key);
+  const cell = cellOf(key);
+  input.parentElement.className = classOf(key);
+  input.title = cell.minutes ? cell.reason : "";
+  input.setAttribute("aria-invalid", Boolean(cell.problem));
+  const row = input.closest("tr");
+  const { minutes } = accountOf(personIn(key));
+  if (!minutes) dailies.delete(personIn(key)); // sem horas, a pessoa sai do resumo, e a diária digitada vai junto
+  row.querySelector(".soma").textContent = minutes ? hoursText(minutes) : "";
+  row.querySelector(".dias").textContent = minutes ? daysText(minutes) : "";
+  paintSummary();
+  paintDetail();
+  paintPending();
+}
+
+/** Só redesenha quando algo mudou: quem digita uma célula e clica direto no resumo perderia o clique se ele fosse trocado nessa hora. */
+function paintSummary() {
+  const html = summaryHtml();
+  if (html !== drawnSummary) view.root.querySelector("#rh-resumo").innerHTML = html;
+  drawnSummary = html;
+}
+
+/** A linha acima da planilha: de quem e de que dia é a célula, as horas por extenso e o motivo. */
+function paintDetail() {
+  const line = view.root.querySelector("#rh-celula-texto");
+  const reason = view.root.querySelector("#rh-celula-motivo");
+  const cell = cellOf(selected);
+  reason.hidden = !cell.minutes || isWrong(cell);
+  if (!reason.contains(document.activeElement)) reason.querySelector("input").value = cell.reason;
+  if (!selected) {
+    line.innerHTML = "Clique num dia e digite as horas. <strong>1,5</strong> é uma hora e meia.";
     return;
   }
-  const waiting = data.pessoas.filter((p) => !p.pagamento.ids.length && !p.sem_valor).length;
-  box.innerHTML = `
-    <section class="resumo-lista rh-quatro">
-      ${summaryItem("Horas no período", t.horas, count(t.pessoas, "pessoa", "pessoas"))}
-      ${summaryItem("Dias trabalhados", serviceDays(t.diarias), "8 horas = 1 dia")}
-      ${summaryItem("Total", brl(t.total), t.sem_valor ? `sem ${count(t.sem_valor, "pessoa", "pessoas")}: falta o salário` : "horas ÷ 8 × diária")}
-      ${summaryItem(data.fechado ? "Falta pagar" : "A pagar", brl(t.falta), t.sem_pagamento ? count(t.sem_pagamento, "pessoa", "pessoas") : "todos receberam", t.sem_pagamento ? "" : "ok")}</section>
-    <section class="card tabela-card"><div class="card-cabecalho rh-cabecalho"><h3>${icone("carteira", 17)} Quanto cada um recebe</h3>
-        ${waiting ? `<button class="btn btn-sm" data-acao="marcar-servico-pago">${icone("check", 15)} Marcar como pago</button>` : ""}</div>
-      <div class="tabela-wrap">${peopleTable()}</div>
-      <div class="rh-rodape-tabela"><span class="sutil">A diária é o salário ÷ 26 com 50% a mais, ou a combinada no cadastro. O pagamento é achado sozinho em Pagamentos Pix e no Caixa, pelo nome e pelo valor. Em Gastos,
-        ele conta no centro de custo <strong>${esc(data.centro_custo)}</strong>, separado dos salários.</span></div></section>
-    <section class="card tabela-card"><div class="card-cabecalho rh-cabecalho"><h3>${icone("lista", 17)} Dia a dia</h3></div><div class="tabela-wrap">${entriesTable()}</div></section>`;
+  const hours = cell.minutes ? `<strong>${hoursText(cell.minutes)} h</strong>${cell.minutes % 60 ? ` (${duration(cell.minutes)})` : ""}` : "sem horas";
+  const text = cell.problem ? `<span class="rh-problema" role="alert">${esc(cell.problem)}</span>` : isWrong(cell) ? "…" : hours;
+  line.innerHTML = `<strong>${esc(personOf(personIn(selected)).nome)}</strong> · ${esc(weekdayName(dayIn(selected)))}, ${dataBR(dayIn(selected))} · ${text}`;
 }
 
-const peopleTable = () => `<table class="tabela rh-sem-marcar rh-quanto"><thead><tr><th>Funcionário</th><th>Horas</th><th class="num">Dias trabalhados</th><th class="num">Valor da diária</th>
-  <th class="num">Total</th><th>Pagamento</th><th class="col-acoes">Ações</th></tr></thead><tbody>${data.pessoas.map(personHtml).join("")}</tbody></table>`;
-
-function personHtml(p) {
-  const each = (show) => p.partes.map((part) => `<div>${show(part)}</div>`).join(""); // mais de uma quando a diária mudou no meio do período
-  const button = (action, icon, label, title = "") => `<button class="btn btn-sm btn-fantasma" data-acao="${action}" data-id="${p.funcionario_id}" title="${title}">${icone(icon, 14)} ${label}</button>`;
-  const lacking = `<button class="btn btn-sm btn-fantasma rh-informar" data-acao="editar-funcionario" data-id="${p.funcionario_id}">Informar o salário</button>`;
-  return `<tr>
-    <td data-rotulo="Funcionário">${personCell(p.funcionario_id, p.funcionario)}</td>
-    <td data-rotulo="Horas"><strong>${p.horas}</strong><div class="sutil rh-junto">em ${count(p.datas, "dia", "dias")}</div></td>
-    <td class="num" data-rotulo="Dias trabalhados">${each((part) => serviceDays(part.diarias))}</td>
-    <td class="num" data-rotulo="Valor da diária">${each((part) => (part.diaria ? brl(part.diaria) : lacking))}</td>
-    <td class="num" data-rotulo="Total"><strong>${p.total ? brl(p.total) : "—"}</strong></td>
-    <td data-rotulo="Pagamento">${servicePayment({ ...p.pagamento, competencia: data.mes })}${p.pagamento.no_salario.length && pode("editar")
-    ? button("mudar-centro-do-pix", "etiqueta", "Mudar o centro", `Passar este Pix para ${esc(data.centro_custo)}`) : ""}</td>
-    <td class="col-acoes">${button("abrir-folha", "lista", "Folha", "Ver e corrigir os dias desta pessoa")}
-      <a class="btn btn-sm btn-fantasma" target="_blank" rel="noopener" href="${API}/horas/recibo?mes=${data.mes}&funcionario_id=${p.funcionario_id}" title="Recibo para a pessoa assinar">${icone("arquivo", 14)} Recibo</a>
-      ${!p.pagamento.ids.length && p.total && pode("lancar") ? button("pix-do-servico", "pix", "Lançar Pix", "Lançar em Pagamentos Pix, já com o valor e o centro de custo") : ""}</td></tr>`;
+function paintPending() {
+  const bar = view.root.querySelector("#rh-guardar");
+  bar.hidden = !pending();
+  bar.querySelector("strong").textContent = pending() ? count(pending(), "mudança para guardar", "mudanças para guardar") : "";
 }
 
-const entriesTable = () => `<table class="tabela rh-sem-marcar"><thead><tr><th>Dia</th><th>Funcionário</th><th>Horas</th><th>Motivo</th><th class="col-acoes">Ações</th></tr></thead>
-  <tbody>${data.lancamentos.map((h) => `<tr>
-    <td data-rotulo="Dia"><strong>${dataBR(h.data)}</strong><div class="sutil">${esc(dayText(h.data))}</div></td>
-    <td data-rotulo="Funcionário">${personCell(h.funcionario_id, h.funcionario)}</td><td data-rotulo="Horas">${h.horas}</td><td data-rotulo="Motivo">${esc(h.observacoes) || "—"}</td>
-    <td class="col-acoes"><button class="btn-icone" data-acao="abrir-folha" data-id="${h.funcionario_id}" data-lancamento="${h.id}" title="Corrigir" aria-label="Corrigir">${icone("editar", 16)}</button>
-      <button class="btn-icone perigo" data-acao="excluir-hora" data-id="${h.id}" title="Excluir" aria-label="Excluir">${icone("lixeira", 16)}</button></td></tr>`).join("")}</tbody></table>`;
+// ------------------------------------------------------------------ o resumo: dias trabalhados × valor da diária
 
-// ------------------------------------------------------------------ lançar
+function summaryHtml() {
+  const list = accounts();
+  const title = `<div class="card-cabecalho rh-cabecalho"><h3>${icone("carteira", 17)} Resumo de ${esc(data.nome)}</h3>`;
+  if (!list.length) return `${title}</div>${empty("relogio", "Nenhuma hora neste período", "Digite as horas na planilha acima. Os dias trabalhados e o total de cada pessoa aparecem aqui.")}`;
+  const { sem_pagamento: unpaid, falta: owing } = data.total;
+  return `${title}${data.fechado && unpaid ? `<span class="chip aviso">Falta pagar ${brl(owing)}</span>` : ""}
+      ${waiting().length ? `<button type="button" class="btn btn-sm" data-acao="marcar-servico-pago">${icone("check", 15)} Marcar como pago</button>` : ""}</div>
+    <div class="tabela-wrap"><table class="tabela rh-sem-marcar rh-quanto" data-digitar="diaria-do-servico" data-mudar="diaria-pronta"><thead><tr><th class="num">Nº</th><th>Nome</th><th class="num">Dias trabalhados</th>
+      <th class="num">Valor da diária</th><th class="num">Total</th><th>Pagamento</th><th class="col-acoes">Ações</th></tr></thead><tbody>${list.map(personHtml).join("")}</tbody>
+      <tfoot><tr><td></td><td>Total</td><td class="num" data-rotulo="Dias trabalhados">${daysText(sumOf(list, "minutes"))}</td><td></td>
+        <td class="num" data-rotulo="Total" id="rh-total-geral">${brl(sumOf(list, "total"))}</td><td colspan="2"></td></tr></tfoot></table></div>
+    <div class="rh-rodape-tabela"><span class="sutil">Dias trabalhados = soma das horas ÷ 8. O valor da diária que você digitar vale deste período em diante; o que já foi pago não muda. O pagamento aparece sozinho quando é
+      lançado em Pagamentos Pix ou no Caixa, no centro de custo <strong>${esc(data.centro_custo)}</strong>, separado dos salários.</span></div>`;
+}
 
-const canOpen = (day) => day >= "2000" && day <= hojeISO(); // vazia ou com o ano pela metade: a data ainda está sendo digitada
-const goToDay = (day) => switchTo({ day, period: periodOf(day) });
-const goSoon = debounce((input) => { if (canOpen(input.value)) goToDay(input.value); }, 400); // espera a pessoa acabar de digitar
+/** Quem ainda pode ser marcado como pago: tem o valor e nenhum pagamento achado. */
+const waiting = () => data.pessoas.filter((p) => !p.pagamento.ids.length && !p.sem_valor);
 
-/** Saiu do campo da data: se ela vale, abre o dia; se ficou pela metade ou no futuro, volta a do dia que está aberto. */
-function settleDate(input) {
-  if (canOpen(input.value)) {
-    goToDay(input.value);
+function personHtml(account, index) {
+  const { id, minutes } = account;
+  const { nome: name } = personOf(id);
+  const stored = totalOf(id);
+  const button = (action, icon, label, title) => `<button type="button" class="btn btn-sm btn-fantasma" data-acao="${action}" data-id="${id}" title="${esc(title)}">${icone(icon, 14)} ${label}</button>`;
+  return `<tr><td class="num" data-rotulo="Nº">${index + 1}</td><td data-rotulo="Funcionário">${personCell(id, name)}</td><td class="num" data-rotulo="Dias trabalhados">${daysText(minutes)}</td>
+    <td class="num" data-rotulo="Valor da diária"><div class="input-prefixo"><span>R$</span><input id="rh-diaria-${id}" class="input input-sm" inputmode="decimal" maxlength="12" autocomplete="off"
+      value="${esc(dailies.get(id) ?? numeroBR(savedDaily(id)))}" aria-label="Valor da diária de ${esc(name)}"></div><div id="rh-conta-${id}" class="sutil">${noteOf(account)}</div></td>
+    <td class="num" data-rotulo="Total"><strong id="rh-total-${id}">${totalText(account)}</strong></td>
+    <td data-rotulo="Pagamento">${stored ? servicePayment({ ...stored.pagamento, competencia: period }) : "—"}${stored?.pagamento.no_salario.length && pode("editar")
+    ? button("mudar-centro-do-pix", "etiqueta", "Mudar o centro", `Passar este Pix para ${data.centro_custo}`) : ""}</td>
+    <td class="col-acoes">${stored ? `<a class="btn btn-sm btn-fantasma" data-acao="so-com-tudo-guardado" target="_blank" rel="noopener" href="${API}/horas/recibo?mes=${period}&funcionario_id=${id}"
+      title="Recibo para a pessoa assinar">${icone("arquivo", 14)} Recibo</a>` : ""}
+      ${stored?.total && !stored.pagamento.ids.length && pode("lancar") ? button("pix-do-servico", "pix", "Lançar Pix", "Lançar em Pagamentos Pix, já com o valor e o centro de custo") : ""}</td></tr>`;
+}
+
+const totalText = ({ total }) => (total ? brl(total) : "—");
+
+/** Mudou a diária de uma pessoa: a conta dela e o total geral acompanham, sem tirar o cursor do campo. */
+function paintDaily(id) {
+  const account = accountOf(id);
+  document.getElementById(`rh-conta-${id}`).innerHTML = noteOf(account);
+  document.getElementById(`rh-total-${id}`).textContent = totalText(account);
+  document.getElementById("rh-total-geral").textContent = brl(sumOf(accounts(), "total"));
+  paintPending();
+}
+
+/** Embaixo da diária: se ela está faltando, se vem do salário ou se uma parte das horas tem outra. */
+function noteOf({ id, parts }) {
+  if (parts.has(null)) return `<span class="rh-falta">falta o valor</span>`;
+  if (parts.size > 1) return [...parts].map(([daily, minutes]) => `${daysText(minutes)} × ${brl(daily)}`).join("<br>");
+  return dailies.has(id) || personOf(id).diaria_fixa || savedDaily(id) !== personOf(id).diaria ? "" : "pelo salário";
+}
+
+// ------------------------------------------------------------------ digitar
+
+/** Onde se começa a digitar numa linha: no dia de hoje ou, num período já fechado, no primeiro dia. */
+const startCell = (row) => [...row.querySelectorAll("input:enabled")].at(data.fechado ? 0 : -1);
+
+function selectCell({ target: input }) {
+  if (input.tagName !== "INPUT") return; // o nome da pessoa e os botões também recebem o foco
+  input.select(); // como no Excel: o que se digita entra no lugar do que estava
+  if (!input.closest(".rh-grade")) return;
+  selected = keyFrom(input);
+  paintDetail();
+}
+
+/** Clicar de novo na mesma célula também seleciona tudo, em vez de só mover o cursor. */
+function clickAgain(e) {
+  if (e.target.tagName !== "INPUT" || e.target !== document.activeElement) return;
+  e.preventDefault();
+  e.target.select();
+}
+
+const STEPS = { Enter: [1, 0], ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1] };
+
+/** Enter e as setas andam pela planilha e pelas diárias. Para os lados, só quando o cursor já está na ponta do número. */
+function moveCell(e) {
+  const input = e.target;
+  if (input.tagName !== "INPUT" || !STEPS[e.key]) return;
+  const [down, right] = STEPS[e.key].map((step) => (e.key === "Enter" && e.shiftKey ? -step : step));
+  const { selectionStart: start, selectionEnd: end, value } = input;
+  const whole = start === 0 && end === value.length;
+  if (right && !whole && (right > 0 ? end < value.length : start > 0)) return;
+  e.preventDefault();
+  const { rows } = input.closest("table");
+  let cell = input.closest("td");
+  do cell = rows[cell.parentElement.rowIndex + down]?.cells[cell.cellIndex + right];
+  while (cell?.querySelector("input:disabled"));
+  const next = cell?.querySelector("input");
+  if (next) {
+    next.focus();
     return;
   }
-  if (input.value > hojeISO()) toast("Este dia ainda não chegou. Lance as horas depois de feitas.", "aviso");
-  input.value = at.day;
+  input.dispatchEvent(new Event("change", { bubbles: true })); // na ponta o foco não sai, mas o que foi digitado fica pronto
+  input.select();
 }
 
-/** "1.30", "1:30" ou "1h30" no campo das horas já separa os minutos: é assim que se anota na folha de papel. */
-function splitHours(line, box, input) {
-  const parts = /^\s*(\d{1,2})\s*[.,:h]\s*(\d{0,2})/i.exec(input.value);
-  if (!parts) return;
-  const minutes = box.querySelector("[data-campo=minutes]");
-  [, line.hours] = parts;
-  input.value = line.hours;
-  if (parts[2]) {
-    line.minutes = parts[2];
-    minutes.value = line.minutes;
+/** Acabou de digitar: "1.30" e "1h30" viram "1,5", e o que não deu para entender fica marcado. */
+function settle(input) {
+  const key = keyFrom(input);
+  const cell = cellOf(key);
+  if (isWrong(cell)) change(key, { problem: Number.isNaN(cell.minutes) ? "Não entendi estas horas. Digite como 1,5 ou 1h30." : "Um dia tem no máximo 24 horas." });
+  else {
+    input.value = cellText(cell.minutes);
+    if (typed.has(key)) change(key, { text: input.value });
   }
-  minutes.focus();
-  minutes.select();
+  refresh(key);
 }
 
-/** Mudou o dia de uma linha da folha: o dia da semana e o motivo sugerido acompanham. */
-function dateChanged(line, box) {
-  box.querySelector("[data-semana]").textContent = dayText(line.date);
-  if (!line.auto && line.reason.trim()) return;
-  line.auto = true;
-  line.reason = reasonFor(line.date, lines.filter((l) => l !== line));
-  box.querySelector("[data-campo=reason]").value = line.reason;
-}
+const showProblem = () => inputOf([...typed].find(([, cell]) => cell.problem)?.[0])?.focus();
 
-/** Junta as linhas preenchidas. As que tiverem problema ficam marcadas, e nada é enviado. */
-function collect() {
-  const ready = lines.filter(filled);
-  lines.forEach((line) => { line.problem = ""; });
-  ready.forEach((line) => {
-    const minutes = minutesOf(line);
-    if (!line.person) line.problem = "Escolha o funcionário.";
-    else if (!line.date) line.problem = "Informe o dia.";
-    else if (line.date < data.inicio || line.date > data.fim) line.problem = `Este dia é de outro período. Aqui vão os dias de ${dataBR(data.inicio)} a ${dataBR(data.fim)}.`;
-    else if (line.date > hojeISO()) line.problem = "Este dia ainda não chegou. Lance as horas depois de feitas.";
-    else if (Number.isNaN(minutes) || Number(line.minutes || 0) > 59) line.problem = "Confira as horas e os minutos (até 59).";
-    else if (!minutes) line.problem = "Informe quantas horas foram feitas.";
-    else if (minutes > DAY_MINUTES) line.problem = "Um dia tem no máximo 24 horas.";
-  });
-  return ready;
-}
-
-function showProblems() {
-  paintCard();
-  view.root.querySelector(".rh-hora.erro .input")?.focus();
-}
-
-async function save(button, confirmed = false) {
-  const ready = collect();
-  if (ready.some((line) => line.problem)) {
-    showProblems();
+async function save(button) {
+  const wrong = [...dailies.keys()].find((id) => !dailyOf(id));
+  if (wrong) {
+    toast(`Confira o valor da diária de ${personOf(wrong).nome}. Use só números, como 150,00.`, "erro");
+    document.getElementById(`rh-diaria-${wrong}`)?.focus();
     return;
   }
-  const body = {
-    linhas: ready.map((l) => ({ id: l.id, funcionario_id: Number(l.person), data: l.date, minutos: minutesOf(l), observacoes: l.reason.trim() })), excluir: removedIds(), confirmado: confirmed,
-  };
-  let result = null;
-  let twins = [];
+  if ([...typed.values()].some(isWrong)) {
+    toast("Confira as células marcadas em vermelho.", "erro");
+    showProblem();
+    return;
+  }
+  const [cells, rates] = [[...typed], [...dailies]];
   await busy(button, async () => {
     try {
-      result = await api.post(`${API}/horas`, body);
+      await api.post(`${API}/horas`, {
+        mes: period, diarias: rates.map(([id, text]) => ({ funcionario_id: id, diaria: parseValor(text) })),
+        celulas: cells.map(([key, { minutes, reason }]) => {
+          const before = saved.get(key) || NOTHING;
+          return { funcionario_id: personIn(key), data: dayIn(key), minutos: minutes, antes: before.minutes, observacoes: reason === before.reason ? null : reason };
+        }),
+      });
     } catch (erro) {
-      const found = erro.detalhe?.linhas || [];
-      if (!found.length) throw erro;
-      if (erro.codigo === "horas_repetidas") {
-        twins = found;
-        return;
-      }
-      found.forEach(({ indice, mensagem }) => { ready[indice].problem = mensagem; });
-      showProblems();
+      const found = erro.detalhe?.celulas;
+      if (!found) throw erro;
+      cells.forEach(([, cell]) => { cell.problem = ""; });
+      await view.redraw(); // o que outra pessoa mudou passa a aparecer; o que foi digitado aqui continua na tela
+      found.map(({ indice, mensagem }) => [cells[indice][0], mensagem]).filter(([key]) => typed.has(key) && inputOf(key)).forEach(([key, problem]) => {
+        change(key, { problem });
+        refresh(key);
+      });
+      showProblem();
+      if (pending()) toast(erro.message, "erro", { duracao: 7000 });
+      return;
     }
+    // o que foi digitado enquanto o servidor respondia continua para guardar
+    cells.forEach(([key, cell]) => { if (typed.get(key) === cell) typed.delete(key); });
+    rates.forEach(([id, text]) => { if (dailies.get(id) === text) dailies.delete(id); });
+    toast("Planilha guardada.", "ok");
+    await view.redraw();
   });
-  if (twins.length) {
-    const ok = await confirmar({ titulo: "Horas repetidas?", mensagem: `${twins.map((t) => t.mensagem).join(" ")} Guardar mesmo assim?`, textoConfirmar: "Guardar mesmo assim" });
-    if (ok) await save(button, true);
-    return;
-  }
-  if (!result) return;
-  const parts = [result.gravados && count(result.gravados, "lançamento guardado", "lançamentos guardados"), result.excluidos && count(result.excluidos, "excluído", "excluídos")];
-  toast(`${at.mode === BY_DAY ? dataBR(at.day) : personOf(at.person)?.nome}: ${parts.filter(Boolean).join(", ") || "nada mudou"}.`, "ok");
-  base = [];
-  lines = [];
-  await view.redraw();
 }
+
+window.addEventListener("beforeunload", (e) => { // fechar a janela pergunta antes de perder o que foi digitado
+  if (!pending()) return;
+  e.preventDefault();
+  e.returnValue = true;
+});
+window.addEventListener("focus", () => { // a tela ficou aberta de um dia para o outro: falta a coluna de hoje
+  if (view.root?.querySelector(".rh-grade") && !data.fechado && days.at(-1) < hojeISO()) view.redraw();
+});
 
 // ------------------------------------------------------------------ pagar
 
-const personIn = (button) => data.pessoas.find((p) => p.funcionario_id === Number(button.dataset.id));
+function allSaved() {
+  if (pending()) toast("Guarde as mudanças da planilha primeiro.", "aviso");
+  return !pending();
+}
 
 function markPaid() {
-  const waiting = data.pessoas.filter((p) => !p.pagamento.ids.length && !p.sem_valor);
+  const people = waiting();
   formModal({
     titulo: "Marcar como pago",
     corpo: `<p>Use quando o pagamento não aparece sozinho, como um Pix feito em nome de outra pessoa. O recibo de cada um fica guardado em Holerites.</p>
-      <fieldset class="rh-escolher"><legend>Quem já recebeu</legend>${waiting.map((p) => `<label class="rh-marcar"><input type="checkbox" name="pessoa" value="${p.funcionario_id}" ${waiting.length === 1 ? "checked" : ""}>
+      <fieldset class="rh-escolher"><legend>Quem já recebeu</legend>${people.map((p) => `<label class="rh-marcar"><input type="checkbox" name="pessoa" value="${p.funcionario_id}" ${people.length === 1 ? "checked" : ""}>
         <span>${esc(p.funcionario)} · <strong>${brl(p.total)}</strong></span></label>`).join("")}</fieldset>
       <div class="campo"><label for="rh-pago-em">Dia do pagamento</label><input id="rh-pago-em" name="data" type="date" class="input" max="${hojeISO()}" value="${hojeISO()}"></div>
       ${notice("info", `Isto não lança nada em Gastos. Lá conta o Pix ou o gasto do Caixa, no centro de custo ${esc(data.centro_custo)}.`)}`,
     salvar: "Marcar como pago",
     onSave: async (form) => {
-      const people = [...form.querySelectorAll("[name=pessoa]:checked")].map((input) => Number(input.value));
-      if (!people.length) throw new Error("Marque quem já recebeu.");
+      const chosen = [...form.querySelectorAll("[name=pessoa]:checked")].map((input) => Number(input.value));
+      if (!chosen.length) throw new Error("Marque quem já recebeu.");
       if (!form.elements.data.value) throw new Error("Informe o dia do pagamento.");
-      const result = await api.post(`${API}/horas/pagar`, { mes: data.mes, funcionarios: people, data: form.elements.data.value });
+      const result = await api.post(`${API}/horas/pagar`, { mes: period, funcionarios: chosen, data: form.elements.data.value });
       toast(`${count(result.guardados.length, "pagamento marcado", "pagamentos marcados")}.`, "ok");
       await view.redraw();
     },
   });
 }
 
+const ownerOf = (input) => Number(input.id.slice("rh-diaria-".length));
+
 export const actions = {
-  "modo-de-lancar": (button) => switchTo({ mode: button.dataset.modo, ...(button.dataset.modo === BY_DAY && periodOf(at.day) !== at.period ? { day: dayIn(at.period) } : {}) }),
-  "periodo-do-servico": (button) => switchTo({ period: button.dataset.mes, day: dayIn(button.dataset.mes), carry: false }),
-  "mudar-dia": (button) => goToDay(button.dataset.dia),
-  "escolher-dia": goSoon,
-  "folha-de": (select) => switchTo({ person: select.value }),
-  "linha-de-horas": (input) => {
-    const box = input.closest("[data-linha]");
-    const line = lines[Number(box.dataset.linha)];
-    const name = input.dataset.campo;
-    line[name] = input.value;
-    line.touched = true;
-    if (name === "reason") line.auto = false;
-    if (name === "hours") splitHours(line, box, input);
-    if (name === "date") dateChanged(line, box);
-    if (line.problem) {
-      line.problem = "";
-      box.classList.remove("erro");
-      box.querySelector(".rh-problema")?.remove();
-    }
-    updateTotal();
+  "periodo-do-servico": (button) => {
+    wanted = { period: button.dataset.mes };
+    return view.redraw();
   },
-  "mais-uma-linha": () => {
-    lines.push(newLine());
-    paintCard();
-    view.root.querySelector(`[data-linha="${lines.length - 1}"] .input`).focus();
+  "mais-uma-pessoa": (select) => {
+    if (!select.value) return;
+    const chosen = select.value === "todos" ? [...select.options].map((option) => Number(option.value)).filter(Boolean) : [Number(select.value)];
+    team.push(...chosen);
+    select.outerHTML = addPersonHtml();
+    view.root.querySelector(".rh-grade tbody").insertAdjacentHTML("beforeend", chosen.map(rowHtml).join(""));
+    startCell(view.root.querySelector(`.rh-grade tr[data-id="${chosen[0]}"]`))?.focus();
   },
-  "todas-as-pessoas": () => {
-    const have = new Set(lines.filter(filled).map((l) => l.person));
-    lines = [...lines.filter(filled), ...workingOn(at.day).filter((p) => !have.has(String(p.id))).map((p) => newLine(String(p.id)))];
-    paintCard();
-    [...view.root.querySelectorAll("[data-campo=hours]")].find((input) => !input.value)?.focus();
+  celula: (table, { target: input }) => {
+    change(keyFrom(input), { text: input.value, minutes: minutesIn(input.value) });
+    refresh(keyFrom(input));
   },
-  "tirar-linha": (button) => {
-    lines.splice(Number(button.closest("[data-linha]").dataset.linha), 1);
-    if (!lines.length) lines.push(newLine());
-    paintCard();
+  "celula-pronta": (table, e) => settle(e.target),
+  "motivo-da-celula": (input) => {
+    change(selected, { reason: input.value.trim() });
+    refresh(selected);
   },
-  "guardar-horas": (form) => {
-    const date = form.querySelector("#rh-data-horas");
-    if (!date || date.value === at.day) save(form.querySelector("#rh-guardar-horas"));
-    else settleDate(date); // a data acabou de mudar: primeiro aparece o dia certo, depois a pessoa guarda
+  "diaria-do-servico": (table, { target: input }) => {
+    const id = ownerOf(input);
+    const same = parseValor(input.value) === savedDaily(id) && !(totalOf(id)?.partes.length > 1); // com duas diárias no período, digitar uma iguala tudo
+    if (same) dailies.delete(id);
+    else dailies.set(id, input.value);
+    paintDaily(id);
   },
-  "abrir-folha": async (button) => {
-    if (!await switchTo({ mode: SHEET, person: button.dataset.id })) return;
-    const index = lines.findIndex((l) => l.id === Number(button.dataset.lancamento));
-    view.root.querySelector("#rh-lancar").scrollIntoView({ block: "start" });
-    view.root.querySelector(index < 0 ? "#rh-folha-de" : `#rh-h${index}-hours`).focus({ preventScroll: index < 0 });
+  "diaria-pronta": (table, { target: input }) => {
+    const id = ownerOf(input);
+    const value = parseValor(input.value);
+    if (Number.isNaN(value)) return; // guardar diz o que está errado
+    if (value === null) dailies.delete(id); // apagou e saiu: volta a que estava
+    input.value = numeroBR(value ?? savedDaily(id));
+    if (dailies.has(id)) dailies.set(id, input.value);
+    paintDaily(id);
   },
-  "excluir-hora": async (button) => {
-    const h = data.lancamentos.find((entry) => entry.id === Number(button.dataset.id));
-    const ok = await confirmar({ titulo: "Excluir horas", mensagem: `${h.funcionario}: ${h.horas} em ${dataBR(h.data)}.`, textoConfirmar: "Excluir", perigo: true });
-    if (!ok) return;
-    await busy(button, async () => {
-      await api.del(`${API}/horas/${h.id}`);
-      base = base.filter((entry) => entry.id !== h.id); // o que está aberto acima também deixa de ter este lançamento
-      lines = lines.filter((l) => l.id !== h.id);
-      toast("Horas excluídas.", "ok");
-      await view.redraw();
+  "guardar-planilha": save,
+  "desfazer-planilha": async () => {
+    const ok = await confirmar({
+      titulo: "Desfazer as mudanças", mensagem: `${count(pending(), "mudança que ainda não foi guardada se perde", "mudanças que ainda não foram guardadas se perdem")}. A planilha volta a ficar como estava.`,
+      textoConfirmar: "Desfazer", perigo: true,
     });
+    if (!ok) return;
+    typed.clear();
+    dailies.clear();
+    await view.redraw();
   },
-  "marcar-servico-pago": markPaid,
+  "so-com-tudo-guardado": (link, e) => { if (!allSaved()) e.preventDefault(); },
+  "marcar-servico-pago": () => { if (allSaved()) markPaid(); },
   "pix-do-servico": (button) => {
-    const p = personIn(button);
+    if (!allSaved()) return;
+    const p = totalOf(Number(button.dataset.id));
     abrirFormularioPix({ recebedor: p.funcionario, valor: p.total, centro_custo: data.centro_custo, descricao: `Prestação de Serviço · ${data.nome}`, ...p.pix },
       { titulo: `Pix para ${p.funcionario}`, aoSalvar: () => view.redraw() });
   },
   "mudar-centro-do-pix": (button) => busy(button, async () => {
-    for (const id of personIn(button).pagamento.no_salario) await api.put(`/api/pix/${id}`, { centro_custo: data.centro_custo });
+    for (const id of totalOf(Number(button.dataset.id)).pagamento.no_salario) await api.put(`/api/pix/${id}`, { centro_custo: data.centro_custo });
     toast(`O Pix agora está em ${data.centro_custo}.`, "ok");
     await view.redraw();
   }),

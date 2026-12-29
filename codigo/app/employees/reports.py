@@ -16,23 +16,18 @@ from openpyxl.utils import get_column_letter
 from .. import contexto as ctx
 from ..caixa.servico import MESES, moeda
 from . import labor_rules as rules
-from .base import as_day
+from .base import as_day, hours_text, number
 from .models import MONEY
 from .registry import by_id
 
 COLOR = "0F3D3E"
-DATE_FORMAT, HOUR_FORMAT = "dd/mm/yyyy", "[h]:mm"  # as horas somam no Excel, mesmo passando de 24
+DATE_FORMAT, DAYS_FORMAT = "dd/mm/yyyy", "0.0###"
 WEEKDAYS = ("Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado", "Domingo")
 
 
 def _day(value) -> str:
     day = as_day(value)
     return f"{day:%d/%m/%Y}" if day else ""
-
-
-def _number(value: float) -> str:
-    """2.5 vira "2,5" e 2.1875 vira "2,1875": as casas que tem, para a conta fechar na calculadora."""
-    return f"{value:.4f}".rstrip("0").rstrip(".").replace(".", ",")
 
 
 def _weekday(day: date) -> str:
@@ -82,7 +77,7 @@ def _bytes(workbook: Workbook) -> bytes:
 
 
 def _role(people: dict[int, dict], record: dict) -> str:
-    """A função de quem é o holerite ou a hora."""
+    """A função de quem é o holerite ou a Prestação de Serviço."""
     return people.get(record["funcionario_id"], {}).get("cargo") or ""
 
 
@@ -104,7 +99,7 @@ def payslips_xlsx(found: list[dict], description: str) -> bytes:
 
 
 def service_xlsx(period: dict) -> bytes:
-    """A Prestação de Serviço do período, como na planilha da empresa (dias trabalhados × diária), e cada dia lançado."""
+    """A Prestação de Serviço do período como na planilha da empresa: o resumo e as horas de cada pessoa em cada dia."""
     def paid(payment: dict) -> str:
         texts = {"pago": f"Pago em {_day(payment['data'])} ({payment['onde']})", "lancado": f"Pix lançado para {_day(payment['data'])}",
                  "falta": "Falta pagar", "aberto": "Período em aberto"}
@@ -112,22 +107,28 @@ def service_xlsx(period: dict) -> bytes:
         return texts[payment["situacao"]] + (f" · {moeda(abs(gap))} a {'menos' if gap > 0 else 'mais'}" if gap else "")
 
     people, total = by_id(), period["total"]
-    title = f"Resumo prestação de serviço / {period['nome']}".upper()
+    title = f"prestação de serviço / {period['nome']}".upper()
     subtitle = (f"De {_day(period['inicio'])} a {_day(period['fim'])} · 8 horas = 1 dia trabalhado · "
                 f"gerado em {datetime.now():%d/%m/%Y %H:%M} pelo Fin Pro")
-    columns = [("Nº", 6, "0"), ("Nome", 38, ""), ("Função", 26, ""), ("Horas", 10, HOUR_FORMAT), ("Dias trabalhados", 13, "0.0###"),
-               ("Valor da diária", 15, MONEY), ("Total", 16, MONEY), ("Pagamento", 40, "")]
-    lines = [[number, person["funcionario"], _role(people, person), part["minutos"] / (24 * 60), part["diarias"],
-              part["diaria"] or "falta o salário", part["valor"], paid(person["pagamento"])]
-             for number, person in enumerate(period["pessoas"], start=1) for part in person["partes"]]
+    columns = [("Nº", 6, "0"), ("Nome", 38, ""), ("Dias trabalhados", 13, DAYS_FORMAT), ("Valor da diária", 15, MONEY), ("Total", 16, MONEY),
+               ("Função", 26, ""), ("Pagamento", 40, "")]
+    lines = [[position, person["funcionario"], part["diarias"], part["diaria"] or "falta o valor", part["valor"], _role(people, person),
+              paid(person["pagamento"])] for position, person in enumerate(period["pessoas"], start=1) for part in person["partes"]]
     workbook = Workbook()
     workbook.active.title = "Resumo"
-    _sheet(workbook.active, title, subtitle, columns, lines, {4: total["minutos"] / (24 * 60), 5: total["diarias"], 7: total["total"]})
-    daily = [("Data", 12, DATE_FORMAT), ("Dia", 30, ""), ("Nome", 38, ""), ("Função", 26, ""), ("Horas", 10, HOUR_FORMAT), ("Motivo", 40, "")]
-    entries = sorted(period["lancamentos"], key=lambda h: (h["funcionario"], h["data"]))
-    _sheet(workbook.create_sheet("Dia a dia"), f"{title}, dia a dia".upper(), subtitle, daily,
-           [[h["data"], _weekday(h["data"]), h["funcionario"], _role(people, h), h["minutos"] / (24 * 60), h["observacoes"]] for h in entries],
-           {5: total["minutos"] / (24 * 60)})
+    _sheet(workbook.active, f"RESUMO {title}", subtitle, columns, lines, {3: total["diarias"], 5: total["total"]})
+
+    def hours(minutes: int) -> float:
+        return round(minutes / 60, 4)
+
+    days = sorted({h["data"] for h in period["lancamentos"]})
+    cells = {(h["funcionario_id"], h["data"]): hours(h["minutos"]) for h in period["lancamentos"]}
+    grid = [("Nome", 38, ""), *((f"{day:%d}/{MESES[day.month - 1][:3]}", 8, "") for day in days), ("Soma total", 11, ""),
+            ("Conversão para dias", 13, DAYS_FORMAT)]
+    _sheet(workbook.create_sheet("Horas"), f"HORAS {title}", subtitle, grid,
+           [[p["funcionario"], *(cells.get((p["funcionario_id"], day)) for day in days), hours(p["minutos"]), p["diarias"]]
+            for p in period["pessoas"]], {len(days) + 2: hours(total["minutos"]), len(days) + 3: total["diarias"]})
+    workbook["Horas"].freeze_panes = "B5"
     return _bytes(workbook)
 
 
@@ -196,21 +197,25 @@ def service_pdf(period: dict, employees: list[dict]) -> bytes:
     """O recibo da Prestação de Serviço, uma folha por pessoa, para ela conferir e assinar. ``period``: o de ``overtime.of_period``."""
     dates = f"de {_day(period['inicio'])} a {_day(period['fim'])}"
 
+    def hours(minutes: int) -> str:  # "1,5 (1h30)": quem assina confere sem precisar converter
+        whole, left = divmod(minutes, 60)
+        return f"{hours_text(minutes)} ({whole}h{left:02d})" if left else hours_text(minutes)
+
     def receipt(employee: dict):
         person = next(p for p in period["pessoas"] if p["funcionario_id"] == employee["id"])
         entries = sorted((h for h in period["lancamentos"] if h["funcionario_id"] == employee["id"]), key=lambda h: (h["data"], h["id"]))
 
         def content(p, table, space) -> list:
             days = [["Data", "Dia", "Horas", "Motivo"],
-                    *([f"{h['data']:%d/%m/%Y}", _weekday(h["data"]), h["horas"], h["observacoes"]] for h in entries)]
-            count = [["Horas", "Dias trabalhados (horas ÷ 8)", "Valor da diária", "Total"],
-                     *([part["horas"], _number(part["diarias"]), moeda(part["diaria"]) if part["diaria"] else "falta o salário",
+                    *([f"{h['data']:%d/%m/%Y}", _weekday(h["data"]), hours(h["minutos"]), h["observacoes"]] for h in entries)]
+            count = [["Soma das horas", "Dias trabalhados (horas ÷ 8)", "Valor da diária", "Total"],
+                     *([hours(part["minutos"]), number(part["diarias"]), moeda(part["diaria"]) if part["diaria"] else "falta o valor",
                         moeda(part["valor"]) if part["diaria"] else ""] for part in person["partes"])]
             if len(person["partes"]) > 1:
-                count.append([person["horas"], _number(person["diarias"]), "", moeda(person["total"])])
+                count.append([hours(person["minutos"]), number(person["diarias"]), "", moeda(person["total"])])
             cpf = f" · CPF {employee['cpf']}" if employee.get("cpf") else ""
             return [p(_people(employee)), p(f"<b>Período:</b> {escape(period['nome'])}, {dates}"), space(5),
-                    table(days, [26, 58, 20, 70], right=(2,)), space(6), table(count, [26, 58, 45, 45], right=(1, 2, 3), total=True), space(10),
+                    table(days, [26, 52, 28, 68], right=(2,)), space(6), table(count, [34, 52, 44, 44], right=(0, 1, 2, 3), total=True), space(10),
                     p(f"Recebi <b>{moeda(person['total'])}</b> pela prestação de serviço {dates}, conforme os dias acima."), space(10),
                     p("Data: ____/____/________"), space(12), p(_signature(f"{employee['nome']}{cpf}"))]
 

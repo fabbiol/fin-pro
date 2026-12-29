@@ -1885,7 +1885,7 @@ button.diesel-precos:hover { border-color: var(--marca); }
 }
 
 /* ------------------------------------------------------------------ Funcionários: holerites, férias, 13º e Prestação de Serviço */
-.rh > .card, #rh-mes-horas > .card, .rh-espaco, .rh-tipos { margin-bottom: 14px; }
+.rh > .card, .rh-espaco, .rh-tipos { margin-bottom: 14px; }
 .rh .resumo-item small { display: block; margin-top: 2px; }
 .rh-quatro { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .rh .num .sutil { font-weight: 400; }
@@ -1898,6 +1898,7 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-falta a { color: inherit; text-decoration: underline; }
 .rh-curto { flex: none; width: auto; }
 .rh-cabecalho { padding: 14px 14px 12px; border-bottom: 1px solid var(--borda); }
+.rh-cabecalho > .chip { margin-right: auto; }
 .rh-rodape-tabela { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; }
 .rh-arquivos { display: flex; align-items: center; gap: 2px; }
 .rh-arquivos .btn { padding: 0 8px; }
@@ -1921,7 +1922,7 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-mais > summary, .rh-campos summary { padding: 4px 0; color: var(--marca); font-size: 13px; font-weight: 600; cursor: pointer; }
 .rh-mais[open] > summary { margin-bottom: 8px; }
 .rh-recalcular { padding: 12px 14px; border-radius: var(--raio-md); background: var(--info-suave); }
-.rh-recalcular .input { max-width: 220px; }
+.rh-recalcular .input { max-width: 420px; }
 
 /* conferência dos holerites lidos */
 .rh-fila { padding: 4px 18px; }
@@ -1942,35 +1943,41 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-previa img { max-height: 620px; border: 1px solid var(--borda); border-radius: var(--raio-md); }
 .rh-campos { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .rh-campos h4 { font-size: 13.5px; }
-body:has(.rh-barra) .toasts { bottom: 96px; } /* o aviso não cobre o botão de guardar */
+body:has(.rh-barra:not([hidden])) .toasts { bottom: 96px; } /* o aviso não cobre o botão de guardar */
 .rh-barra { position: sticky; bottom: 12px; z-index: 5; display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding: 12px 16px; box-shadow: var(--sombra-lg); }
 
-/* horas do dia */
-.rh-dia { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
-.rh-dia .btn-icone { font-size: 20px; line-height: 1; }
-.rh-dia .input { width: auto; }
-#rh-dia-texto { display: contents; }
-#rh-dia-texto strong::first-letter { text-transform: uppercase; }
-.rh-dia select.input { width: min(420px, 100%); }
-.rh-lancar-topo { flex-wrap: wrap; }
-#rh-lancar { scroll-margin-top: 90px; } /* a barra do topo não cobre a folha que acabou de abrir */
-.rh-hora { display: grid; grid-template-columns: minmax(0, 1.5fr) 190px 118px minmax(0, 1fr) auto; align-items: end; gap: 8px 12px; padding: 6px 0; }
-.rh-hora.folha { grid-template-columns: 320px 190px minmax(0, 1fr) auto; }
-.rh-hora input[type="date"] { width: 150px; text-align: left; }
-.rh-hora [data-semana] { flex: 1; min-width: 0; line-height: 1.2; }
-.rh-hora.erro .input { border-color: color-mix(in srgb, var(--erro) 55%, var(--borda-forte)); }
-.rh-problema { grid-column: 1 / -1; color: var(--erro); font-size: 13px; }
-.rh-tempo { display: flex; align-items: center; gap: 6px; color: var(--texto-2); font-size: 13px; }
-.rh-tempo .input { min-width: 0; text-align: right; }
-.rh-valor { display: flex; align-items: center; min-height: 38px; font-weight: 650; font-variant-numeric: tabular-nums; }
-.rh-hora:not(:first-child) > .campo > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* só para a leitura de tela */
-.rh-valor.falta { color: var(--aviso); font-size: 12.5px; font-weight: 500; line-height: 1.2; }
-.rh-hora > .btn-icone { margin-bottom: 2px; }
-.rh-horas { margin-bottom: 10px; }
-#rh-lancar-resto > .alerta { margin-bottom: 12px; }
+/* a planilha da Prestação de Serviço: pessoas × dias. Não é .tabela, que no celular vira cartões */
+.rh-celula { display: flex; align-items: center; gap: 6px 18px; flex-wrap: wrap; min-height: 48px; padding: 8px 14px; color: var(--texto-2); font-size: 13.5px; }
+.rh-celula label { display: inline-flex; align-items: center; gap: 8px; }
+.rh-problema { color: var(--erro); font-weight: 600; }
+.rh-grade { max-height: 70vh; border-top: 1px solid var(--borda); overflow: auto; scroll-padding: 56px 12px 12px 196px; }
+html:has(.rh-grade) { scroll-padding-block: 96px; } /* a célula em foco não fica atrás do topo nem do botão de guardar */
+.rh-grade table { border-spacing: 0; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.rh-grade :is(th, td) { position: relative; padding: 0; border: solid var(--borda); border-width: 0 1px 1px 0; background: var(--superficie); text-align: right; }
+.rh-grade thead th { position: sticky; top: 0; z-index: 2; padding: 7px 5px; background: var(--superficie-2); color: var(--texto-2); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.rh-grade thead small { display: block; color: var(--texto-3); font-size: 11px; font-weight: 400; }
+.rh-grade thead .hoje { color: var(--marca); box-shadow: inset 0 -2px 0 var(--marca); }
+.rh-grade thead .hoje small { color: inherit; }
+.rh-grade .nome { position: sticky; left: 0; z-index: 1; min-width: 184px; padding: 3px 14px; font-weight: 400; line-height: 1.3; text-align: left; }
+.rh-grade thead .nome { z-index: 3; font-weight: 600; }
+.rh-grade tr:focus-within .nome { background: var(--marca-suave); }
+.rh-grade td { height: 40px; }
+.rh-grade td.folga { background: var(--superficie-2); }
+.rh-grade thead .folga { background: var(--superficie-3); }
+.rh-grade td.mudou { background: var(--aviso-suave); }
+.rh-grade td.erro { background: var(--erro-suave); color: var(--erro); }
+.rh-grade td.nota::after { content: ""; position: absolute; top: 0; right: 0; border: solid var(--marca); border-width: 0 0 7px 7px; border-bottom-color: transparent; border-left-color: transparent; } /* como o comentário do Excel: tem motivo */
+.rh-grade :is(.soma, .dias) { min-width: 96px; max-width: 96px; padding: 0 12px; background: var(--superficie-2); font-weight: 650; }
+.rh-grade thead :is(.soma, .dias) { padding: 7px 12px; white-space: normal; }
+.rh-grade input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0 6px; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; text-align: right; }
+.rh-grade input:focus { outline: 2px solid var(--marca); outline-offset: -2px; }
+.rh-grade input:disabled { background: var(--superficie-3); cursor: not-allowed; }
+.rh-quanto .input-prefixo { width: 122px; margin-left: auto; }
+.rh-quanto .input { text-align: right; }
+.rh-quanto tfoot td { padding-inline: 12px; } /* na mesma linha das colunas de cima */
+
 .rh-escolher { display: flex; flex-direction: column; gap: 8px; max-height: 320px; margin: 0; padding: 8px 12px 12px; border: 1px solid var(--borda); border-radius: var(--raio-md); overflow: auto; }
 .rh-escolher legend { padding: 0 4px; font-size: 12.5px; font-weight: 600; color: var(--texto-2); }
-.rh-pe { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--borda); }
 
 /* férias */
 .rh-perguntas p { margin-bottom: 6px; }
@@ -2002,19 +2009,21 @@ body:has(.rh-barra) .toasts { bottom: 96px; } /* o aviso não cobre o botão de 
 .rh-comeco { display: flex; flex-direction: column; gap: 14px; padding: 24px; }
 .rh-comeco > p { max-width: 720px; color: var(--texto-2); }
 
+@media (min-width: 1000px) { /* com espaço, a soma e os dias ficam sempre à vista enquanto os dias rolam */
+  .rh-grade { scroll-padding-right: 204px; }
+  .rh-grade :is(.soma, .dias) { position: sticky; right: 0; z-index: 1; }
+  .rh-grade .soma { right: 96px; }
+  .rh-grade thead :is(.soma, .dias) { z-index: 3; }
+}
 @media (max-width: 1240px) {
   .rh-linha { grid-template-columns: auto repeat(2, minmax(0, 1fr)); }
   .rh-linha > .campo:nth-child(2) { grid-column: span 2; }
   .rh-linha > .campo:nth-child(3), .rh-linha > .campo:nth-child(5) { grid-column: 2; }
   .rh-linha > .btn { grid-column: 2 / -1; justify-self: start; }
-  .rh-quanto :is(th, td) { padding-inline: 8px; }
+  .rh-quanto :is(th, td, tfoot td) { padding-inline: 8px; }
   .rh-quanto .col-acoes { width: auto; white-space: normal; } /* sem espaço, os botões ficam um embaixo do outro */
 }
 @media (max-width: 1100px) {
-  .rh-hora, .rh-hora.folha { grid-template-columns: 190px minmax(0, 1fr) minmax(0, 1.4fr) auto; padding: 10px 0; border-top: 1px solid var(--borda); }
-  .rh-hora .rh-quem { grid-column: 1 / -2; }
-  .rh-hora.folha .rh-obs { grid-column: 2 / -1; }
-  .rh-hora > .btn-icone { grid-area: 1 / -2; }
   .rh-avisos, .rh-detalhe { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 480px) { /* "dezembro de 2026" e "Adiantamento" não cabem em meia tela */
@@ -2036,6 +2045,14 @@ body:has(.rh-barra) .toasts { bottom: 96px; } /* o aviso não cobre o botão de 
   .rh-rodape-tabela { flex-wrap: wrap; }
   .rh-previa iframe { height: 380px; }
   .rh .barra-filtros .rh-curto { flex: 1; }
-  .rh-hora, .rh-hora.folha { grid-template-columns: 172px minmax(0, 1fr) auto; }
-  .rh-hora.dia .rh-obs { grid-column: 1 / -1; }
+  .rh-grade { scroll-padding-left: 146px; }
+  .rh-cabecalho { flex-wrap: wrap; }
+  .rh-grade .nome { min-width: 134px; max-width: 134px; padding-inline: 10px; }
+  .rh-grade .nome :is(a, div) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* a linha acima da planilha mostra o nome inteiro */
+  .rh-quanto td[data-rotulo="Nº"], .rh-quanto tfoot td:empty { display: none; }
+  .rh-quanto tfoot { display: block; }
+  .rh-quanto tfoot tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; padding: 12px 14px; border-top: 2px solid var(--borda-forte); }
+  .rh-quanto tfoot td { border: 0; }
+  .rh-quanto tfoot td:nth-child(2) { grid-column: 1 / -1; }
+  .rh-quanto .input-prefixo { margin-left: 0; }
 }

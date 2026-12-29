@@ -17,6 +17,7 @@ import os
 import random
 import shutil
 import sys
+from collections import defaultdict
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -363,7 +364,7 @@ def _diesel_de_exemplo(hoje: date, sorteio: random.Random) -> int:
     return total
 
 
-FUNCIONARIOS = [  # nome, CPF (de teste), cargo, meses de casa, salário, diária combinada
+FUNCIONARIOS = [  # nome, CPF (de teste), cargo, meses de casa, salário, valor da diária (None = pelo salário)
     ("Carlos Exemplo Nogueira", "529.982.247-25", "Operador de máquinas", 40, 3200.0, None),
     ("Rita Exemplo Barbosa", "111.444.777-35", "Auxiliar administrativo", 20, 2600.0, None),
     ("Paulo Exemplo Ferreira", "123.456.789-09", "Motorista", 16, 2850.0, None),
@@ -405,16 +406,18 @@ def _funcionarios_de_exemplo(hoje: date, sorteio: random.Random) -> int:
     payslips.save_batch(holerites, [], "Demonstração")
 
     overtime.prepare()
-    linhas = []
+    planilhas = defaultdict(list)  # as horas de cada período
     for dias_atras in range(70, 0, -1):
         dia = hoje - timedelta(days=dias_atras)
         if dia.weekday() == 6:
             continue
         sabado = dia.weekday() == 5  # no sábado vai mais gente e o dia é maior; nos outros, é quem ficou no almoço
         for pessoa in sorteio.sample(pessoas, 3) if sabado else sorteio.sample(pessoas, 1) if sorteio.random() < 0.5 else []:
-            linhas.append({"funcionario_id": pessoa["id"], "data": dia, "minutos": sorteio.choice((240, 480) if sabado else (60, 90, 120)),
-                           "observacoes": "Sábado" if sabado else "Almoço"})
-    overtime.save(linhas, [], "Demonstração")
+            planilhas[rules.period_of(dia)].append({
+                "funcionario_id": pessoa["id"], "data": dia, "minutos": sorteio.choice((240, 480) if sabado else (60, 90, 120)),
+                "antes": 0, "observacoes": "Sábado" if sabado else "Almoço"})
+    for periodo, celulas in planilhas.items():
+        overtime.save(periodo, celulas, [], "Demonstração")
 
     # o penúltimo período já foi pago por Pix; no último, só a primeira pessoa recebeu
     fechado = date.fromisoformat(f"{rules.period_of(hoje)}-01")

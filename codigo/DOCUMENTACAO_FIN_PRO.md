@@ -1192,21 +1192,25 @@ Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Prestação d
 
 ### 24.3 Prestação de Serviço
 
-São as horas a mais (no almoço, no sábado…), pagas por **diária**.
+São as horas a mais (no almoço, no sábado…), pagas por **diária**. A tela funciona como a planilha da empresa.
 
-- **A conta:** 8 horas = 1 dia trabalhado. A **diária** é o salário do mês ÷ 26, com 50% a mais, em qualquer dia. Exemplo:
-  com salário de R$ 2.600,00 a diária é R$ 150,00; 20 horas são 2,5 dias, ou R$ 375,00. Se a diária de alguém foi combinada
-  de outro jeito, digite em **Diária combinada**, no Cadastro da pessoa.
-- **O período fecha todo dia 20.** "Outubro/novembro" vai de 21/10 a 20/11 e, no gráfico do Resumo, conta em novembro.
-- **Lançar**, de dois jeitos:
-  - **Por dia:** escolha o dia e preencha uma linha por pessoa. O botão **Uma linha para cada pessoa** abre todos de uma
-    vez, e quem ficar sem horas não é guardado;
-  - **Folha de uma pessoa:** uma linha por dia, como na folha de papel, com o total embaixo.
-- Nas horas dá para digitar **1.30**, **1:30** ou **1h30**. O motivo (Almoço, Sábado, Feriado…) vem sugerido e pode ser trocado.
-- A tela pergunta antes de guardar as mesmas horas duas vezes e antes de perder o que foi digitado.
-- Cada lançamento guarda a diária **daquele dia**. Ao mudar o salário, o cadastro pergunta **desde quando** a diária nova vale.
-- **Quanto cada um recebe:** horas, dias trabalhados, diária, total e pagamento. O botão **Excel** baixa o resumo e o dia a
-  dia; **Recibo** (de uma pessoa) e **Recibos** (de todas) abrem o PDF para assinar.
+- **As horas de cada dia:** uma linha para cada pessoa e uma coluna para cada dia. Clique num dia e digite as horas: **1,5** é uma
+  hora e meia. Também dá para digitar **1h30**, **1:30** ou **1.30**, como no papel. `Enter` desce e as setas andam pelas células.
+  No fim da linha ficam a **soma total** e a **conversão para dias** (soma ÷ 8).
+- **O resumo:** dias trabalhados × **valor da diária** = total. O valor da diária de cada um é digitado ali mesmo, vale daquele
+  período em diante e fica no Cadastro; o que já foi pago não muda. Para quem não tem valor digitado, vale a conta do salário:
+  ÷ 26, com 50% a mais. Exemplo: 20 horas são 2,5 dias; com a diária de R$ 150,00, o total é R$ 375,00.
+- **Guardar:** o que foi digitado só é gravado no botão **Guardar**, tudo de uma vez. Se uma célula tiver erro, ela fica vermelha
+  e nada é gravado. Se outra pessoa mudou a mesma célula, a tela avisa em vez de gravar por cima. Ela também pergunta antes de
+  trocar de período ou fechar a janela sem guardar.
+- **Motivo** (opcional): com a célula escolhida, a linha acima da planilha mostra a pessoa, o dia e o motivo (Almoço, Sábado,
+  Feriado…), que sai no recibo. A célula com motivo tem uma marca no canto.
+- **Quem aparece:** quem tem horas neste período ou no anterior. Para incluir mais alguém, use **Acrescentar pessoa**.
+- **O período fecha todo dia 20.** "Outubro/novembro" vai de 21/10 a 20/11 e, no gráfico do Resumo, conta em novembro. Os
+  sábados, os domingos e os feriados nacionais ficam com a coluna em cinza.
+- Ao mudar o salário ou a diária no **Cadastro**, a tela pergunta **desde quando** o valor novo vale.
+- O botão **Excel** baixa o resumo e as horas de cada dia, no formato da planilha da empresa; **Recibo** (de uma pessoa) e
+  **Recibos** (de todas) abrem o PDF para assinar.
 - **Quem já recebeu aparece sozinho.** O Fin Pro procura em **Pagamentos Pix** e no **Caixa** o nome da pessoa e o valor
   exato, pago entre o dia 17 do mês em que o período fecha e o dia 16 do mês seguinte, ou com o período escrito na
   descrição. Sem o valor exato, ele soma os Pix da pessoa que estão no centro de custo da Prestação de Serviço e mostra a
@@ -1216,7 +1220,6 @@ São as horas a mais (no almoço, no sábado…), pagas por **diária**.
 - **Em Gastos** vale o Pix (ou a saída do Caixa), no centro de custo **Prestação de Serviço**, criado sozinho e separado do
   **Pessoal**, que é o dos salários. As horas e os recibos não somam em Gastos, para nada contar duas vezes. Se um desses Pix
   ficou no centro dos salários, o botão **Mudar o centro** corrige.
-- Entram só os feriados nacionais e a Sexta-feira Santa, para sugerir o motivo.
 
 ### 24.4 Férias
 
@@ -1238,7 +1241,7 @@ São as horas a mais (no almoço, no sábado…), pagas por **diária**.
 
 ### 24.6 Cadastro
 
-- Nome, CPF, código, função, admissão, saída, salário, diária combinada (só se for diferente da conta) e **centro de
+- Nome, CPF, código, função, admissão, saída, salário, valor da diária (em branco, vale a conta do salário) e **centro de
   custo** dos holerites (sem escolher, é o **Pessoal**).
 - A **função** vem do holerite e aparece embaixo do nome nas listas de holerites, férias, 13º e Prestação de Serviço. Vai
   também para as planilhas, o recibo e o aviso de férias. Para corrigir ou completar, edite a pessoa aqui.
@@ -1272,7 +1275,7 @@ São contas de **conferência**: o valor oficial é sempre o do holerite da cont
 
 | Assunto | Regra | De onde vem |
 |---|---|---|
-| Prestação de Serviço | 8 horas = 1 diária; diária = salário ÷ 26, com 50% a mais; fecha todo dia 20 | Conta da empresa |
+| Prestação de Serviço | Soma das horas ÷ 8 = dias trabalhados; dias × valor da diária (o digitado ou salário ÷ 26, com 50% a mais); fecha todo dia 20 | Conta da empresa |
 | Férias | 30 dias por ano trabalhado, com 1/3 a mais; pagar até 2 dias antes; avisar 30 dias antes; vender até 1/3 | CLT, arts. 129 a 145; Constituição, art. 7º, XVII |
 | 13º | 1/12 por mês com 15 dias ou mais; 1ª parcela até 30/11 e o resto até 20/12 | Leis 4.090/1962 e 4.749/1965; Decreto 10.854/2021, arts. 76 a 80 |
 

@@ -33,7 +33,7 @@ EMPLOYEE_COLUMNS: list[Coluna] = [
     Coluna("admissao", "Admissão", 12, DAY),
     Coluna("desligamento", "Saída", 12, DAY),
     Coluna("salario", "Salário (R$)", 15, MONEY),
-    Coluna("diaria_fixa", "Diária Combinada (R$)", 16, MONEY),  # vazio = salário ÷ 26, com 50% a mais
+    Coluna("diaria_fixa", "Valor da Diária (R$)", 16, MONEY),  # vazio = salário ÷ 26, com 50% a mais
     Coluna("centro_custo", "Centro de Custo", 24),
     Coluna("ferias_desde", "Férias em Aberto Desde", 16, DAY),  # início do período mais antigo que ainda não foi tirado
     Coluna("observacoes", "Observações", 34),

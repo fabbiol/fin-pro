@@ -3,7 +3,7 @@ import { api } from "../../api.js";
 import { montarGraficoSeries } from "../../grafico.js";
 import { icone } from "../../icons.js";
 import { brl, dataBR, esc } from "../../ui.js";
-import { API, colorOf, count, monthName, PAGE, SERIES, shortMonth, uploadButton } from "./state.js";
+import { API, colorOf, count, hoursText, monthName, PAGE, SERIES, shortMonth, uploadButton } from "./state.js";
 
 const LEVEL = { erro: "erro", aviso: "alerta", info: "info" };
 let data = null;
@@ -23,7 +23,7 @@ function paint(target) {
       <p>Mande o arquivo que a contabilidade envia. O Fin Pro lê o nome, o mês e os valores, cadastra cada pessoa e guarda o holerite de cada uma separado.</p>
       <ol class="passos"><li><strong>Envie</strong><p>PDF com todo mundo junto, um arquivo por pessoa ou foto.</p></li><li><strong>Confira</strong><p>Nada é guardado sem você ver.</p></li>
         <li><strong>Pague e marque</strong><p>O valor entra em Gastos, no centro de custo Pessoal, sem o nome de ninguém.</p></li>
-        <li><strong>Lance as horas</strong><p>As do almoço e do sábado viram diárias. O total de cada período sai sozinho.</p></li>
+        <li><strong>Lance as horas</strong><p>Como na planilha: as horas de cada dia são somadas e viram dias trabalhados. O total sai sozinho.</p></li>
         <li><strong>Acompanhe</strong><p>Férias e 13º com o prazo de cada pessoa.</p></li></ol>
       <div class="linha-botoes">${uploadButton()}<a class="btn" href="${PAGE}?aba=cadastro">Cadastrar à mão</a></div></section>`;
     return;
@@ -36,7 +36,7 @@ function paint(target) {
       ${kpi(folha ? `holerites&mes=${folha.mes}` : "holerites", "marca", "carteira", folha ? `Folha de ${shortMonth(folha.mes)}` : "Folha", folha ? brl(folha.total) : "—", folha ? changeText : "nenhum holerite guardado")}
       ${kpi("holerites&status=Pendente", due.quantidade ? "aviso" : "ok", "relogio", "Holerites a pagar", brl(due.valor), due.quantidade ? count(due.quantidade, "holerite", "holerites") : "tudo pago")}
       ${kpi(`horas&mes=${service.mes}`, "marca", "calendario", "Prestação de Serviço", brl(service.total.total),
-    `${service.total.pessoas ? `${service.total.horas} · ${count(service.total.pessoas, "pessoa", "pessoas")}` : "nenhuma hora"} até ${dataBR(service.fim)}`)}
+    `${service.total.pessoas ? `${hoursText(service.total.minutos)} h · ${count(service.total.pessoas, "pessoa", "pessoas")}` : "nenhuma hora"} até ${dataBR(service.fim)}`)}
       ${kpi("cadastro", "marca", "usuarios", "Funcionários", String(people.ativos), people.sairam ? `${count(people.sairam, "pessoa saiu", "pessoas saíram")}` : "trabalhando na empresa")}
     </section>
     <section class="card rh-atalhos">${uploadButton()}<a class="btn" href="${PAGE}?aba=horas&dia=hoje">${icone("relogio", 16)} Lançar horas de hoje</a>

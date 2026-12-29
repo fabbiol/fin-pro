@@ -2,8 +2,10 @@
 import { api } from "../../api.js";
 import { carregarCentros, opcoesCentro, tratarNovoCentro } from "../../centros.js";
 import { icone } from "../../icons.js";
-import { brl, confirmar, dataBR, esc, hojeISO, numeroBR, parseValor, toast } from "../../ui.js";
-import { API, busy, cardLink, count, empty, formModal, loadPeople, moneyField, PAGE, personOf, uploadButton, view } from "./state.js";
+import { brl, confirmar, dataBR, esc, numeroBR, parseValor, toast } from "../../ui.js";
+import {
+  API, busy, cardLink, count, currentPeriod, empty, formModal, loadPeople, moneyField, options, PAGE, periodStart, personOf, shiftMonth, uploadButton, view,
+} from "./state.js";
 
 let q = "";
 let showLeft = false; // mostrar também quem saiu
@@ -43,11 +45,11 @@ function listHtml() {
       || `<button class="btn btn-sm btn-fantasma rh-informar" data-acao="editar-funcionario" data-id="${p.id}" aria-label="Informar a função de ${esc(p.nome)}">Informar</button>`}${p.departamento ? `<div class="sutil">${esc(p.departamento)}</div>` : ""}</td>
     <td data-rotulo="Admissão">${dataBR(p.admissao)}${p.desligamento ? `<div class="sutil">saída em ${dataBR(p.desligamento)}</div>` : ""}</td>
     <td class="num" data-rotulo="Salário">${brl(p.salario)}</td>
-    <td class="num" data-rotulo="Diária">${brl(p.diaria)}${p.diaria_fixa ? `<div class="sutil">combinada</div>` : ""}</td>
+    <td class="num" data-rotulo="Diária">${brl(p.diaria)}${p.diaria && !p.diaria_fixa ? `<div class="sutil">pelo salário</div>` : ""}</td>
     <td data-rotulo="Centro de custo"><span class="tag-centro">${icone("etiqueta", 11)}${esc(p.centro_custo || "—")}</span></td>
     <td class="col-acoes"><button class="btn-icone" data-acao="editar-funcionario" data-id="${p.id}" title="Editar" aria-label="Editar ${esc(p.nome)}">${icone("editar", 16)}</button>
       <button class="btn-icone perigo" data-acao="excluir-funcionario" data-id="${p.id}" title="Excluir" aria-label="Excluir ${esc(p.nome)}">${icone("lixeira", 16)}</button></td></tr>`).join("")}</tbody></table></div>
-    <div class="rh-rodape-tabela"><span class="sutil">${count(found.length, "pessoa", "pessoas")}. A diária é a da Prestação de Serviço: o salário ÷ 26 com 50% a mais, ou a que foi combinada com a pessoa.</span></div>`;
+    <div class="rh-rodape-tabela"><span class="sutil">${count(found.length, "pessoa", "pessoas")}. A diária é a da Prestação de Serviço: a que você digitou ou, sem ela, o salário ÷ 26 com 50% a mais.</span></div>`;
 }
 
 /** O que falta no cadastro. As férias em aberto são informadas na aba Férias. */
@@ -59,6 +61,8 @@ export const missingHtml = (p) => (p.falta_texto.length ? `<div class="sutil rh-
 export async function edit(person = null) {
   const centers = await carregarCentros().catch(() => []);
   const p = person || { centro_custo: "Pessoal" };
+  const [now, before] = [currentPeriod(), shiftMonth(currentPeriod(), -1)].map(periodStart);
+  const since = [[now, `neste período, desde ${dataBR(now)}`], [before, `no período anterior também, desde ${dataBR(before)}`], ["", "só daqui em diante: as horas já lançadas não mudam"]];
   const text = (name, label, { max = 80, wide = false, required = false, extra = "" } = {}) => `<div class="campo ${wide ? "col-2" : ""}"><label for="rh-c-${name}">${label}${required ? " *" : ""}</label>
     <input id="rh-c-${name}" name="${name}" class="input" maxlength="${max}" autocomplete="off" value="${esc(p[name] || "")}" ${extra}></div>`;
   const date = (name, label, hint = "") => `<div class="campo"><label for="rh-c-${name}">${label}</label><input id="rh-c-${name}" name="${name}" type="date" class="input" value="${p[name] || ""}">
@@ -71,12 +75,12 @@ export async function edit(person = null) {
       ${text("cpf", "CPF", { max: 14, extra: `inputmode="numeric"` })}${text("cargo", "Função")}
       ${date("admissao", "Admissão")}${person ? date("desligamento", "Saída da empresa", "Só quando a pessoa sair.") : ""}
       ${moneyField("salario", "Salário do mês", numeroBR(p.salario))}
-      ${moneyField("diaria_fixa", "Diária combinada", numeroBR(p.diaria_fixa), { hint: " " })}
+      ${moneyField("diaria_fixa", "Valor da diária", numeroBR(p.diaria_fixa), { hint: " " })}
       <div class="campo"><label for="rh-c-centro">Centro de custo</label><select id="rh-c-centro" name="centro_custo" class="input" data-centro-select data-vazio="Pessoal (padrão)">
         ${opcoesCentro(centers, p.centro_custo, { vazio: "Pessoal (padrão)" })}</select><small class="sutil">Onde o holerite entra em Gastos, a partir do próximo.</small></div>
       </div>
-      <div class="rh-recalcular" data-recalcular hidden><div class="campo"><label for="rh-c-desde">A diária nova vale para as horas feitas desde</label>
-        <input id="rh-c-desde" name="recalcular_desde" type="date" class="input" max="${hojeISO()}"><small class="sutil">Em branco, as horas já lançadas ficam com a diária antiga.</small></div></div>
+      <div class="rh-recalcular" data-recalcular hidden><div class="campo"><label for="rh-c-desde">A diária nova vale</label>
+        <select id="rh-c-desde" name="recalcular_desde" class="input">${options(since, now)}</select></div></div>
       <details class="rh-mais" ${p.departamento || p.codigo || p.observacoes ? "open" : ""}><summary>Outros dados</summary><div class="grade-campos">
         ${text("departamento", "Departamento", { max: 60 })}${text("codigo", "Código na folha", { max: 20 })}
         ${text("empregador", "Empresa que registra", { max: 120 })}${text("empregador_cnpj", "CNPJ da empresa", { max: 20 })}
@@ -86,7 +90,7 @@ export async function edit(person = null) {
       const hint = field.diaria_fixa.closest(".campo").querySelector("small");
       const arrange = () => {
         const { salario } = amounts(form);
-        hint.textContent = `Só se for diferente da conta: ${salario > 0 ? `${brl(dailyRate(salario))} (salário ÷ 26 + 50%)` : "salário ÷ 26 + 50%"}.`;
+        hint.textContent = `Em branco, vale a conta: ${salario > 0 ? `${brl(dailyRate(salario))} (salário ÷ 26 + 50%)` : "salário ÷ 26 + 50%"}.`;
         form.querySelector("[data-recalcular]").hidden = !person || !dailyChanged(form, person);
       };
       form.addEventListener("input", arrange);
