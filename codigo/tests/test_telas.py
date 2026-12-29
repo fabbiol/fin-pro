@@ -328,7 +328,7 @@ def test_centro_de_custo_criado_em_outro_aparelho_aparece_sem_atualizar_a_pagina
 def test_funcionarios_le_a_folha_guarda_e_marca_o_pagamento(pagina, tmp_path_factory):
     """Um PDF com três pessoas: cada uma vira um holerite, entra no cadastro e só o total, sem nomes, vai para Gastos."""
     from app.employees.base import month_name
-    from payslip_samples import JOAO, MARIA, PEDRO, everyone
+    from payslip_samples import JOAO, MARIA, PEDRO, THIRTEENTH_FINAL, THIRTEENTH_FIRST, everyone
 
     hoje = date.today()
     arquivo = tmp_path_factory.mktemp("holerites") / "folha.pdf"
@@ -350,6 +350,21 @@ def test_funcionarios_le_a_folha_guarda_e_marca_o_pagamento(pagina, tmp_path_fac
     _ir(pagina, "funcionarios?aba=cadastro")
     cadastro = _texto(pagina, "#rh-cadastro")
     assert all(pessoa["name"] in cadastro and pessoa["cpf"] in cadastro for pessoa in (MARIA, JOAO, PEDRO))
+
+    # os recibos do 13º não trazem o CPF: a pessoa vem pelo nome, e a tela mostra a conta como no papel
+    recibos = {"adiantamento.pdf": (THIRTEENTH_FIRST, "Novembro"), "final.pdf": (THIRTEENTH_FINAL, "Dezembro")}
+    for nome, (modelo, mes) in recibos.items():
+        (arquivo.parent / nome).write_bytes(everyone([MARIA], **{**modelo, "month": f"{mes}/{hoje.year}"}))
+    _ir(pagina, "funcionarios?aba=holerites")
+    pagina.set_input_files("[data-mudar=enviar-holerites]", [str(arquivo.parent / nome) for nome in recibos])
+    pagina.wait_for_function("document.querySelectorAll('[data-rascunho]').length === 2", timeout=60_000)
+    assert pagina.locator("[data-rascunho] [data-campo=person] option:checked").all_inner_texts() == [f"{MARIA['name']} · {MARIA['role']}"] * 2
+    pagina.click("#rh-guardar")
+    pagina.wait_for_selector(".toast >> text=2 holerites guardados", timeout=20_000)
+    _ir(pagina, "funcionarios?aba=decimo")
+    conta = _texto(pagina, f"#view tbody tr:has-text('{MARIA['name']}')")
+    assert all(valor in conta for valor in ("R$ 6.000,00\nno holerite", "R$ 3.000,00", "R$ 641,50", "R$ 385,10", "R$ 1.973,40"))
+    assert pagina.locator(f"#view tbody tr:has-text('{JOAO['name']}') .rh-estimado").count() == 5  # ainda sem o holerite do 13º
 
     _ir(pagina, "gastos?aba=analise")
     gastos = _texto(pagina, "#view")

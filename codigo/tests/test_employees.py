@@ -605,29 +605,82 @@ def test_ferias_periodos_prazos_e_marcacao(client):
     assert client.delete(f"{URL}/ferias/{id_}").status_code == 204
 
 
-def test_decimo_terceiro_do_ano(client):
-    maria, joao = _employee(client, salario=2400), _employee(client, nome=JOAO["name"], cpf=JOAO["cpf"], admissao="2026-07-01", salario=1200)
-    _sheet(client, "2026-12", (maria["id"], "2026-12-10", 60))  # a estimativa do 13º usa só o salário
-    found = _read(client, pdf([two_copies(MARIA, title="Recibo de 13º Salário - 1ª Parcela", month="Novembro/2026",
-                                          items=[("0200", "13 SALARIO 1 PARCELA", "12/12", 1200.0, None)])]))[0]
-    assert (found["tipo"], found["parcela"]) == ("13º salário", "1ª parcela")
-    _save(client, [_line(found, pago=True, data="2026-11-30")])
+def _thirteenth(client) -> tuple[dict, dict]:
     year = client.get(f"{URL}/decimo", params={"ano": 2026}).json()
-    assert year["prazos"] == {"1ª parcela": "2026-11-30", "2ª parcela": "2026-12-18"}
-    by_name = {p["funcionario"]: p for p in year["pessoas"]}
-    first, second = by_name[MARIA["name"]]["parcelas"]
-    assert by_name[MARIA["name"]]["total"] == 2400
-    assert (first["situacao"], first["valor"], second["situacao"]) == ("Paga", 1200, "Sem holerite")  # o prazo da 2ª passou em 18/12
-    assert (by_name[JOAO["name"]]["avos"], by_name[JOAO["name"]]["total"]) == (6, 600)
-    assert year["total"]["pago"] == 1200 and joao["id"] == by_name[JOAO["name"]]["funcionario_id"]
-    other = client.get(f"{URL}/holerites", params={"tipo": "Pagamento"}).json()  # a tela mostra a quantidade de cada tipo, com qualquer um escolhido
-    assert (other["holerites"], other["por_tipo"]) == ([], [{"tipo": "13º salário", "quantidade": 1, "valor": 1200}])
+    return year, {p["funcionario"]: p for p in year["pessoas"]}
 
-    late = _read(client, pdf([two_copies(MARIA, title="Recibo de 13º Salário - 2ª Parcela", month="Dezembro/2026",
-                                         items=[("0201", "13 SALARIO 2 PARCELA", "12/12", 1200.0, None)])]))[0]
-    _save(client, [_line(late, data="2026-12-18")])
-    parts = client.get(f"{URL}/decimo", params={"ano": 2026}).json()["pessoas"]
-    assert [p["parcelas"][1]["situacao"] for p in parts if p["funcionario"] == MARIA["name"]] == ["Atrasada"]
+
+def _bonus(person: dict) -> list:
+    """A linha da pessoa na tela: 13º inteiro, 1ª parcela, INSS, imposto de renda e líquido da 2ª."""
+    first, second = (p["valor"] if p["valor"] is not None else p["estimativa"] for p in person["parcelas"])
+    return [person["total"], first, person["inss"], person["irrf"], second]
+
+
+def test_decimo_terceiro_estimado_ja_com_os_descontos(client):
+    maria = _employee(client, salario=6000)
+    _employee(client, nome=JOAO["name"], cpf=JOAO["cpf"], admissao="2026-07-01", salario=1200)
+    _employee(client, nome=PEDRO["name"], cpf=PEDRO["cpf"], admissao="2026-01-05", salario=None)
+    _sheet(client, "2026-12", (maria["id"], "2026-12-10", 60))  # a estimativa do 13º usa só o salário
+    year, people = _thirteenth(client)
+    assert (year["prazos"], year["tabelas"]) == ({"1ª parcela": "2026-11-30", "2ª parcela": "2026-12-18"}, 2026)
+    assert _bonus(people[MARIA["name"]]) == [6000, 3000, 641.5, 385.1, 1973.4]
+    assert (people[JOAO["name"]]["avos"], _bonus(people[JOAO["name"]])) == (6, [600, 300, 45, 0, 255])
+    assert _bonus(people[PEDRO["name"]]) == [None] * 5
+    assert all(p["estimado"] and {x["situacao"] for x in p["parcelas"]} == {"Sem holerite"} for p in year["pessoas"])  # os dois prazos passaram
+    assert year["total"] == {"total": 6600, "primeira": 3300, "inss": 686.5, "irrf": 385.1, "outros": 0, "segunda": 2228.4,
+                             "sem_salario": 1, "estimados": 2, "pago": 0, "a_pagar": 0}
+
+
+def test_decimo_terceiro_com_os_numeros_do_holerite(client):
+    maria = _employee(client, salario=5000)  # o cadastro ficou com o salário antigo: vale o que está no holerite
+    first = _read(client, pdf([two_copies(MARIA, **THIRTEENTH_FIRST)]))[0]
+    assert (first["funcionario_id"], first["tipo"], first["parcela"], first["valor"]) == (maria["id"], "13º salário", "1ª parcela", 3000)
+    _save(client, [_line(first, pago=True, data="2026-11-30")])
+    person = _thirteenth(client)[1][MARIA["name"]]
+    assert person["estimado"] and [p["situacao"] for p in person["parcelas"]] == ["Paga", "Sem holerite"]
+    assert _bonus(person) == [5000, 3000, 501.5, 0, 1498.5]  # a 1ª já é a do holerite; o resto, estimado
+    by_type = client.get(f"{URL}/holerites", params={"tipo": "Pagamento"}).json()  # a tela mostra a quantidade de cada tipo
+    assert (by_type["holerites"], by_type["por_tipo"]) == ([], [{"tipo": "13º salário", "quantidade": 1, "valor": 3000}])
+
+    final = _read(client, pdf([two_copies(MARIA, **THIRTEENTH_FINAL)]))[0]
+    _save(client, [_line(final, data="2026-12-18")])
+    year, people = _thirteenth(client)
+    person = people[MARIA["name"]]
+    assert not person["estimado"] and _bonus(person) == [6000, 3000, 641.5, 385.1, 1973.4]
+    assert [p["situacao"] for p in person["parcelas"]] == ["Paga", "Atrasada"]
+    assert (year["total"]["pago"], year["total"]["a_pagar"], year["total"]["estimados"]) == (3000, 1973.4, 0)
+
+
+def _bonus_slip(installment: str, value: float, income=None, discounts=None, inss=None, items="", status="Pendente") -> dict:
+    return {"id": 1, "funcionario_id": 1, "tipo": "13º salário", "parcela": installment, "competencia": "2026-12", "valor": value,
+            "proventos": income, "descontos": discounts, "inss": inss, "irrf": None, "salario_base": 2400, "itens": items, "status": status}
+
+
+BACK = "13o. SALARIO (1a. PARCELA) | 1º |  | 1200.00"  # a 1ª parcela, descontada no holerite da 2ª
+FIRST = _bonus_slip("1ª parcela", 1200, 1200, 0, status="Pago")
+
+
+@pytest.mark.parametrize("slips, employee, twelfths, expected, others, status", [
+    ([_bonus_slip("2ª parcela", 1007, 2400, 1393, 193, BACK)], {}, 12, [2400, 1200, 193, 0, 1007], 0, ["No holerite da 2ª", "Atrasada"]),
+    ([FIRST, _bonus_slip("2ª parcela", 1007, 1200, 193, 193)], {}, 12, [2400, 1200, 193, 0, 1007], 0, ["Paga", "Atrasada"]),
+    ([FIRST, _bonus_slip("2ª parcela", 1007, 2400, 1393, 193)], {}, 12, [2400, 1200, 193, 0, 1007], 0, ["Paga", "Atrasada"]),
+    ([FIRST, _bonus_slip("2ª parcela", 707, 2400, 1693, 193, BACK)], {}, 12, [2400, 1200, 193, 0, 707], 300, ["Paga", "Atrasada"]),
+    ([_bonus_slip("Parcela única", 2207, 2400, 193, 193)], {}, 12, [2400, None, 193, 0, 2207], 0, ["Parcela única", "Atrasada"]),
+    ([FIRST, _bonus_slip("2ª parcela", 1000)], {}, 12, [2400, 1200, 191.68, 0, 1000], 0, ["Paga", "Atrasada"]),
+    ([_bonus_slip("1ª parcela", 0.01, 0.01, 0), _bonus_slip("2ª parcela", 0, 0.01, 0.01, items=BACK.replace("1200.00", "0.01"))], {}, 0,
+     [0.01, 0.01, 0, 0, 0], 0, ["Atrasada", "Nada a pagar"]),
+    ([_bonus_slip("1ª parcela", 0.01, 0.01, 0)], {}, 0, [0, 0.01, 0, 0, 0], 0, ["Atrasada", "Sem holerite"]),
+    ([_bonus_slip("1ª parcela", 500, 500, 0)], {"admissao": date(2026, 7, 1)}, 6, [1200, 500, 90, 0, 610], 0, ["Atrasada", "Sem holerite"]),
+    ([], {"desligamento": date(2026, 6, 30)}, 6, [1200, 0, 90, 0, 1110], 0, ["Na rescisão", "Na rescisão"]),
+], ids=["só o da 2ª", "2ª só com a metade", "2ª sem os itens", "com pensão", "parcela única", "só o líquido", "afastado", "afastado, só a 1ª",
+        "entrou em julho", "saiu em junho"])
+def test_cada_jeito_de_vir_o_holerite_do_decimo_terceiro(monkeypatch, slips, employee, twelfths, expected, others, status):
+    person = {"id": 1, "nome": "Maria", "admissao": date(2024, 3, 10), "desligamento": None, "salario": 2400, **employee}
+    monkeypatch.setattr(overview, "rows", lambda sheet: slips)
+    monkeypatch.setattr(registry, "employees", lambda: [person])
+    found = overview.thirteenth(2026)["pessoas"][0]
+    assert (_bonus(found), found["outros"], found["avos"]) == (expected, others, twelfths)
+    assert [p["situacao"] for p in found["parcelas"]] == status
 
 
 # --------------------------------------------------------------------------- cadastro, resumo e planilhas

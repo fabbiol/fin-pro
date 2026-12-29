@@ -1238,8 +1238,15 @@ São as horas a mais (no almoço, no sábado…), pagas por **diária**. A tela 
 
 ### 24.5 13º salário
 
-- Para cada ano: os meses de cada um, a estimativa da **1ª parcela** (até 30/11) e da **2ª** (até 20/12, ou o dia útil
-  anterior) e a situação de cada uma, pelos holerites guardados.
+- Para cada ano, a conta de cada um **como no holerite**: o 13º inteiro, a **1ª parcela** (a metade, sem descontos, até 30/11), o
+  **INSS**, o **imposto de renda** e o **líquido da 2ª parcela** (até 20/12, ou o dia útil anterior). Embaixo, o total de cada
+  coluna. Cada parcela mostra a situação: paga, a pagar, atrasada…
+- **Com o holerite** da 2ª parcela (ou da parcela única) guardado, valem os números dele. **Sem ele**, os valores são
+  estimados pelo salário do cadastro e aparecem mais claros. A estimativa não conta dependentes nem pensão, que diminuem o
+  imposto e o líquido.
+- Os descontos são calculados sobre o 13º inteiro e saem todos na 2ª parcela. As tabelas de INSS e de imposto de renda mudam
+  todo ano: enquanto a do ano novo não estiver no sistema, vale a mais nova, e a tela diz de que ano ela é.
+- **Meses no ano**: para quem ficou afastado, vale o que o holerite mostra, quando é menos do que o cadastro diz.
 - **Sem holerite** quer dizer que o prazo passou e não há recibo guardado aqui; não quer dizer que não foi paga.
 
 ### 24.6 Cadastro
@@ -1281,8 +1288,12 @@ São contas de **conferência**: o valor oficial é sempre o do holerite da cont
 | Prestação de Serviço | Soma das horas ÷ 8 = dias trabalhados; dias × valor da diária (o digitado ou salário ÷ 26, com 50% a mais); fecha todo dia 20 | Conta da empresa |
 | Férias | 30 dias por ano trabalhado, com 1/3 a mais; pagar até 2 dias antes; avisar 30 dias antes; vender até 1/3 | CLT, arts. 129 a 145; Constituição, art. 7º, XVII |
 | 13º | 1/12 por mês com 15 dias ou mais; 1ª parcela até 30/11 e o resto até 20/12 | Leis 4.090/1962 e 4.749/1965; Decreto 10.854/2021, arts. 76 a 80 |
+| INSS do 13º | Cada faixa do valor paga a sua alíquota (7,5%, 9%, 12% e 14%), até o teto; os centavos são cortados em cada faixa | Portaria Interministerial MPS/MF 13/2026; Manual do eSocial |
+| Imposto de renda do 13º | Separado do salário, sobre o 13º inteiro menos o INSS (ou o desconto simplificado, se for maior); não paga até R$ 5.000,00 e tem redução até R$ 7.350,00 | IN RFB 1.500/2014, art. 13; Leis 15.191/2025 e 15.270/2025 |
 
 ### 24.10 Para quem mexe no código
+
+Todo começo de ano, acrescente em `TAX_TABLES` (`app/employees/labor_rules.py`) as tabelas novas de INSS e de imposto de renda.
 
 Pacote `app/employees` (regras em `labor_rules.py`, leitura em `payslip_reader.py`), rotas em `app/rotas/employees.py`
 (`/api/funcionarios`, todas com login e a permissão `funcionarios`) e tela em `web/js/views/employees`. Dados em

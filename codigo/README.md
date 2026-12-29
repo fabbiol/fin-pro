@@ -204,7 +204,8 @@ combustível). A compra da semana serve para S10 e comum; o painel mostra quanto
 Menu **Funcionários**. Envie o PDF da contabilidade (com todo mundo junto, um por pessoa ou foto): o sistema separa o
 holerite de cada um, mostra para conferir e guarda. Na **Prestação de Serviço**, as horas são digitadas como na planilha da
 empresa (uma linha por pessoa, uma coluna por dia), viram dias trabalhados (soma ÷ 8) e, com o valor da diária de cada um,
-mostram o total e quem já recebeu por Pix. As **férias** e o **13º** aparecem com os prazos da lei.
+mostram o total e quem já recebeu por Pix. As **férias** aparecem com os prazos da lei e o **13º**, com a conta do holerite:
+as duas parcelas, o INSS, o imposto de renda e o líquido.
 
 - O total dos holerites entra em **Gastos** e no **Fechamento do mês**, somado e sem o nome de ninguém. A Prestação de
   Serviço tem um centro de custo só dela, separado dos salários.

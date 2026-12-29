@@ -1896,6 +1896,7 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-tipo + .sutil { padding-left: 17px; }
 .rh-falta { color: var(--aviso); }
 .rh-falta a { color: inherit; text-decoration: underline; }
+.rh-estimado { color: var(--texto-3); font-weight: 400; }
 .rh-curto { flex: none; width: auto; }
 .rh-cabecalho { padding: 14px 14px 12px; border-bottom: 1px solid var(--borda); }
 .rh-cabecalho > .chip { margin-right: auto; }

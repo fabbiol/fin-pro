@@ -74,3 +74,25 @@ def test_avos_e_prazos_do_decimo_terceiro():
     assert rules.thirteenth_deadline(2026, 1) == date(2026, 11, 30)
     assert rules.thirteenth_deadline(2026, 2) == date(2026, 12, 18)
     assert rules.thirteenth_deadline(2025, 1) == date(2025, 11, 28)
+
+
+# 7,5% até 1.621,00 (121,57) + 9% até 2.902,84 (115,36) + 12% até 4.354,27 (174,17) + 14% até 8.475,55 (576,97), sempre cortando os centavos
+@pytest.mark.parametrize("gross, expected", [
+    (0, 0), (0.01, 0), (1621, 121.57), (2400, 191.68), (2902.84, 236.93), (4354.27, 411.10), (6000, 641.50), (8475.55, 988.07), (12000, 988.07)])
+def test_inss_por_faixas_ate_o_teto(gross, expected):
+    assert rules.social_security(gross, 2026) == expected
+
+
+@pytest.mark.parametrize("gross, expected", [
+    (2400, 0), (5000, 0), (5000.01, 0),  # até 5.000 não paga, e logo acima a redução cobre quase tudo
+    (6000, 385.10),  # (6.000 - 641,50) x 27,5% - 908,73 - (978,62 - 0,133145 x 6.000) = 385,1075
+    (7350, 884.12), (7350.01, 884.13),  # a redução acaba aqui
+    (12000, 2119.55)])
+def test_imposto_de_renda_do_decimo_terceiro(gross, expected):
+    assert rules.income_tax(gross, rules.social_security(gross, 2026), 2026) == expected
+
+
+def test_a_primeira_parcela_corta_o_meio_centavo_e_o_ano_sem_tabela_usa_a_mais_nova():
+    assert [rules.cut(value) for value in (1690.13 / 2, 0.29, 1000)] == [845.06, 0.29, 1000]
+    newest = max(rules.TAX_TABLES)
+    assert (rules.tax_year(newest + 3), rules.tax_year(1990)) == (newest, min(rules.TAX_TABLES))

@@ -59,7 +59,8 @@ def key(payslip: dict) -> tuple:
 def public(payslip: dict) -> dict:
     due = as_day(payslip.get("vencimento"))
     return {**payslip, "itens": items_from_text(payslip.get("itens")), "mes_nome": month_name(payslip.get("competencia") or ""),
-            "atrasado": payslip.get("status") == PENDING and due is not None and due < date.today(),
+            # líquido zero (quem está afastado, por exemplo) não tem o que pagar: não atrasa
+            "atrasado": payslip.get("status") == PENDING and bool(payslip.get("valor")) and due is not None and due < date.today(),
             "tem_arquivo": bool(payslip.get("arquivo")), "tem_comprovante": bool(payslip.get("comprovante"))}
 
 
