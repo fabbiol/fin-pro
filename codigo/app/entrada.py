@@ -48,6 +48,7 @@ DIAS_PRIMEIRA_LEITURA = 7
 MAX_EMAILS_POR_VEZ = 40
 MAX_ITENS = 300
 DIAS_MANTER_CONCLUIDOS = 30
+VERSAO_LEITURA = 2  # aumente quando o leitor melhorar: o que ainda espera conferência é lido de novo (``reler_antigos``)
 TAMANHO_MINIMO_IMAGEM = 15_000  # logotipos e assinaturas de e-mail costumam ser menores
 TAMANHO_MAXIMO = 20 * 1024 * 1024
 EXTENSOES = (".pdf", ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".bmp", ".tif", ".tiff")
@@ -132,6 +133,7 @@ def resumo_da_leitura(resultado: dict | None) -> dict:
         campos = boletos[0].get("campos") or {}
         primeiro = {chave: (campos.get(chave) or {}).get("valor") for chave in ("beneficiario", "valor", "vencimento")}
         primeiro["duplicado"] = bool(boletos[0].get("duplicado"))
+        primeiro["sem_codigo"] = next((a["mensagem"] for a in boletos[0].get("alertas") or [] if a["codigo"] == "sem_codigo"), None)
     elif pix:
         primeiro = {"beneficiario": pix[0].get("recebedor"), "valor": pix[0].get("valor"), "vencimento": None,
                     "duplicado": bool(pix[0].get("duplicado"))}
@@ -288,30 +290,59 @@ class CaixaEntrada:
         item = {"id": uuid.uuid4().hex[:12], "origem": origem, "remetente": (remetente or "")[:120], "assunto": (assunto or "")[:200],
                 "recebido_em": _agora(), "nome_arquivo": Path(nome or "arquivo").name[:120], "hash": impressao,
                 "estado": "pendente", "erro": None, "resultado": None, "arquivo_id": None, "concluido_em": None}
-        try:
-            resultado = jsonable_encoder(self.processar(dados, item["nome_arquivo"]))
-            item.update(resultado=resultado, arquivo_id=(resultado.get("arquivo") or {}).get("id"))
-            if resultado.get("comprovante"):
-                item["tipo"] = "comprovante"
-                self._registrar_comprovante(item, usuario or remetente)
-            elif not resultado.get("boletos") and not resultado.get("pix"):
-                item.update(estado="erro", erro="Nenhum boleto ou Pix encontrado no arquivo.")
-            elif self._ja_lancado(resultado):
-                item.update(estado="ja_lancado", concluido_em=_agora())
-        except Exception as exc:
-            log.warning("Não foi possível ler %s recebido por %s: %s", nome, origem, exc)
-            try:
-                item["arquivo_id"] = self.salvar_arquivo(dados, item["nome_arquivo"])["id"]
-            except Exception:
-                log.exception("Falha ao guardar arquivo recebido")
-            item.update(estado="erro", erro=str(exc)[:300] or "Não foi possível ler o arquivo.")
-        item["resumo"] = resumo_da_leitura(item["resultado"])
+        self._interpretar(item, dados, usuario or remetente)
         with self._lock:
             self._estado["itens"].append(item)
             self._limpar_antigos()
             self._gravar()
         log.info("Recebido por %s: %s (%s)", origem, item["nome_arquivo"], item["estado"])
         return item
+
+    def _interpretar(self, item: dict, dados: bytes, usuario: str | None) -> None:
+        """Lê o arquivo e anota no item o que encontrou. Sem ``usuario``, um comprovante fica para conferir, sem dar baixa."""
+        item.update(estado="pendente", erro=None, leitura=VERSAO_LEITURA)
+        try:
+            resultado = jsonable_encoder(self.processar(dados, item["nome_arquivo"]))
+            item.update(resultado=resultado, arquivo_id=(resultado.get("arquivo") or {}).get("id"))
+            if resultado.get("comprovante"):
+                item["tipo"] = "comprovante"
+                if usuario is not None:
+                    self._registrar_comprovante(item, usuario)
+            elif not resultado.get("boletos") and not resultado.get("pix"):
+                item.update(estado="erro", erro="Nenhum boleto ou Pix encontrado no arquivo.")
+            elif self._ja_lancado(resultado):
+                item.update(estado="ja_lancado", concluido_em=_agora())
+        except Exception as exc:
+            log.warning("Não foi possível ler %s recebido por %s: %s", item["nome_arquivo"], item["origem"], exc)
+            try:
+                item["arquivo_id"] = self.salvar_arquivo(dados, item["nome_arquivo"])["id"]
+            except Exception:
+                log.exception("Falha ao guardar arquivo recebido")
+            item.update(estado="erro", erro=str(exc)[:300] or "Não foi possível ler o arquivo.")
+        item["resumo"] = resumo_da_leitura(item["resultado"])
+
+    def reler_antigos(self, caminho_original: Callable[[str], Path | None]) -> int:
+        """Lê de novo o que chegou antes de o leitor melhorar e ainda espera conferência. Devolve quantos mudaram."""
+        with self._lock:
+            antigos = [copy.deepcopy(i) for i in self._estado["itens"] if i["estado"] in ("pendente", "erro")
+                       and i.get("tipo") != "comprovante" and i.get("leitura", 1) < VERSAO_LEITURA]
+        relidos = 0
+        for antigo in antigos:
+            caminho = caminho_original(antigo["arquivo_id"])
+            if self._parar.is_set():
+                break
+            novo = copy.deepcopy(antigo)
+            if caminho is not None:
+                self._interpretar(novo, caminho.read_bytes(), None)
+            if caminho is None or novo["estado"] == "erro":
+                novo = {**antigo, "leitura": VERSAO_LEITURA}  # não ficou melhor: vale a leitura que já estava lá
+            with self._lock:
+                item = next((i for i in self._estado["itens"] if i["id"] == antigo["id"]), None)
+                if item and item["estado"] in ("pendente", "erro"):  # ninguém conferiu enquanto isso
+                    relidos += novo["resultado"] != antigo["resultado"]
+                    item.update(novo)
+                    self._gravar()
+        return relidos
 
     @staticmethod
     def _ja_lancado(resultado: dict | None) -> bool:
@@ -566,6 +597,7 @@ class CaixaEntrada:
         if r.get("vencimento"):
             partes.append("vence " + datetime.fromisoformat(str(r["vencimento"])[:10]).strftime("%d/%m/%Y"))
         aviso = " Atenção: parece que este boleto já foi lançado." if r.get("duplicado") else ""
+        aviso += f" {r['sem_codigo']}" if r.get("sem_codigo") else ""
         tipo = "Pix" if r.get("pix") and not r.get("boletos") else "Boleto"
         return f"{tipo} recebido: {' · '.join(partes)}.{aviso} Está na caixa de entrada do Fin Pro aguardando conferência."
 

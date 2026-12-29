@@ -265,7 +265,9 @@ A primeira tela do sistema. Soma **boletos e Pix juntos** em tudo.
 
 - Quadro **Recebidos por e-mail e Telegram** na tela Ler boletos, com contador azul no menu.
 - Nada é lançado sem conferência: **Revisar** abre o boleto lido; dá para lançar ou **Descartar**.
+- Se o código de barras não foi lido, a resposta do bot já diz isso: dá para mandar outra foto na hora.
 - Arquivos repetidos são ignorados e boletos já lançados saem sozinhos da caixa.
+- Quando uma atualização melhora o leitor, o que ainda espera conferência é **lido de novo sozinho**, em segundo plano.
 - Comprovantes que chegam por esses canais dão **baixa automática**.
 
 ---
