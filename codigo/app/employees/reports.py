@@ -87,10 +87,10 @@ def payslips_xlsx(found: list[dict], description: str) -> bytes:
     columns = [("Mês", 20, ""), ("Funcionário", 38, ""), ("Função", 26, ""), ("Tipo", 16, ""), ("Parcela", 14, ""), ("Vencimentos", 15, MONEY),
                ("Descontos", 15, MONEY), ("Líquido", 15, MONEY), ("INSS", 13, MONEY), ("IRRF", 13, MONEY), ("FGTS do mês", 13, MONEY),
                ("Situação", 12, ""), ("Data prevista", 13, DATE_FORMAT), ("Pago em", 13, DATE_FORMAT), ("Centro de custo", 22, ""),
-               ("Comprovante", 13, ""), ("Observações", 36, "")]
+               ("Comprovante", 13, ""), ("Assinado", 11, ""), ("Observações", 36, "")]
     lines = [[p["mes_nome"], p["funcionario"], _role(people, p), p["tipo"], p["parcela"] or "", *(p[name] for name in names), p["status"],
-              as_day(p["vencimento"]), as_day(p["data_pagamento"]), p["centro_custo"], "Sim" if p["tem_comprovante"] else "Não",
-              p["observacoes"] or ""] for p in found]
+              as_day(p["vencimento"]), as_day(p["data_pagamento"]), p["centro_custo"],
+              *("Sim" if p[name] else "Não" for name in ("tem_comprovante", "tem_assinado")), p["observacoes"] or ""] for p in found]
     workbook = Workbook()
     workbook.active.title = "Holerites"
     _sheet(workbook.active, "Holerites", f"{description} · gerado em {datetime.now():%d/%m/%Y %H:%M} pelo Fin Pro", columns, lines,

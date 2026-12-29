@@ -121,6 +121,7 @@ class PayslipDraft(PayslipFields):
     atualizar_salario: bool = False
     ferias: VacationInput | None = None
     substitui: int | None = None
+    assinado: bool = False  # o arquivo é o holerite já assinado pela pessoa
 
 
 class PayslipBatch(BaseModel):
@@ -395,14 +396,9 @@ def payslip_pix(id_: int):
     return payments.pix_of(id_)
 
 
-@router.get("/holerites/{id_:int}/arquivo")
-def open_payslip(id_: int):
-    return _open(*payslips.file_of(id_, "arquivo"))
-
-
-@router.get("/holerites/{id_:int}/comprovante")
-def open_receipt(id_: int):
-    return _open(*payslips.file_of(id_, "comprovante"))
+@router.get("/holerites/{id_:int}/{campo}")
+def open_payslip_file(id_: int, campo: Literal["arquivo", "comprovante", "assinado"]):
+    return _open(*payslips.file_of(id_, campo))
 
 
 @router.post("/holerites/{id_:int}/comprovante")
@@ -414,10 +410,19 @@ def attach_receipt(id_: int, request: Request, arquivo: UploadFile = File(...)):
     return payslip
 
 
-@router.delete("/holerites/{id_:int}/comprovante")
-def detach_receipt(id_: int, request: Request):
-    payslip = payslips.detach(id_, autor(request))
-    log.info("Comprovante tirado do holerite %s (%s)", id_, autor(request))
+@router.post("/holerites/{id_:int}/assinado")
+def attach_signed(id_: int, request: Request, arquivo: UploadFile = File(...)):
+    data = ler_upload(arquivo)
+    validate_file(data)
+    payslip = payslips.sign(id_, data, arquivo.filename or "", autor(request))
+    log.info("Holerite %s assinado guardado (%s)", id_, autor(request))
+    return payslip
+
+
+@router.delete("/holerites/{id_:int}/{campo}")
+def detach_payslip_file(id_: int, campo: Literal["comprovante", "assinado"], request: Request):
+    payslip = payslips.detach(id_, campo, autor(request))
+    log.info("Tirado do holerite %s: %s (%s)", id_, campo, autor(request))
     return payslip
 
 

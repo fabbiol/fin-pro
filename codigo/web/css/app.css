@@ -1920,16 +1920,21 @@ button.diesel-precos:hover { border-color: var(--marca); }
   .rh .tabela tbody tr:hover .col-acoes { background: var(--superficie-2); }
   .rh .tabela tr.selecionado .col-acoes { background: color-mix(in srgb, var(--marca-suave) 60%, var(--superficie)); }
 }
+@media (min-width: 1241px) { /* dois arquivos por linha, para a linha da tabela não ficar alta demais */
+  .rh .tabela:has(.rh-arquivos) td[data-rotulo="Funcionário"] { min-width: 140px; }
+  .rh-arquivos { min-width: 218px; }
+}
 @media (min-width: 721px) and (max-width: 1240px) {
   .rh .tabela :is(th, td) { padding-inline: 8px; }
-  .rh-arquivos { flex-wrap: wrap; max-width: 152px; }
+  .rh-arquivos { max-width: 152px; }
 }
 .rh-curto { flex: none; width: auto; max-width: 100%; } /* no celular, uma opção comprida não passa da borda do cartão */
 .rh-cabecalho { padding: 14px 14px 12px; border-bottom: 1px solid var(--borda); }
 .rh-cabecalho > .chip { margin-right: auto; }
 .rh-cabecalho .linha-botoes { align-items: center; }
 .rh-rodape-tabela { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; }
-.rh-arquivos { display: flex; align-items: center; gap: 2px; }
+.rh-arquivos { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.rh-arquivos > span { display: inline-flex; align-items: center; }
 .rh-arquivos .btn { padding: 0 8px; }
 .rh-mini { width: 24px; height: 24px; }
 .rh-informar { margin-left: -11px; }
@@ -1945,6 +1950,9 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-notas { display: flex; flex-direction: column; gap: 8px; }
 .rh-notas:empty { display: none; }
 .rh-notas .chips-situacao { margin-top: 7px; }
+.rh-notas .chip-filtro { height: auto; min-height: 32px; padding-block: 4px; }
+.rh-notas .alerta.ok > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.rh-notas .alerta.ok .chips-situacao { margin: 0; }
 .rh-marcar { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--texto-2); cursor: pointer; }
 .rh-marcar input, .rh-guardar input, .rh-pagamento input[type="radio"] { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--marca); cursor: pointer; }
 .rh-form { display: flex; flex-direction: column; gap: 14px; }

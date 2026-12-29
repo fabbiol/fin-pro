@@ -19,6 +19,7 @@ LOAN = "Vale"  # o dinheiro adiantado sem holerite, lançado à mão (veja advan
 PAYSLIP_TYPES = (PAYMENT, VACATION, THIRTEENTH, OVERTIME, ADVANCE, TERMINATION)
 INSTALLMENTS = ("1ª parcela", "2ª parcela", "Parcela única")  # só no 13º
 PENDING, PAID = "Pendente", "Pago"
+UNSIGNED = "Falta assinar"  # não é uma situação guardada: é o filtro dos pagos sem o holerite assinado
 # O vínculo com a empresa e o que ele dá: holerite todo mês, férias e 13º. No estagiário, as férias são o recesso (Lei 11.788/2008)
 REGISTERED, INTERN = "Registrado", "Estagiário"
 BONDS = {REGISTERED: (PAYMENT, VACATION, THIRTEENTH), "Diarista": (), INTERN: (PAYMENT, VACATION), "Prestador": (), "Sócio": (PAYMENT,)}
@@ -72,8 +73,10 @@ PAYSLIP_COLUMNS: list[Coluna] = [
     Coluna("observacoes", "Observações", 30),
     Coluna("arquivo", "Holerite", 28),
     Coluna("arquivo_nome", "Nome do Holerite", 30),
-    Coluna("comprovante", "Comprovante / Assinado", 28),
+    Coluna("comprovante", "Comprovante", 28),
     Coluna("comprovante_nome", "Nome do Comprovante", 30),
+    Coluna("assinado", "Holerite Assinado", 28),
+    Coluna("assinado_nome", "Nome do Assinado", 30),
     Coluna("itens", "Itens do Holerite", 60),  # uma linha por item: descrição | referência | vencimento | desconto
     Coluna("data_lancamento", "Guardado em", 19, MOMENT),
     Coluna("lancado_por", "Guardado por", 20),
@@ -145,7 +148,8 @@ EMPLOYEE_SHEETS: dict[str, DefinicaoAba] = {
                    "centro_custo", "observacoes", "lancado_por"}), "4A3F8F", " (Funcionário)", campo_data=""),
     "holerites": DefinicaoAba(
         "holerites", "Holerites", tuple(PAYSLIP_COLUMNS), _editable(PAYSLIP_COLUMNS), "funcionario",
-        frozenset({"competencia", "tipo", "parcela", "funcionario", "centro_custo", "observacoes", "arquivo", "arquivo_nome", "itens"})
+        frozenset({"competencia", "tipo", "parcela", "funcionario", "centro_custo", "observacoes", "arquivo", "arquivo_nome", "assinado",
+                   "assinado_nome", "itens"})
         | CAMPOS_COMPROVANTE | CAMPOS_AUTORIA, "7A3B69", " (Holerite)", (PENDING, PAID), "vencimento", PAID, ""),
     "horas": DefinicaoAba(
         "horas", "Prestação de Serviço", tuple(HOUR_COLUMNS), _editable(HOUR_COLUMNS), "funcionario",

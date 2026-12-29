@@ -25,6 +25,7 @@ const PAYSLIP_TYPES = [PAYMENT, VACATION, THIRTEENTH, SERVICE, "Adiantamento", "
 export const INSTALLMENTS = ["1ª parcela", "2ª parcela", "Parcela única"];
 export const PENDING = "Pendente";
 export const PAID = "Pago";
+export const UNSIGNED = "Falta assinar"; // o filtro dos pagos sem o holerite assinado
 export const REGISTERED = "Registrado";
 export const BONDS = { [REGISTERED]: "Tem holerite, férias e 13º.", "Diarista": "Sem holerite, férias nem 13º.", "Estagiário": "Tem holerite e recesso, sem 13º.",
   "Prestador": "Sem holerite, férias nem 13º.", "Sócio": "Tem só o holerite (pró-labore)." };
@@ -194,9 +195,9 @@ export const empty = (icon, title, text, extra = "") => `<div class="vazio"><div
   <h3>${esc(title)}</h3><p>${text}</p>${extra}</div>`;
 
 /** O botão que envia os holerites (vários arquivos de uma vez). reading.js recebe os arquivos. */
-export const uploadButton = (label = "Enviar holerites", className = "btn btn-primario") => `<label class="${className}" tabindex="0" role="button"
-  data-teclar="abrir-arquivos">${icone("upload", 16)} ${esc(label)}<input type="file" multiple accept="application/pdf,image/*,.heic,.heif"
-  data-mudar="enviar-holerites" hidden></label>`;
+export const uploadButton = (label = "Enviar holerites", className = "btn btn-primario", action = "enviar-holerites") => `<label class="${className}"
+  tabindex="0" role="button" data-teclar="abrir-arquivos">${icone("upload", 16)} ${esc(label)}<input type="file" multiple
+  accept="application/pdf,image/*,.heic,.heif" data-mudar="${action}" hidden></label>`;
 
 export const moneyField = (name, label, value, { required = false, hint = "" } = {}) => `<div class="campo"><label for="rh-${name}">${esc(label)}${
   required ? " *" : ""}</label><div class="input-prefixo"><span>R$</span><input id="rh-${name}" name="${name}" class="input" inputmode="decimal"

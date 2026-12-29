@@ -23,7 +23,7 @@ from .contexto import (  # noqa: F401 - reexportados para os testes e scripts
     administrador, arquivos, fila, importacoes, notificacoes, planilha, repositorio, repositorio_pix, tarefas,
 )
 from .contexto import link_notificacao as _link_notificacao  # noqa: F401
-from .employees import holidays, overtime, receipts
+from .employees import holidays, overtime, payslips, receipts
 from .employees.base import EmployeeError
 from .planilha import PlanilhaBloqueadaError, RegistroNaoEncontrado
 from .rede import GerenciadorRede
@@ -84,9 +84,7 @@ def _limpar_temporarios() -> None:
         removidos = contexto.arquivos.limpar_nao_referenciados({i for i in referenciados if i}, config.DIAS_MANTER_ARQUIVOS_NAO_LANCADOS)
         if removidos:
             log.info("%d arquivo(s) temporário(s) removido(s)", removidos)
-        holerites = {RepositorioArquivos.id_de_caminho(registro.get(campo))
-                     for registro in contexto.funcionarios.listar("holerites") for campo in ("arquivo", "comprovante")}
-        contexto.holerites.limpar_nao_referenciados(holerites | contexto.caixa_entrada.arquivos_em_uso(),
+        contexto.holerites.limpar_nao_referenciados(payslips.files_in_use() | contexto.caixa_entrada.arquivos_em_uso(),
                                                     config.DIAS_MANTER_ARQUIVOS_NAO_LANCADOS)
         contexto.importacoes.limpar()
     except Exception:
