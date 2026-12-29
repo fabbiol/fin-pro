@@ -7,7 +7,7 @@ import { ORIGENS } from "../leitura/estado.js";
 import * as reading from "./reading.js";
 import {
   API, busy, cardLink, count, currentMonth, empty, formModal, isMonth, kindOf, kindOptions, kindValue, loadPeople, moneyField, monthName, notice,
-  options, PAID, paymentFields, paymentStatus, PENDING, peopleOptions, personCell, readPayment, shortMonth, summaryItem, THIRTEENTH, typeTag,
+  options, PAGE, PAID, paymentFields, paymentStatus, PENDING, peopleOptions, personCell, readPayment, shortMonth, summaryItem, THIRTEENTH, typeTag,
   uploadButton, view,
 } from "./state.js";
 
@@ -122,7 +122,7 @@ function resultHtml() {
       ${summaryItem("Atrasado", brl(late.valor), count(late.quantidade, "holerite", "holerites"), late.quantidade ? "erro" : "")}
     </section>
     ${data.sem_holerite.length ? `<div class="rh-espaco">${notice("aviso", `<strong>Ainda sem holerite de pagamento em ${esc(periodName())}:</strong>
-      ${data.sem_holerite.map((p) => cardLink(p.id, p.nome)).join(", ")}`)}</div>` : ""}
+      ${data.sem_holerite.map((p) => cardLink(p.id, p.nome)).join(", ")}. Quem não é registrado ou ficou afastado: informe no <a href="${PAGE}?aba=cadastro">Cadastro</a>.`)}</div>` : ""}
     <section class="card tabela-card">
       <div class="acoes-lote" id="rh-lote" ${selected.size ? "" : "hidden"}>${batchHtml()}</div>
       ${data.holerites.length ? `<div class="tabela-wrap">${tableHtml()}</div>

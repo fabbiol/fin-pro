@@ -705,7 +705,7 @@ def test_decimo_terceiro_estimado_ja_com_os_descontos(client):
     assert _bonus(people[PEDRO["name"]]) == [None] * 5
     assert all(p["estimado"] and {x["situacao"] for x in p["parcelas"]} == {"Sem holerite"} for p in year["pessoas"])  # os dois prazos passaram
     assert year["total"] == {"total": 6600, "primeira": 3300, "inss": 686.5, "irrf": 385.1, "outros": 0, "segunda": 2228.4,
-                             "sem_salario": 1, "estimados": 2, "pago": 0, "a_pagar": 0}
+                             "pessoas": 3, "na_rescisao": 0, "sem_salario": 1, "estimados": 2, "pago": 0, "a_pagar": 0}
 
 
 def test_decimo_terceiro_com_os_numeros_do_holerite(client):
@@ -795,7 +795,7 @@ def test_resumo_mostra_numeros_e_o_que_precisa_de_atencao(client):
     _save(client, [_line(f, data="2026-12-07") for f in _read(client, everyone())])
     summary = client.get(f"{URL}/resumo").json()
     assert summary["funcionarios"] == {"ativos": 3, "sairam": 0}
-    assert (summary["folha"]["mes"], summary["folha"]["total"], summary["folha"]["anterior"]) == ("2026-11", round(3 * NET, 2), 0)
+    assert summary["folha"] == {"mes": "2026-11", "total": round(3 * NET, 2), "anterior": None, "outros": []}
     assert summary["a_pagar"] == {"quantidade": 3, "valor": round(3 * NET, 2)}
     assert (summary["servico"]["mes"], summary["servico"]["fim"], summary["servico"]["total"]["pessoas"]) == ("2027-01", "2027-01-20", 0)
     assert len(summary["meses"]) == 12 and summary["meses"][-2]["tipos"] == {"Pagamento": round(3 * NET, 2)}

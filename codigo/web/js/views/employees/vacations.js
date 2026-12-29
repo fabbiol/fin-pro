@@ -2,9 +2,11 @@
 import { api } from "../../api.js";
 import { icone } from "../../icons.js";
 import { brl, confirmar, dataBR, debounce, esc, hojeISO, mensagemErro, toast } from "../../ui.js";
-import { API, busy, cardLink, count, empty, formModal, loadPeople, notice, optionLabel, PAGE, personCell, view, weekday } from "./state.js";
+import {
+  API, busy, cardLink, count, empty, formModal, loadPeople, notice, optionLabel, PAGE, personCell, personOf, REGISTERED, view, weekday,
+} from "./state.js";
 
-const STATUS = { "Vencida": "erro", "Vence logo": "aviso", "A tirar": "info", "Em formação": "apagado", "Marcada": "info", "Tirada": "ok", "A informar": "aviso" };
+const STATUS = { "Vencida": "erro", "Parte em dobro": "erro", "Vence logo": "aviso", "A tirar": "info", "Em formação": "apagado", "Marcada": "info", "Tirada": "ok", "A informar": "aviso" };
 const FORMING = "Em formação";
 const UNKNOWN = "A informar";
 let data = null;
@@ -49,12 +51,25 @@ const unknownHtml = (people) => `<section class="card rh-perguntas"><div class="
       Período que começou em ${dataBR(start)}${index === 0 ? " (não há férias atrasadas)" : ""}</option>`).join("")}</select>
     <button class="btn btn-sm">Salvar</button></form>`).join("")}</div></section>`;
 
-const scheduleHtml = () => `<table class="tabela rh-sem-marcar"><thead><tr><th>Funcionário</th><th>Férias</th><th>Período</th><th>Pagar até</th><th class="col-acoes">Ações</th></tr></thead>
+/** O aviso que a pessoa assina 30 dias antes: até quando entregar ou o dia em que foi entregue. */
+function noticeHtml(v) {
+  if (!v.aviso_ate) return "—"; // o recesso do estagiário não tem aviso
+  if (v.aviso_entregue) {
+    return `<span class="chip ok">Entregue</span><div class="sutil rh-junto">em ${dataBR(v.aviso_entregue)} <button class="btn-icone rh-mini" data-acao="aviso-nao-entregue"
+      data-id="${v.id}" title="Ainda não entreguei" aria-label="O aviso de ${esc(v.funcionario)} ainda não foi entregue">${icone("x", 13)}</button></div>`;
+  }
+  const late = v.aviso_ate < hojeISO();
+  return `<span class="${late ? "rh-falta" : ""}">${late ? "era até" : "até"} ${dataBR(v.aviso_ate)}</span>
+    <div><button class="btn btn-sm" data-acao="aviso-entregue" data-id="${v.id}">${icone("check", 14)} Já entreguei</button></div>`;
+}
+
+const scheduleHtml = () => `<table class="tabela rh-sem-marcar"><thead><tr><th>Funcionário</th><th>Férias</th><th>Período</th><th>Aviso assinado</th><th>Pagar até</th><th class="col-acoes">Ações</th></tr></thead>
   <tbody>${data.agenda.map((v) => `<tr><td data-rotulo="Funcionário">${personCell(v.funcionario_id, v.funcionario)}<div><span class="chip ${v.situacao === "Em férias" ? "ok" : "info"}">${esc(v.situacao)}</span></div></td>
     <td data-rotulo="Férias"><strong>${dataBR(v.data_inicio)} a ${dataBR(v.data_fim)}</strong><div class="sutil">${count(v.dias, "dia", "dias")}${v.dias_vendidos ? `, mais ${v.dias_vendidos} vendidos` : ""}</div></td>
     <td data-rotulo="Período"><span class="sutil">${dataBR(v.periodo_inicio)} a ${dataBR(v.periodo_fim)}</span></td>
+    <td data-rotulo="Aviso assinado">${noticeHtml(v)}</td>
     <td data-rotulo="Pagar até">${v.holerite_id ? `<span class="chip ok">Holerite guardado</span>` : dataBR(v.pagar_ate)}</td>
-    <td class="col-acoes"><a class="btn btn-sm btn-fantasma" href="${API}/ferias/${v.id}/aviso" target="_blank" rel="noopener" title="Aviso de férias, para a pessoa assinar">${icone("arquivo", 14)} Aviso</a>
+    <td class="col-acoes"><a class="btn btn-sm btn-fantasma" href="${API}/ferias/${v.id}/aviso" target="_blank" rel="noopener" title="Aviso de férias, para a pessoa assinar">${icone("arquivo", 14)} Imprimir aviso</a>
       ${editButtons(v.id)}</td></tr>`).join("")}</tbody></table>`;
 
 const editButtons = (id) => `<button class="btn-icone" data-acao="editar-ferias" data-id="${id}" title="Mudar" aria-label="Mudar">${icone("editar", 16)}</button>
@@ -68,7 +83,7 @@ export function periodsHtml(people, { card = false, locked = false } = {}) {
       ${card && !locked ? editButtons(v.id) : ""}</div>`).join("")}</td>
     <td data-rotulo="Dias que faltam tirar">${p.situacao === FORMING ? `<strong>${Math.floor(p.direito * p.avos / 12)}</strong> dias até agora <div class="sutil">${p.avos} de 12 meses</div>`
     : p.situacao === UNKNOWN ? "—" : `<strong>${p.saldo}</strong> de ${p.direito} <div class="sutil">${usedText(p)}</div>`}</td>
-    <td data-rotulo="Tirar até">${[FORMING, UNKNOWN].includes(p.situacao) || !p.saldo ? "—" : `<strong>${dataBR(p.limite)}</strong><div class="sutil">${limitText(p)}</div>`}</td>
+    <td data-rotulo="Tirar até">${[FORMING, UNKNOWN].includes(p.situacao) || !p.saldo || !p.limite ? "—" : `<strong>${dataBR(p.limite)}</strong><div class="sutil">${limitText(p)}</div>`}</td>
     <td data-rotulo="Situação"><span class="chip ${STATUS[p.situacao] || ""}">${esc(p.situacao)}</span></td>
     <td class="col-acoes">${p.saldo && p.situacao !== UNKNOWN && !locked ? `<button class="btn btn-sm btn-fantasma" data-acao="marcar-ferias" data-pessoa="${person.funcionario_id}" data-inicio="${p.inicio}">${icone("mais", 14)} Marcar</button>` : ""}</td></tr>`));
   if (!rows.length) return `<div class="card-corpo sutil">Informe a data de admissão para ver as férias.</div>`;
@@ -84,7 +99,10 @@ function usedText(p) {
   return parts.filter(([, total]) => total).map(([label, total]) => `${label} ${total}`).join(" · ") || "nada tirado ainda";
 }
 
-const limitText = (p) => (p.dias_para_o_limite < 0 ? `venceu há ${count(-p.dias_para_o_limite, "dia", "dias")}` : `começar até ${dataBR(p.comecar_ate)}`);
+function limitText(p) {
+  if (p.dias_para_o_limite < 0) return `venceu há ${count(-p.dias_para_o_limite, "dia", "dias")}`;
+  return p.em_dobro ? `<span class="rh-falta">${count(p.em_dobro, "dia", "dias")} em dobro se começar amanhã</span>` : `começar até ${dataBR(p.comecar_ate)}`;
+}
 
 // ------------------------------------------------------------------ marcar
 
@@ -178,20 +196,44 @@ function prepare(form, { start, entry }) {
 
 function accountHtml(found, body) {
   const e = found.estimativa;
+  const registered = personOf(body.funcionario_id)?.vinculo === REGISTERED;
   const line = (label, value) => `<tr><td>${label}</td><td class="num">${brl(value)}</td></tr>`;
   return `${found.avisos.map((text) => notice("aviso", esc(text))).join("")}
     <div class="rh-datas"><div><span>Último dia</span><strong>${dataBR(found.data_fim)}</strong><small>${weekday(found.data_fim)}</small></div>
       <div><span>Volta em</span><strong>${dataBR(found.retorno)}</strong><small>${weekday(found.retorno)}</small></div>
-      <div><span>Entregar o aviso até</span><strong>${dataBR(found.aviso_ate)}</strong><small>${found.aviso_ate < hojeISO() ? "já passou" : "30 dias antes"}</small></div>
+      ${registered ? `<div><span>Entregar o aviso até</span><strong>${dataBR(found.aviso_ate)}</strong><small>${found.aviso_ate < hojeISO() ? "já passou" : "30 dias antes"}</small></div>` : ""}
       <div><span>Pagar até</span><strong>${dataBR(found.pagar_ate)}</strong><small>2 dias antes</small></div></div>
     ${e ? `<table class="rh-calculo"><caption>Quanto deve dar, antes dos descontos (INSS e imposto de renda)</caption><tbody>
       ${line(`${count(body.dias, "dia", "dias")} de férias`, e.descanso)}
-      ${e.vendidos ? line(`${count(body.dias_vendidos, "dia vendido", "dias vendidos")}`, e.vendidos) : ""}${line("1/3 a mais", e.terco)}
+      ${e.vendidos ? line(`${count(body.dias_vendidos, "dia vendido", "dias vendidos")}`, e.vendidos) : ""}${e.terco ? line("1/3 a mais", e.terco) : ""}
       <tr class="total"><td>Total</td><td class="num">${brl(e.total)}</td></tr></tbody></table><p class="sutil">É uma estimativa. O valor certo é o do recibo de férias da contabilidade.</p>`
     : notice("info", "Informe o salário no cadastro para ver quanto as férias devem dar.")}`;
 }
 
+async function markNotice(id, day, button) {
+  await busy(button, async () => {
+    await api.post(`${API}/ferias/${id}/aviso`, { data: day });
+    await view.redraw();
+  });
+}
+
 export const actions = {
+  "aviso-entregue": (button) => {
+    const v = entryOf(button.dataset.id);
+    formModal({
+      titulo: "Aviso de férias entregue",
+      corpo: `<p>${esc(v.funcionario)} · férias de ${dataBR(v.data_inicio)} a ${dataBR(v.data_fim)}</p>
+        <div class="campo"><label for="rh-dia-aviso">Dia em que a pessoa recebeu e assinou</label>
+        <input id="rh-dia-aviso" name="data" type="date" class="input" max="${hojeISO()}" value="${hojeISO()}" autofocus></div>`,
+      onSave: async (form) => {
+        if (!form.elements.data.value) throw new Error("Informe o dia em que o aviso foi entregue.");
+        await api.post(`${API}/ferias/${v.id}/aviso`, { data: form.elements.data.value });
+        toast("Anotado. Guarde o aviso assinado.", "ok");
+        await view.redraw();
+      },
+    });
+  },
+  "aviso-nao-entregue": (button) => markNotice(button.dataset.id, null, button),
   "marcar-ferias": (button) => schedule({ personId: button.dataset.pessoa, start: button.dataset.inicio }),
   "editar-ferias": (button) => schedule({ entry: entryOf(button.dataset.id) }),
   "excluir-ferias": async (button) => {

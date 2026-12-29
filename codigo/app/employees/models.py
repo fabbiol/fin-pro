@@ -18,6 +18,9 @@ ADVANCE, TERMINATION = "Adiantamento", "Rescisão"
 PAYSLIP_TYPES = (PAYMENT, VACATION, THIRTEENTH, OVERTIME, ADVANCE, TERMINATION)
 INSTALLMENTS = ("1ª parcela", "2ª parcela", "Parcela única")  # só no 13º
 PENDING, PAID = "Pendente", "Pago"
+# O vínculo com a empresa e o que ele dá: holerite todo mês, férias e 13º. No estagiário, as férias são o recesso (Lei 11.788/2008)
+REGISTERED, INTERN = "Registrado", "Estagiário"
+BONDS = {REGISTERED: (PAYMENT, VACATION, THIRTEENTH), "Diarista": (), INTERN: (PAYMENT, VACATION), "Prestador": (), "Sócio": (PAYMENT,)}
 DEFAULT_CENTER = "Pessoal"
 SERVICE_CENTER = "Prestação de Serviço"  # separado dos salários
 
@@ -27,11 +30,14 @@ EMPLOYEE_COLUMNS: list[Coluna] = [
     Coluna("cpf", "CPF", 16, "@"),
     Coluna("codigo", "Código", 10, "@"),
     Coluna("cargo", "Função", 26),
+    Coluna("vinculo", "Vínculo", 14),  # vazio = registrado
     Coluna("departamento", "Departamento", 22),
     Coluna("empregador", "Empregador", 34),
     Coluna("empregador_cnpj", "CNPJ do Empregador", 20, "@"),
     Coluna("admissao", "Admissão", 12, DAY),
     Coluna("desligamento", "Saída", 12, DAY),
+    Coluna("afastado_desde", "Afastado desde", 12, DAY),  # INSS ou licença: nesse tempo não se espera o holerite
+    Coluna("afastado_ate", "Afastado até", 12, DAY),
     Coluna("salario", "Salário (R$)", 15, MONEY),
     Coluna("diaria_fixa", "Valor da Diária (R$)", 16, MONEY),  # vazio = salário ÷ 26, com 50% a mais
     Coluna("centro_custo", "Centro de Custo", 24),
@@ -98,6 +104,7 @@ VACATION_COLUMNS: list[Coluna] = [
     Coluna("dias", "Dias de Descanso", 12, "0"),
     Coluna("dias_vendidos", "Dias Vendidos", 12, "0"),
     Coluna("holerite_id", "Nº do Holerite", 11, "0"),
+    Coluna("aviso_entregue", "Aviso Entregue em", 13, DAY),
     Coluna("observacoes", "Observações", 34),
     Coluna("data_lancamento", "Lançado em", 19, MOMENT),
     Coluna("lancado_por", "Lançado por", 20),
@@ -112,7 +119,7 @@ def _editable(columns: list[Coluna]) -> frozenset[str]:
 EMPLOYEE_SHEETS: dict[str, DefinicaoAba] = {
     "funcionarios": DefinicaoAba(
         "funcionarios", "Funcionários", tuple(EMPLOYEE_COLUMNS), _editable(EMPLOYEE_COLUMNS), "nome",
-        frozenset({"nome", "cpf", "codigo", "cargo", "departamento", "empregador", "empregador_cnpj", "centro_custo",
+        frozenset({"nome", "cpf", "codigo", "cargo", "vinculo", "departamento", "empregador", "empregador_cnpj", "centro_custo",
                    "observacoes", "lancado_por"}), "4A3F8F", " (Funcionário)", campo_data=""),
     "holerites": DefinicaoAba(
         "holerites", "Holerites", tuple(PAYSLIP_COLUMNS), _editable(PAYSLIP_COLUMNS), "funcionario",

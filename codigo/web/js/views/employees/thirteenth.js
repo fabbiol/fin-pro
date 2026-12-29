@@ -36,7 +36,7 @@ function paint(target) {
     ${data.guardados.length ? `<section class="card rh-guardados"><h3>${icone("arquivo", 17)} Holerites guardados</h3>
       <ul class="lista-entrada">${data.guardados.map(savedHtml).join("")}</ul></section>` : ""}
     ${people.length ? `<section class="resumo-lista rh-quatro">
-      ${summaryItem("13º inteiro", brl(total.total), total.sem_salario ? `${total.sem_salario} sem o salário no cadastro` : count(people.length, "pessoa", "pessoas"))}
+      ${summaryItem("13º inteiro", brl(total.total), total.sem_salario ? `${total.sem_salario} sem o salário no cadastro` : count(total.pessoas, "pessoa", "pessoas"))}
       ${summaryItem("Descontos", brl(total.inss + total.irrf + total.outros),
         `INSS ${brl(total.inss)} · imposto de renda ${brl(total.irrf)}${total.outros ? ` · outros ${brl(total.outros)}` : ""}`)}
       ${summaryItem("Líquido no ano", brl(total.primeira + total.segunda), "a soma das duas parcelas")}
@@ -45,12 +45,13 @@ function paint(target) {
       <th class="num">13º inteiro</th><th class="num">${esc(first[0])}</th><th class="num">INSS</th><th class="num">Imposto de renda</th>
       ${total.outros ? `<th class="num">Outros descontos</th>` : ""}<th class="num">${esc(second[0])} (líquido)</th></tr></thead>
       <tbody>${people.map(rowHtml).join("")}</tbody>
-      <tfoot><tr><td></td><td>Total</td>${[["13º inteiro", total.total], [first[0], total.primeira], ["INSS", total.inss], ["Imposto de renda", total.irrf],
+      <tfoot><tr><td></td><td>Total${total.na_rescisao ? " sem quem saiu" : ""}</td>${[["13º inteiro", total.total], [first[0], total.primeira], ["INSS", total.inss], ["Imposto de renda", total.irrf],
         ...(total.outros ? [["Outros descontos", total.outros]] : []), [`${second[0]} (líquido)`, total.segunda]]
         .map(([label, value]) => `<td class="num" data-rotulo="${esc(label)}">${brl(value)}</td>`).join("")}</tr></tfoot></table></div>
       <div class="rh-rodape-tabela"><span class="sutil">Cada mês com 15 dias ou mais de trabalho vale 1/12 do salário. A 1ª parcela é a metade, sem descontos. Na 2ª saem a 1ª parcela, o INSS
         e o imposto de renda, calculados sobre o 13º inteiro.${total.estimados ? ` <strong>Os valores mais claros são estimados</strong> pelo salário do cadastro, com as tabelas de ${data.tabelas}
-        e sem contar dependentes nem pensão. Quando você guarda o holerite, valem os números dele.` : ""}</span></div></section>`
+        e sem contar dependentes nem pensão. Quando você guarda o holerite, valem os números dele.` : ""}${total.na_rescisao
+  ? " Quem saiu da empresa recebeu o 13º na rescisão e fica fora dos totais." : ""}</span></div></section>`
     : `<section class="card">${empty("carteira", `Ninguém no cadastro em ${data.ano}`, "Envie os holerites ou cadastre os funcionários para acompanhar o 13º.",
       `<a class="btn btn-primario" href="${PAGE}?aba=cadastro">Ir para o cadastro</a>`)}</section>`}
     ${people.some((p) => p.sem_admissao) ? `<div class="rh-espaco">${notice("info", "Sem a data de admissão no cadastro, a conta considera o ano inteiro.")}</div>` : ""}`;
@@ -79,7 +80,7 @@ function rowHtml(p) {
   return `<tr><td data-rotulo="Funcionário">${personCell(p.funcionario_id, p.funcionario)}${p.saiu ? `<div class="sutil">saiu em ${dataBR(p.saiu)}</div>` : ""}</td>
     <td data-rotulo="Meses no ano">${p.avos} de 12${p.sem_admissao ? `<div class="sutil rh-falta">falta a admissão</div>` : ""}</td>
     ${p.total === null ? `<td class="num" data-rotulo="13º inteiro"><a href="${PAGE}?aba=ficha&id=${p.funcionario_id}" class="rh-falta">falta o salário</a></td>`
-      : money(p.total, "13º inteiro", p.estimado, p.estimado ? "" : `<div class="sutil">no holerite</div>`)}
+      : money(p.total, "13º inteiro", p.estimado, p.estimado ? "" : `<div class="sutil">${p.na_rescisao ? "na rescisão" : "no holerite"}</div>`)}
     ${part(first, first.parcela)}${money(p.inss, "INSS", p.estimado)}${money(p.irrf, "Imposto de renda", p.estimado)}
     ${data.total.outros ? money(p.outros, "Outros descontos", p.estimado) : ""}${part(second, `${second.parcela} (líquido)`)}</tr>`;
 }

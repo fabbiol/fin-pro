@@ -126,8 +126,9 @@ COLUNAS_PIX: list[Coluna] = [
 ]
 
 CAMPOS_DATA = {"vencimento", "data_pagamento", "data", "data_deposito", "data_recebimento", "data_fechamento",
-               # funcionários: admissão, saída e férias (período aquisitivo e descanso)
-               "admissao", "desligamento", "ferias_desde", "periodo_inicio", "periodo_fim", "data_inicio", "data_fim"}
+               # funcionários: admissão, saída, afastamento e férias (período aquisitivo, descanso e aviso)
+               "admissao", "desligamento", "afastado_desde", "afastado_ate", "ferias_desde", "periodo_inicio", "periodo_fim",
+               "data_inicio", "data_fim", "aviso_entregue"}
 CAMPOS_DATA_HORA = {"data_lancamento", "atualizado_em", "data_hora"}
 # Contagem do caixa: quantas cédulas e moedas de cada valor havia na gaveta (chave, rótulo, valor em reais)
 DENOMINACOES_CAIXA = (("c200", "R$ 200", 200), ("c100", "R$ 100", 100), ("c50", "R$ 50", 50), ("c20", "R$ 20", 20),

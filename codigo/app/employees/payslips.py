@@ -21,7 +21,7 @@ from ..boleto.texto import cnpj_valido
 from . import labor_rules as rules
 from . import payslip_reader, registry, vacation
 from .base import EmployeeError, add, as_day, center, change, get, lock, month_name, remove, rows, text, valid_month, write
-from .models import INSTALLMENTS, OVERTIME, PAID, PAYMENT, PAYSLIP_TYPES, PENDING, THIRTEENTH, VACATION
+from .models import INSTALLMENTS, OVERTIME, PAID, PAYMENT, PAYSLIP_TYPES, PENDING, TERMINATION, THIRTEENTH, VACATION
 from .payslip_reader import name_parts, plain
 
 SHEET = "holerites"
@@ -62,11 +62,34 @@ def installment_of(payslip: dict) -> str:
     return payslip.get("parcela") or INSTALLMENTS[0 if (payslip["competencia"] or "")[5:] <= "11" else 1]
 
 
-def public(payslip: dict) -> dict:
-    due = as_day(payslip.get("vencimento"))
+def deadlines():
+    """Devolve ``due(holerite)``, que diz até quando pagar: a data que a pessoa informou ou, sem ela, o prazo da lei."""
+    people = registry.by_id()
+    trips = {v["holerite_id"]: as_day(v["data_inicio"]) for v in rows(vacation.SHEET) if v.get("holerite_id")}
+
+    def due(payslip: dict) -> date | None:
+        kind, month, informed = payslip["tipo"], payslip["competencia"], as_day(payslip.get("vencimento"))
+        if informed or not valid_month(month):
+            return informed
+        if kind == PAYMENT:
+            return rules.salary_deadline(month)
+        if kind == THIRTEENTH:
+            return rules.thirteenth_deadline(int(month[:4]), 1 if installment_of(payslip) == INSTALLMENTS[0] else 2)
+        if kind == VACATION and trips.get(payslip["id"]):
+            return vacation.pay_until(trips[payslip["id"]])
+        departure = as_day(people.get(payslip["funcionario_id"], {}).get("desligamento"))
+        return rules.termination_deadline(departure) if kind == TERMINATION and departure else None
+
+    return due
+
+
+def public(payslip: dict, due=None) -> dict:
+    """O holerite como a tela mostra. ``due``: o que ``deadlines`` devolveu, para não buscar tudo de novo a cada um."""
+    day = (due or deadlines())(payslip)
     return {**payslip, "itens": items_from_text(payslip.get("itens")), "mes_nome": month_name(payslip.get("competencia") or ""),
+            "pagar_ate": day,
             # líquido zero (quem está afastado, por exemplo) não tem o que pagar: não atrasa
-            "atrasado": payslip.get("status") == PENDING and bool(payslip.get("valor")) and due is not None and due < date.today(),
+            "atrasado": payslip.get("status") == PENDING and bool(payslip.get("valor")) and day is not None and day < date.today(),
             "tem_arquivo": bool(payslip.get("arquivo")), "tem_comprovante": bool(payslip.get("comprovante"))}
 
 
@@ -81,17 +104,46 @@ def same_as(payslip: dict, stored: list[dict] | None = None, ignore: int | None 
 
 
 def without_payslip(month: str) -> list[dict]:
-    """Quem trabalhou no mês e ainda não tem o holerite de pagamento dele."""
+    """Quem deveria ter o holerite de pagamento do mês e ainda não tem. No mês que não acabou, a folha nem foi feita.
+
+    Não se espera o de quem ficou afastado o mês todo, nem o de quem saiu e já tem a rescisão, que acerta os últimos dias."""
     first, last = rules.month_bounds(month)
-    have = {p["funcionario_id"] for p in rows(SHEET) if p["competencia"] == month and p["tipo"] == PAYMENT}
+    if last >= date.today():
+        return []
+    stored = [p for p in rows(SHEET) if p["tipo"] in (PAYMENT, TERMINATION)]
+    have = {p["funcionario_id"] for p in stored if p["competencia"] == month}
+    settled = {p["funcionario_id"] for p in stored if p["tipo"] == TERMINATION}  # a rescisão pode ter o mês em que foi paga
     return [{"id": e["id"], "nome": e["nome"]} for e in registry.employees()
-            if e["id"] not in have and registry.worked_in(e, first, last)]
+            if registry.has(e, PAYMENT) and e["id"] not in have and registry.worked_in(e, first, last) and not registry.away(e, first, last)
+            and not (e["id"] in settled and first <= (as_day(e.get("desligamento")) or date.min) <= last)]
+
+
+def raises() -> list[dict]:
+    """Quem está no cadastro com o salário menor que o do último holerite: houve um reajuste e o cadastro ficou para trás.
+
+    O contrário não é aviso: o aumento pode ter sido digitado antes de o holerite chegar."""
+    latest: dict[int, dict] = {}
+    for payslip in rows(SHEET):
+        known = latest.get(payslip["funcionario_id"])
+        if payslip["tipo"] == PAYMENT and payslip.get("salario_base") and (known is None or payslip["competencia"] > known["competencia"]):
+            latest[payslip["funcionario_id"]] = payslip
+    return [{"id": e["id"], "nome": e["nome"], "de": e["salario"], "para": latest[e["id"]]["salario_base"], "mes": latest[e["id"]]["competencia"]}
+            for e in registry.employees() if e["situacao"] == "Ativo" and e.get("salario") and e["id"] in latest
+            and latest[e["id"]]["salario_base"] - e["salario"] >= 0.01]
+
+
+def apply_raises(ids: list[int], user: str) -> int:
+    """Passa para o cadastro o salário do último holerite destas pessoas. As horas já lançadas ficam com a diária que tinham."""
+    with lock:
+        chosen = [r for r in raises() if r["id"] in set(ids)]
+        write([change(registry.SHEET, r["id"], {"salario": r["para"]}) for r in chosen], user)
+        return len(chosen)
 
 
 def search(month: str = "", year: str = "", kind: str = "", employee_id: int | None = None, status: str = "", q: str = "",
            installment: str = "") -> dict:
     """Os holerites do filtro, do mais novo para o mais antigo, com os totais. ``installment``: só uma das parcelas do 13º."""
-    wanted, people = plain(q), registry.by_id()
+    wanted, people, due = plain(q), registry.by_id(), deadlines()
     matches = []
     for payslip in rows(SHEET):
         if ((month and payslip["competencia"] != month) or (year and not (payslip["competencia"] or "").startswith(year))
@@ -101,7 +153,7 @@ def search(month: str = "", year: str = "", kind: str = "", employee_id: int | N
         seen = (payslip["funcionario"], role, payslip["tipo"], payslip["parcela"], payslip["observacoes"])
         if wanted and wanted not in plain(" ".join(str(value or "") for value in seen)):
             continue
-        matches.append(public(payslip))
+        matches.append(public(payslip, due))
     matches.sort(key=lambda p: plain(p["funcionario"]))
     matches.sort(key=lambda p: p["competencia"] or "", reverse=True)
     bonuses = [p for p in matches if p["tipo"] == THIRTEENTH]
@@ -152,6 +204,8 @@ def _notes(fields: dict, employee: dict | None, how: str, people: list[dict]) ->
     income, discounts, net = fields["proventos"], fields["descontos"], fields["valor"]
     if None not in (income, net) and abs(income - (discounts or 0) - net) >= 0.01:
         notes.append("Os vencimentos menos os descontos não dão o valor líquido. Confira os valores com o arquivo.")
+    if employee and fields["tipo"] != OVERTIME and not registry.has(employee, PAYMENT):
+        notes.append(f"No cadastro, o vínculo de {employee['nome']} é {registry.bond_of(employee)}. Se agora a pessoa tem registro, mude lá.")
     if employee and employee.get("salario") and fields["salario_base"] and abs(employee["salario"] - fields["salario_base"]) >= 0.01:
         notes.append("O salário base deste holerite é diferente do que está no cadastro.")
     return notes
@@ -321,7 +375,8 @@ def save_batch(items: list[dict], discarded: list[str], user: str) -> dict:
             raise EmployeeError(422, "nada_para_guardar", "Escolha pelo menos um holerite para guardar.")
         saved = _write_ready(ready, new_people, people, user)
     forget_drafts(discarded)
-    return {"guardados": [public(p) for p in saved], "novos_funcionarios": len(new_people),
+    due = deadlines()
+    return {"guardados": [public(p, due) for p in saved], "novos_funcionarios": len(new_people),
             "substituidos": sum(1 for r in ready if r["replaces"])}
 
 

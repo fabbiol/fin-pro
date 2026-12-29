@@ -1907,7 +1907,7 @@ button.diesel-precos:hover { border-color: var(--marca); }
   .rh .tabela :is(th, td) { padding-inline: 8px; }
   .rh-arquivos { flex-wrap: wrap; max-width: 152px; }
 }
-.rh-curto { flex: none; width: auto; }
+.rh-curto { flex: none; width: auto; max-width: 100%; } /* no celular, uma opção comprida não passa da borda do cartão */
 .rh-cabecalho { padding: 14px 14px 12px; border-bottom: 1px solid var(--borda); }
 .rh-cabecalho > .chip { margin-right: auto; }
 .rh-rodape-tabela { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; }

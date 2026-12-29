@@ -4,6 +4,8 @@
   quando as férias estão em aberto: o sistema não sabe o que foi tirado antes de ele existir e não acusa férias vencidas à toa.
 * O que a lei proíbe por conta (dias a mais do que o direito, vender mais de 1/3, datas em cima de outras) é recusado.
 * O que depende de acordo ou de prazo (dia do início, partes menores que o mínimo, prazo vencido) vira aviso e não trava.
+* Os dias que passam do prazo são pagos em dobro (CLT, art. 137). Por isso o que conta é o último dia para **começar**.
+* O estagiário tem recesso, e não férias: sem prazo em dobro, sem 1/3 a mais e sem o aviso de 30 dias (Lei 11.788/2008).
 """
 
 from __future__ import annotations
@@ -13,10 +15,13 @@ from datetime import date, timedelta
 from . import labor_rules as rules
 from . import registry
 from .base import EmployeeError, add, as_day, change, get, lock, remove, rows, text, write
+from .models import REGISTERED, VACATION
 
 SHEET = "ferias"
-SOON = 90  # dias antes do prazo em que o aviso aparece
+SOON = 90  # dias antes do último dia para começar em que o aviso aparece
+NOTICE_DAYS = 30  # o aviso de férias é entregue com esta antecedência (CLT, art. 135)
 FORMING, OPEN, NEAR, OVERDUE, BOOKED, DONE, UNKNOWN = "Em formação", "A tirar", "Vence logo", "Vencida", "Marcada", "Tirada", "A informar"
+LATE = "Parte em dobro"  # o prazo ainda não acabou, mas os dias que faltam já não cabem nele
 
 
 def entries_of(employee_id: int, everyone: list[dict] | None = None) -> list[dict]:
@@ -36,27 +41,31 @@ def periods(employee: dict, entries: list[dict] | None = None, today: date | Non
     entries = entries_of(employee["id"]) if entries is None else entries
     departure = as_day(employee.get("desligamento"))
     since = registry.open_since(employee)
+    entitled, limited = registry.has(employee, VACATION), registry.bond_of(employee) == REGISTERED
     result = []
     for start, end, limit in rules.acquisition_periods(admission, min(today, departure or today)):
         mine = [v for v in entries if as_day(v.get("periodo_inicio")) == start]
-        if not mine and since and start < since:
-            continue  # tiradas antes de o Fin Pro controlar as férias
+        if not mine and (not entitled or (since and start < since)):
+            continue  # sem direito a férias, ou tiradas antes de o Fin Pro controlar
         absences = max((v.get("faltas") or 0 for v in mine), default=0)
         right, (taken, sold) = rules.vacation_days(absences), _used(mine)
         balance, forming = max(0, right - taken - sold), end >= today
+        begin_by = limit - timedelta(days=balance - 1)  # último dia para começar e ainda tirar tudo dentro do prazo
         if balance == 0 or (since and start < since):
             status = BOOKED if any(as_day(v["data_fim"]) >= today for v in mine) else DONE
         elif forming:
             status = FORMING
         elif since is None:
             status = UNKNOWN
+        elif not limited:
+            status = OPEN
         else:
-            status = OVERDUE if limit < today else NEAR if (limit - today).days <= SOON else OPEN
-        result.append({"inicio": start, "fim": end, "limite": limit, "faltas": absences, "direito": right, "tirados": taken,
-                       "vendidos": sold, "saldo": balance, "situacao": status, "dias_para_o_limite": (limit - today).days,
-                       "avos": rules.worked_twelfths(start, today) if forming else 12,
-                       # último dia para começar e ainda tirar tudo dentro do prazo
-                       "comecar_ate": limit - timedelta(days=balance - 1) if balance else None, "marcadas": mine})
+            status = OVERDUE if limit < today else LATE if begin_by < today else NEAR if (begin_by - today).days <= SOON else OPEN
+        result.append({"inicio": start, "fim": end, "limite": limit if limited else None, "faltas": absences, "direito": right, "tirados": taken,
+                       "vendidos": sold, "saldo": balance, "situacao": status, "dias_para_o_limite": (limit - today).days if limited else None,
+                       "avos": rules.worked_twelfths(start, today) if forming else 12, "comecar_ate": begin_by if balance and limited else None,
+                       # começando amanhã, quantos dias passam do prazo
+                       "em_dobro": max(0, min(balance, (today - limit).days + balance)) if status in (OVERDUE, LATE) else 0, "marcadas": mine})
     unknown = [p for p in result if p["situacao"] == UNKNOWN and not p["marcadas"]]
     return [p for p in result if p not in unknown[:-1]]  # vários períodos sem informação: basta mostrar o último
 
@@ -67,8 +76,8 @@ def estimate(employee: dict, days: int, sold: int) -> dict | None:
         return None
     per_day = employee["salario"] / 30
     rest, extra = rules.money(per_day * days), rules.money(per_day * sold)
-    return {"base": employee["salario"], "descanso": rest, "vendidos": extra,
-            "terco": rules.money((rest + extra) / 3), "total": rules.money((rest + extra) * 4 / 3)}
+    third = rules.money((rest + extra) / 3) if registry.bond_of(employee) == REGISTERED else 0.0
+    return {"base": employee["salario"], "descanso": rest, "vendidos": extra, "terco": third, "total": rules.money(rest + extra + third)}
 
 
 # --------------------------------------------------------------------------- marcar as férias
@@ -123,10 +132,16 @@ def prepare(data: dict, employee: dict, entries: list[dict], id_: int | None = N
         warnings.append(f"Este período só se completa em {period[1]:%d/%m/%Y}: seriam férias antecipadas.")
     elif end > period[2]:
         warnings.append(f"O prazo deste período é {period[2]:%d/%m/%Y}: os dias depois dele são pagos em dobro.")
-    if start > date.today() and (start - date.today()).days < 30:
+    if start > date.today() and notice_until(start) < date.today():
         warnings.append("O aviso de férias deve ser entregue com 30 dias de antecedência.")
-    return {"periodo_inicio": period[0], "periodo_fim": period[1], "faltas": absences, "data_inicio": start, "data_fim": end, "dias": days,
-            "dias_vendidos": sold, "observacoes": text(data.get("observacoes"), 300)}, warnings
+    fields = {"periodo_inicio": period[0], "periodo_fim": period[1], "faltas": absences, "data_inicio": start, "data_fim": end, "dias": days,
+              "dias_vendidos": sold, "observacoes": text(data.get("observacoes"), 300)}
+    return fields, warnings if registry.bond_of(employee) == REGISTERED else []
+
+
+def notice_until(start: date) -> date:
+    """Último dia para entregar o aviso de férias."""
+    return start - timedelta(days=NOTICE_DAYS)
 
 
 def pay_until(start: date) -> date:
@@ -152,11 +167,21 @@ def save(data: dict, user: str, id_: int | None = None, only_check: bool = False
         fields, warnings = prepare(merged, employee, entries, id_)
         result = {"avisos": warnings, "estimativa": estimate(employee, fields["dias"], fields["dias_vendidos"]),
                   "data_fim": fields["data_fim"], "retorno": fields["data_fim"] + timedelta(days=1),
-                  "aviso_ate": fields["data_inicio"] - timedelta(days=30),
-                  "pagar_ate": pay_until(fields["data_inicio"])}
+                  "aviso_ate": notice_until(fields["data_inicio"]), "pagar_ate": pay_until(fields["data_inicio"])}
+        if current.get("aviso_entregue") and fields["data_inicio"] != as_day(current["data_inicio"]):
+            fields["aviso_entregue"] = None  # o aviso que a pessoa recebeu tem a data antiga
         if not only_check:
             result["ferias"] = write(operations(fields, employee, entries, id_), user)[0]
         return result
+
+
+def notice_given(id_: int, day: date | None, user: str) -> dict:
+    """Guarda o dia em que a pessoa recebeu o aviso de férias. ``None`` = ainda não recebeu."""
+    if day and day > date.today():
+        raise EmployeeError(422, "data_futura", "O dia da entrega do aviso ainda não chegou.")
+    with lock:
+        get(id_, SHEET)
+        return write([change(SHEET, id_, {"aviso_entregue": day})], user)[0]
 
 
 def delete(id_: int, user: str) -> dict:
@@ -171,20 +196,26 @@ def delete(id_: int, user: str) -> dict:
 def overview() -> dict:
     """As férias de quem trabalha na empresa, com o que está marcado e o que precisa de atenção primeiro."""
     everyone, today = rows(SHEET), date.today()
-    people = []
-    for employee in registry.employees():
-        if employee["situacao"] != "Ativo":
-            continue
+    people, team = [], {e["id"]: e for e in registry.employees()}
+    for employee in team.values():
         entries = entries_of(employee["id"], everyone)
+        if employee["situacao"] != "Ativo" or not (entries or registry.has(employee, VACATION)):
+            continue
         mine = periods(employee, entries, today)
         people.append({"funcionario_id": employee["id"], "funcionario": employee["nome"],
                        "admissao": as_day(employee.get("admissao")), "periodos": mine,
                        "desde_opcoes": [start for start, _, _ in rules.acquisition_periods(as_day(employee["admissao"]), today)]
                        if employee.get("admissao") else [],
                        "precisa_informar": "ferias_desde" in employee["falta"]})
-    order = {OVERDUE: 0, NEAR: 1, UNKNOWN: 2, OPEN: 3, FORMING: 4, BOOKED: 5, DONE: 6}
-    people.sort(key=lambda p: (min((order[x["situacao"]] for x in p["periodos"]), default=7),
-                               min((x["limite"] for x in p["periodos"] if x["saldo"]), default=date.max), registry.plain(p["funcionario"])))
-    schedule = [{**v, "situacao": "Em férias" if as_day(v["data_inicio"]) <= today else "Marcada", "pagar_ate": pay_until(as_day(v["data_inicio"]))}
-                for v in sorted(everyone, key=lambda v: as_day(v["data_inicio"]) or date.min) if (as_day(v["data_fim"]) or date.min) >= today]
+    order = {OVERDUE: 0, LATE: 1, NEAR: 2, UNKNOWN: 3, OPEN: 4, FORMING: 5, BOOKED: 6, DONE: 7}
+    people.sort(key=lambda p: (min((order[x["situacao"]] for x in p["periodos"]), default=8),
+                               min((x["limite"] or date.max for x in p["periodos"] if x["saldo"]), default=date.max),
+                               registry.plain(p["funcionario"])))
+    schedule = []
+    for v in sorted(everyone, key=lambda v: as_day(v["data_inicio"]) or date.min):
+        start = as_day(v["data_inicio"])
+        if start and (as_day(v["data_fim"]) or date.min) >= today:
+            schedule.append({**v, "situacao": "Em férias" if start <= today else "Marcada", "pagar_ate": pay_until(start),
+                             # o recesso do estagiário não tem aviso
+                             "aviso_ate": notice_until(start) if registry.bond_of(team.get(v["funcionario_id"], {})) == REGISTERED else None})
     return {"pessoas": people, "agenda": schedule}

@@ -23,12 +23,13 @@ export async function load() {
 function paint(target) {
   const p = data.funcionario;
   const left = p.situacao !== "Ativo";
-  const facts = [["CPF", esc(p.cpf) || "—"], ["Admissão", dataBR(p.admissao)], ...(p.desligamento ? [["Saída", dataBR(p.desligamento)]] : []),
+  const facts = [["Vínculo", esc(p.vinculo)], ["CPF", esc(p.cpf) || "—"], ["Admissão", dataBR(p.admissao)], ...(p.desligamento ? [["Saída", dataBR(p.desligamento)]] : []),
+    ...(p.afastado_desde ? [["Afastamento", `${dataBR(p.afastado_desde)} até ${p.afastado_ate ? dataBR(p.afastado_ate) : "voltar"}`]] : []),
     ["Código na folha", esc(p.codigo) || "—"], ["Departamento", esc(p.departamento) || "—"], ["Empresa que registra", esc(p.empregador) || "—"],
     ["Centro de custo", esc(p.centro_custo) || "—"], ...(p.observacoes ? [["Observações", esc(p.observacoes)]] : [])];
   target.innerHTML = `
     <section class="card rh-ficha"><div class="rh-ficha-topo"><a class="btn-icone" href="${PAGE}?aba=cadastro" title="Voltar ao cadastro" aria-label="Voltar ao cadastro">${icone("chevron-esq", 18)}</a>
-      <div><h2>${esc(p.nome)}</h2><p class="sutil">${esc(p.cargo) || "Função não informada"} <span class="chip ${left ? "apagado" : "ok"}">${esc(p.situacao)}</span></p></div><span class="espaco"></span>
+      <div><h2>${esc(p.nome)}</h2><p class="sutil">${esc(p.cargo) || "Função não informada"} <span class="chip ${left ? "apagado" : "ok"}">${esc(p.situacao)}</span>${p.afastado ? ` <span class="chip aviso">Afastado</span>` : ""}</p></div><span class="espaco"></span>
       <button class="btn btn-sm" data-acao="editar-funcionario" data-id="${p.id}">${icone("editar", 15)} Editar</button>
       ${data.holerites.length ? `<a class="btn btn-sm btn-fantasma" href="${API}/holerites/exportar?funcionario_id=${p.id}">${icone("planilha", 15)} Excel dos holerites</a>` : ""}</div>
       <dl class="rh-dados">${facts.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>${missingHtml(p)}</section>

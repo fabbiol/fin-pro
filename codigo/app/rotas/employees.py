@@ -40,7 +40,10 @@ class Person(BaseModel):
 
 
 class EmployeeInput(Person):
+    vinculo: str | None = Field(None, max_length=20)
     desligamento: date | None = None
+    afastado_desde: date | None = None
+    afastado_ate: date | None = None
     salario: float | None = None
     diaria_fixa: float | None = None
     centro_custo: str | None = Field(None, max_length=200)
@@ -57,6 +60,10 @@ class VacationInput(BaseModel):
     dias_vendidos: int | None = Field(None, ge=0, le=10)
     faltas: int | None = Field(None, ge=0, le=366)
     observacoes: str | None = Field(None, max_length=500)
+
+
+class NoticeInput(BaseModel):
+    data: date | None = None  # o dia em que o aviso de férias foi entregue
 
 
 class PayslipItem(BaseModel):
@@ -110,7 +117,7 @@ class Drafts(BaseModel):
 
 
 class Chosen(BaseModel):
-    """Os holerites marcados na tela."""
+    """Os holerites (ou as pessoas) marcados na tela."""
     ids: list[int] = Field(..., min_length=1, max_length=1000)
 
 
@@ -193,7 +200,7 @@ def summary():
 
 @router.get("")
 def list_employees():
-    return {"funcionarios": registry.employees()}
+    return {"funcionarios": registry.employees(), "reajustes": payslips.raises()}
 
 
 @router.post("", status_code=201)
@@ -201,6 +208,14 @@ def create_employee(data: EmployeeInput, request: Request):
     employee = registry.save(data.model_dump(exclude_unset=True, exclude={"recalcular_desde"}), autor(request))
     log.info("Funcionário %s cadastrado (%s)", employee["id"], autor(request))
     return employee
+
+
+@router.post("/salarios")
+def update_salaries(data: Chosen, request: Request):
+    """Passa para o cadastro o salário do último holerite das pessoas escolhidas."""
+    changed = payslips.apply_raises(data.ids, autor(request))
+    log.info("Salário de %d funcionário(s) atualizado pelo holerite (%s)", changed, autor(request))
+    return {"alterados": changed}
 
 
 @router.get("/{id_:int}")
@@ -423,6 +438,14 @@ def change_vacation(id_: int, data: VacationInput, request: Request):
     result = vacation.save(data.model_dump(exclude_unset=True, exclude={"funcionario_id"}), autor(request), id_)
     log.info("Férias %s alteradas (%s)", id_, autor(request))
     return result
+
+
+@router.post("/ferias/{id_:int}/aviso")
+def give_vacation_notice(id_: int, data: NoticeInput, request: Request):
+    """Marca o dia em que a pessoa recebeu (e assinou) o aviso de férias."""
+    found = vacation.notice_given(id_, data.data, autor(request))
+    log.info("Aviso das férias %s %s (%s)", id_, "entregue" if data.data else "ainda não entregue", autor(request))
+    return found
 
 
 @router.delete("/ferias/{id_:int}", status_code=204)

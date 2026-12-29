@@ -1,6 +1,7 @@
-"""Cadastro dos funcionários: dados, situação, valor da diária e o que ainda falta informar.
+"""Cadastro dos funcionários: dados, vínculo, situação, valor da diária e o que ainda falta informar.
 
 * A situação (Ativo ou Saiu) vem da data de saída, então não tem como ficar errada.
+* O vínculo diz o que esperar da pessoa: só quem é registrado tem holerite, férias e 13º. Sem ele, a pessoa é registrada.
 * A diária da Prestação de Serviço é a digitada (aqui ou no resumo do período) ou, sem ela, a do salário (÷ 26, com 50% a mais).
 * Mudou o salário ou a diária? As horas já lançadas continuam com a diária que tinham, a menos que a pessoa peça para
   recalcular a partir de um período.
@@ -17,7 +18,7 @@ from ..boleto.texto import cnpj_valido
 from ..pix import cpf_valido
 from . import labor_rules as rules
 from .base import EmployeeError, add, as_day, center, change, get, lock, remove, rows, service_center, text, write
-from .models import OVERTIME
+from .models import BONDS, OVERTIME, PAYMENT, REGISTERED, THIRTEENTH, VACATION
 from .payslip_reader import name_parts, plain
 
 SHEET = "funcionarios"
@@ -44,6 +45,21 @@ def worked_in(employee: dict, first: date, last: date) -> bool:
     return (admission is None or admission <= last) and (departure is None or departure >= first)
 
 
+def away(employee: dict, first: date, last: date) -> bool:
+    """Está afastado (INSS ou licença) em todos os dias entre as duas datas?"""
+    since, until = as_day(employee.get("afastado_desde")), as_day(employee.get("afastado_ate"))
+    return since is not None and since <= first and (until is None or until >= last)
+
+
+def bond_of(employee: dict) -> str:
+    return employee["vinculo"] if employee.get("vinculo") in BONDS else REGISTERED
+
+
+def has(employee: dict, kind: str) -> bool:
+    """O vínculo da pessoa dá direito a isto? ``kind``: ``PAYMENT`` (holerite todo mês), ``VACATION`` ou ``THIRTEENTH``."""
+    return kind in BONDS[bond_of(employee)]
+
+
 def daily_of(employee: dict) -> float | None:
     """A diária da pessoa na Prestação de Serviço: a digitada ou a do salário. ``None`` = não há nenhum dos dois no cadastro."""
     return employee.get("diaria_fixa") or (rules.daily_rate(employee["salario"]) if employee.get("salario") else None)
@@ -58,23 +74,25 @@ def open_since(employee: dict) -> date | None:
 
 
 def missing(employee: dict) -> list[str]:
-    """O que falta no cadastro para as contas da Prestação de Serviço, das férias e do 13º saírem certas."""
+    """O que falta no cadastro para reconhecer o holerite e para as contas saírem certas. De quem não tem férias, por exemplo, a
+    admissão não faz falta."""
     if not is_active(employee) and as_day(employee.get("desligamento")):
         return []
-    gaps = [key for key in ("cpf", "admissao") if not employee.get(key)]
-    if not daily_of(employee):
+    needed = {"cpf": PAYMENT, "admissao": VACATION}
+    gaps = [key for key, kind in needed.items() if has(employee, kind) and not employee.get(key)]
+    if has(employee, THIRTEENTH) and not daily_of(employee):
         gaps.append("salario")
-    if employee.get("admissao") and open_since(employee) is None:
+    if has(employee, VACATION) and employee.get("admissao") and open_since(employee) is None:
         gaps.append("ferias_desde")
     return gaps
 
 
 def public(employee: dict) -> dict:
-    """O funcionário como a tela mostra: com a situação, a diária e o que falta informar."""
-    departure = as_day(employee.get("desligamento"))
+    """O funcionário como a tela mostra: com o vínculo, a situação, a diária e o que falta informar."""
+    departure, today = as_day(employee.get("desligamento")), date.today()
     gaps = missing(employee)
-    return {**employee, "situacao": "Saiu" if departure and departure < date.today() else "Ativo",
-            "diaria": daily_of(employee), "falta": gaps, "falta_texto": [LABELS[key] for key in gaps]}
+    return {**employee, "vinculo": bond_of(employee), "situacao": "Saiu" if departure and departure < today else "Ativo",
+            "afastado": away(employee, today, today), "diaria": daily_of(employee), "falta": gaps, "falta_texto": [LABELS[key] for key in gaps]}
 
 
 def employees() -> list[dict]:
@@ -153,12 +171,20 @@ def clean(data: dict, current: dict | None = None) -> dict:
         if fields["empregador_cnpj"] and not cnpj_valido(fields["empregador_cnpj"]):
             raise EmployeeError(422, "cnpj_invalido", "O CNPJ do empregador não confere. Verifique os números.")
 
+    if "vinculo" in data:
+        fields["vinculo"] = data["vinculo"] or REGISTERED
+        if fields["vinculo"] not in BONDS:
+            raise EmployeeError(422, "vinculo_invalido", "Escolha o vínculo na lista.")
+
     admission, departure = as_day(merged.get("admissao")), as_day(merged.get("desligamento"))
     if admission and not date(1950, 1, 1) <= admission <= date.today() + timedelta(days=366):
         raise EmployeeError(422, "admissao_invalida", "Confira a data de admissão.")
     if departure and admission and departure < admission:
         raise EmployeeError(422, "saida_invalida", "A data de saída não pode ser antes da admissão.")
-    fields.update({key: as_day(data[key]) for key in ("admissao", "desligamento") if key in data})
+    since, until = as_day(merged.get("afastado_desde")), as_day(merged.get("afastado_ate"))
+    if until and (since is None or until < since):
+        raise EmployeeError(422, "afastamento_invalido", "Confira o afastamento: informe o primeiro dia e, se já souber, o último.")
+    fields.update({key: as_day(data[key]) for key in ("admissao", "desligamento", "afastado_desde", "afastado_ate") if key in data})
 
     for key, label, limit in (("salario", "salário", MAX_SALARY), ("diaria_fixa", "valor da diária", MAX_DAILY)):
         if key in data:

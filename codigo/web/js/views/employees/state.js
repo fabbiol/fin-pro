@@ -24,6 +24,9 @@ const PAYSLIP_TYPES = [PAYMENT, VACATION, THIRTEENTH, SERVICE, "Adiantamento", "
 export const INSTALLMENTS = ["1ª parcela", "2ª parcela", "Parcela única"];
 export const PENDING = "Pendente";
 export const PAID = "Pago";
+export const REGISTERED = "Registrado";
+export const BONDS = { [REGISTERED]: "Tem holerite, férias e 13º.", "Diarista": "Sem holerite, férias nem 13º.", "Estagiário": "Tem holerite e recesso, sem 13º.",
+  "Prestador": "Sem holerite, férias nem 13º.", "Sócio": "Tem só o holerite (pró-labore)." };
 
 // Uma cor fixa para cada tipo, na ordem em que foram conferidas (daltonismo e contraste, nos temas claro e escuro)
 export const SERIES = [
@@ -37,9 +40,10 @@ export const colorOf = (kind) => (SERIES.find((s) => s.chave === kind) || SERIES
 
 /**
  * root: elemento da tela (null = a pessoa saiu dela) · tab: seção aberta · people: o cadastro, como veio do servidor ·
- * redraw/open: preenchidos em mount.js (redesenhar a seção; abrir de novo com outros filtros)
+ * raises: quem teve reajuste no holerite e não no cadastro · redraw/open: preenchidos em mount.js (redesenhar a seção; abrir de
+ * novo com outros filtros)
  */
-export const view = { root: null, tab: "resumo", people: [], redraw: async () => {}, open: async () => {} };
+export const view = { root: null, tab: "resumo", people: [], raises: [], redraw: async () => {}, open: async () => {} };
 
 /** Abre uma seção da tela. `query`: o que vem depois de "?", ex.: "aba=holerites&mes=2026-11". */
 export function goTo(query) {
@@ -49,7 +53,7 @@ export function goTo(query) {
 }
 
 export async function loadPeople() {
-  view.people = (await api.get(API)).funcionarios;
+  ({ funcionarios: view.people, reajustes: view.raises } = await api.get(API));
   return view.people;
 }
 
@@ -161,10 +165,11 @@ export function personCell(id, name) {
 export const typeTag = (kind, installment = "") => `<span class="rh-tipo"><i style="background:${colorOf(kind)}"></i>${esc(kind)}</span>${
   installment ? `<div class="sutil">${esc(installment)}</div>` : ""}`;
 
-/** A situação do pagamento de um holerite, em texto e cor. */
+/** A situação do pagamento de um holerite, em texto e cor. Sem o dia informado, aparece o prazo da lei. */
 export function paymentStatus(payslip) {
   if (payslip.status === PAID) return `<span class="chip ok">Pago</span><div class="sutil">em&nbsp;${dataBR(payslip.data_pagamento)}</div>`;
-  const day = payslip.vencimento ? `<div class="sutil">${payslip.atrasado ? "era&nbsp;para" : "para"}&nbsp;${dataBR(payslip.vencimento)}</div>` : "";
+  const [before, after] = payslip.vencimento ? ["para", "era&nbsp;para"] : ["até", "prazo:"];
+  const day = payslip.pagar_ate ? `<div class="sutil">${payslip.atrasado ? after : before}&nbsp;${dataBR(payslip.pagar_ate)}</div>` : "";
   return `<span class="chip ${payslip.atrasado ? "erro" : "aviso"}">${payslip.atrasado ? "Atrasado" : "A pagar"}</span>${day}`;
 }
 

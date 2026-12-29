@@ -36,6 +36,7 @@ CITY_HOLIDAYS = (("Falecimento do Padre Thiago Cheza", "02-27"), ("Emancipação
                  ("Corpus Christi", "pascoa+60"), ("Aniversário do Município", "10-28"))
 FULL_VACATION = 30
 THIRTEENTH_FIRST, THIRTEENTH_SECOND = (11, 30), (12, 20)  # prazos das duas parcelas do 13º
+MINIMUM_WAGE = {2026: 1621.00, 2027: 1743.00}  # Decreto 13.219/2026: o de 2027 vale a partir de 1º de janeiro
 # As tabelas de cada ano, para estimar os descontos do 13º. Um ano que ainda não está aqui usa a mais nova que houver.
 TAX_TABLES = {2026: {
     "inss": (("1621.00", "7.5"), ("2902.84", "9"), ("4354.27", "12"), ("8475.55", "14")),  # até quanto vai a faixa e a alíquota dela
@@ -246,6 +247,12 @@ def thirteenth_deadline(year: int, installment: int) -> date:
     """Último dia para pagar a parcela, já antecipado quando cai em fim de semana ou feriado."""
     month, day = THIRTEENTH_FIRST if installment == 1 else THIRTEENTH_SECOND
     return previous_business_day(date(year, month, day))
+
+
+def minimum_wage(year: int) -> tuple[int, float]:
+    """O salário mínimo do ano: ``(ano do valor, valor)``. Sem o do ano aqui, vale o mais novo que houver."""
+    known = max((y for y in MINIMUM_WAGE if y <= year), default=min(MINIMUM_WAGE))
+    return known, MINIMUM_WAGE[known]
 
 
 def tax_year(year: int) -> int:

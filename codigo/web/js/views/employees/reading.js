@@ -112,6 +112,8 @@ const kept = () => drafts.filter((d) => d.keep);
 const nameOf = (d) => (d.person === NEW ? d.newPerson.nome : personOf(d.person)?.nome) || d.nome || "Sem nome";
 const noInstallment = (d) => d.tipo === THIRTEENTH && !d.parcela;
 const doubt = (d) => Boolean(d.problem || d.avisos.length || d.repetido || d.twin || !d.person || !d.competencia || !d.valor || noInstallment(d));
+/** O salário base do holerite é outro: houve reajuste, ou o cadastro está errado. */
+const salaryChanged = (d) => Boolean(d.salary && personOf(d.person)?.salario && Math.abs(personOf(d.person).salario - d.salary) >= 0.01);
 const draftOfElement = (el) => drafts.find((d) => d.key === el.closest("[data-rascunho]")?.dataset.rascunho);
 const groupOfElement = (el) => drafts.filter((d) => d.group.key === el.closest("[data-grupo]").dataset.grupo);
 
@@ -148,6 +150,7 @@ function reviewHtml() {
   const dates = [...new Set(drafts.map((d) => d.data_pagamento).filter(Boolean))];
   const suggested = dates.length === 1 && payment.data !== dates[0] && dates[0] <= hojeISO() ? dates[0] : "";
   const shown = onlyDoubts && doubts ? drafts.filter(doubt) : drafts;
+  const raised = kept().filter(salaryChanged);
   return `
     <section class="card rh-conferir">
       <div class="card-cabecalho"><h3>${icone("scan", 17)} Confira ${count(drafts.length, "holerite", "holerites")} antes de guardar</h3>
@@ -157,6 +160,8 @@ function reviewHtml() {
         <div data-mudar="pagamento-de-todos">${paymentFields("rh-pago", payment)}</div>
         ${suggested ? `<div class="sugestoes">No holerite está a data ${dataBR(suggested)}.
           <button class="sugestao" data-acao="usar-data-do-holerite" data-dia="${suggested}">Já paguei nesse dia</button></div>` : ""}
+        ${raised.length > 1 ? `<label class="rh-marcar"><input type="checkbox" data-mudar="salario-de-todos" ${raised.every((d) => d.updateSalary) ? "checked" : ""}>
+          O salário de <strong>${raised.length} pessoas</strong> mudou neste holerite: atualizar todos no cadastro</label>` : ""}
         ${drafts.length > 5 && doubts ? `<div class="chips-situacao">
           <button class="chip-filtro ${onlyDoubts ? "" : "ativo"}" data-acao="ver-todos-rascunhos">Todos (${drafts.length})</button>
           <button class="chip-filtro ${onlyDoubts ? "ativo" : ""}" data-acao="ver-duvidas">Precisam de atenção (${doubts})</button></div>` : ""}
@@ -234,10 +239,9 @@ function notesHtml(d) {
   if (d.person === NEW) {
     notes.push(notice("info", `<strong>Pessoa nova.</strong> ${esc([d.newPerson.nome || "Ela", d.newPerson.cargo].filter(Boolean).join(", "))}${d.newPerson.cargo ? "," : ""} entra no cadastro ao guardar${d.open ? "" : " (abra para ver os dados)"}.`));
   }
-  const person = personOf(d.person);
-  if (person?.salario && d.salary && Math.abs(person.salario - d.salary) >= 0.01) {
+  if (salaryChanged(d)) {
     notes.push(`<label class="rh-marcar"><input type="checkbox" data-mudar="marca-rascunho" data-campo="updateSalary" ${d.updateSalary ? "checked" : ""}>
-      Mudar o salário do cadastro de ${brl(person.salario)} para <strong>${brl(d.salary)}</strong> (marque só se for o salário de hoje)</label>`);
+      Mudar o salário do cadastro de ${brl(personOf(d.person).salario)} para <strong>${brl(d.salary)}</strong> (marque só se for o salário de hoje)</label>`);
   }
   if (d.tipo === VACATION) {
     notes.push(hasVacationDates(d)
@@ -444,7 +448,15 @@ export const actions = {
     Object.assign(d, { repeat: button.dataset.valor, keep: button.dataset.valor !== "skip", problem: "" });
     repaint(d, `[data-valor=${d.repeat}]`);
   },
-  "marca-rascunho": (input) => { draftOfElement(input)[input.dataset.campo] = input.checked; },
+  "marca-rascunho": (input) => {
+    draftOfElement(input)[input.dataset.campo] = input.checked;
+    const all = view.root.querySelector("[data-mudar=salario-de-todos]");
+    if (all) all.checked = kept().filter(salaryChanged).every((d) => d.updateSalary);
+  },
+  "salario-de-todos": (input) => {
+    kept().filter(salaryChanged).forEach((d) => { d.updateSalary = input.checked; });
+    view.redraw();
+  },
   "pessoa-nova": (input) => { draftOfElement(input).newPerson[input.dataset.campo] = input.value.trim(); },
   "campo-rascunho": (input) => {
     const d = draftOfElement(input);
