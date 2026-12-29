@@ -60,7 +60,7 @@ def test_o_scan_com_todos_os_assinados_se_separa_por_pessoa(client, paid):  # no
     assert (saved.json()["assinados"], saved.json()["substituidos"], saved.json()["novos_funcionarios"]) == (3, 0, 0)
     now = _by_name(client)
     changed = {name for old, new in zip(paid.values(), now.values(), strict=True) for name in new if new[name] != old[name]}
-    assert changed <= {"assinado", "assinado_nome", "tem_assinado", "data_alteracao"} and all(p["tem_assinado"] for p in now.values())
+    assert changed <= {"assinado", "assinado_nome", "tem_assinado", "atualizado_em"} and all(p["tem_assinado"] for p in now.values())
     assert client.get(URL).json()["funcionarios"] == people
     for payslip in now.values():
         opened = client.get(f"{URL}/holerites/{payslip['id']}/assinado")
