@@ -14,8 +14,9 @@ from app import acesso, contexto, main, relatorio_geral, usuarios
 from app.arquivos import RepositorioArquivos
 from app.banco import BancoBoletos
 from app.boleto import leitores
-from app.employees import advances, base, overtime, overview, payslips, receipts, registry, vacation
+from app.employees import advances, base, holidays, overtime, overview, payslips, receipts, registry, reports, vacation
 from app.employees.models import EMPLOYEE_SHEETS, OVERTIME
+from app.rotas import employees as routes
 
 URL = "/api/funcionarios"
 TODAY = date(2026, 12, 28)  # segunda-feira; o período aberto da Prestação de Serviço é o de dezembro/janeiro
@@ -38,7 +39,7 @@ def system(tmp_path, monkeypatch):
     monkeypatch.setattr(contexto, "funcionarios", bank)
     monkeypatch.setattr(contexto, "planilha", accounts)
     monkeypatch.setattr(contexto, "holerites", RepositorioArquivos(tmp_path / "holerites"))
-    for module in (advances, base, overtime, overview, payslips, receipts, registry, vacation):
+    for module in (advances, base, holidays, overtime, overview, payslips, receipts, registry, reports, routes, vacation):
         monkeypatch.setattr(module, "date", FrozenDate)
     yield bank
     bank.parar()
