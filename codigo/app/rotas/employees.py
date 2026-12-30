@@ -1,4 +1,4 @@
-"""API da aba Funcionários: cadastro, holerites, Prestação de Serviço, férias, 13º e o resumo.
+"""API da aba Funcionários: cadastro, holerites, Prestação de Serviço, férias, 13º, vales, feriados e o resumo.
 
 Tudo aqui exige a permissão "funcionarios" (veja ``acesso.permissao_da_rota``). Os holerites ficam numa pasta própria, que a
 rota geral dos arquivos não abre. O registro do servidor recebe só os números dos cadastros, nunca nomes ou valores.
@@ -9,15 +9,17 @@ from __future__ import annotations
 
 import logging
 from datetime import date
+from typing import Literal
 
 from fastapi import APIRouter, File, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import contexto as ctx
-from ..employees import overtime, overview, payslips, registry, reports, vacation
+from ..employees import advances, holidays, overtime, overview, payments, payroll_check, payslips, receipts, registry, reports, vacation
 from ..employees import labor_rules as rules
 from ..employees.base import EmployeeError, as_day, get, month_name, valid_month
+from ..employees.models import PAYMENT
 from ..tarefas import ErroTarefa
 from .comprovantes import _validar as validate_file
 from .comum import XLSX, anexo, autor, erro
@@ -40,9 +42,14 @@ class Person(BaseModel):
 
 
 class EmployeeInput(Person):
+    vinculo: str | None = Field(None, max_length=20)
     desligamento: date | None = None
+    afastado_desde: date | None = None
+    afastado_ate: date | None = None
     salario: float | None = None
     diaria_fixa: float | None = None
+    pix_tipo: Literal["cpf_cnpj", "celular", "email", "aleatoria", ""] | None = None
+    pix_chave: str | None = Field(None, max_length=120)
     centro_custo: str | None = Field(None, max_length=200)
     ferias_desde: date | None = None
     observacoes: str | None = Field(None, max_length=1000)
@@ -57,6 +64,22 @@ class VacationInput(BaseModel):
     dias_vendidos: int | None = Field(None, ge=0, le=10)
     faltas: int | None = Field(None, ge=0, le=366)
     observacoes: str | None = Field(None, max_length=500)
+
+
+class AdvanceInput(BaseModel):
+    funcionario_id: int | None = None
+    data: date | None = None  # o dia em que o dinheiro foi entregue
+    valor: float | None = None
+    parcelas: int | None = None
+    primeiro_mes: str | None = Field(None, max_length=7)  # AAAA-MM: o holerite do primeiro desconto
+    quitado_em: date | None = None  # o que faltava foi acertado de outro jeito
+    ja_lancado: bool | None = None  # o dinheiro já está em Pagamentos Pix ou no Caixa
+    observacoes: str | None = Field(None, max_length=300)
+    confirmado: bool = False  # a pessoa viu que é repetido e quis lançar mesmo assim
+
+
+class NoticeInput(BaseModel):
+    data: date | None = None  # o dia em que o aviso de férias foi entregue
 
 
 class PayslipItem(BaseModel):
@@ -91,12 +114,14 @@ class PayslipChange(PayslipFields):
 class PayslipDraft(PayslipFields):
     """Um holerite lido e conferido na tela."""
     rascunho: str = Field(..., max_length=40)
+    recebido: str | None = Field(None, max_length=40)  # o arquivo chegou por e-mail ou Telegram: sai da espera ao guardar
     itens: list[PayslipItem] = Field(default_factory=list, max_length=100)
     novo: Person | None = None  # quem ainda não está no cadastro
     lido: Person | None = None  # o que o holerite traz para completar um cadastro que já existe
     atualizar_salario: bool = False
     ferias: VacationInput | None = None
     substitui: int | None = None
+    assinado: bool = False  # o arquivo é o holerite já assinado pela pessoa
 
 
 class PayslipBatch(BaseModel):
@@ -108,8 +133,18 @@ class Drafts(BaseModel):
     rascunhos: list[str] = Field(..., max_length=600)
 
 
+class ReceiptMatch(BaseModel):
+    """O comprovante que esperava e o holerite que ele pagou."""
+    id: str = Field(..., max_length=40)
+    holerite_id: int
+
+
+class ReceiptBatch(BaseModel):
+    comprovantes: list[ReceiptMatch] = Field(..., min_length=1, max_length=300)
+
+
 class Chosen(BaseModel):
-    """Os holerites marcados na tela."""
+    """Os holerites (ou as pessoas) marcados na tela."""
     ids: list[int] = Field(..., min_length=1, max_length=1000)
 
 
@@ -132,6 +167,7 @@ class ServiceCell(BaseModel):
     minutos: int
     antes: int  # o que a tela mostrava, para ninguém gravar por cima do que outra pessoa mudou
     observacoes: str | None = Field(None, max_length=500)
+    adicional: Literal[50, 100] | None = None
 
 
 class ServiceDaily(BaseModel):
@@ -144,6 +180,15 @@ class ServiceSheet(BaseModel):
     mes: str = Field(..., max_length=7)
     celulas: list[ServiceCell] = Field(default_factory=list, max_length=5000)
     diarias: list[ServiceDaily] = Field(default_factory=list, max_length=500)
+
+
+class Holiday(BaseModel):
+    nome: str = Field("", max_length=200)
+    quando: str = Field("", max_length=12)  # "MM-DD" todo ano, "AAAA-MM-DD" uma vez só, "pascoa+60"
+
+
+class HolidayList(BaseModel):
+    feriados: list[Holiday] = Field(..., max_length=100)
 
 
 class ServicePaid(BaseModel):
@@ -183,7 +228,7 @@ def summary():
 
 @router.get("")
 def list_employees():
-    return {"funcionarios": registry.employees()}
+    return {"funcionarios": registry.employees(), "reajustes": payslips.raises()}
 
 
 @router.post("", status_code=201)
@@ -191,6 +236,14 @@ def create_employee(data: EmployeeInput, request: Request):
     employee = registry.save(data.model_dump(exclude_unset=True, exclude={"recalcular_desde"}), autor(request))
     log.info("Funcionário %s cadastrado (%s)", employee["id"], autor(request))
     return employee
+
+
+@router.post("/salarios")
+def update_salaries(data: Chosen, request: Request):
+    """Passa para o cadastro o salário do último holerite das pessoas escolhidas."""
+    changed = payslips.apply_raises(data.ids, autor(request))
+    log.info("Salário de %d funcionário(s) atualizado pelo holerite (%s)", changed, autor(request))
+    return {"alterados": changed}
 
 
 @router.get("/{id_:int}")
@@ -215,18 +268,50 @@ def delete_employee(id_: int, request: Request):
 # --------------------------------------------------------------------------- holerites
 
 
-@router.post("/holerites/ler", status_code=202)
-def read_payslips(arquivo: UploadFile = File(...)):
+def _read(data: bytes, name: str, user: str) -> dict:
     """Lê o arquivo em segundo plano (um PDF com muitas pessoas demora). Nada é guardado na lista ainda."""
-    data, name = ler_upload(arquivo), arquivo.filename or "holerite"
-
     def run(on_progress):
         try:
-            return payslips.read_file(data, name, on_progress)
+            return receipts.read_upload(data, name, user, on_progress)
         except EmployeeError as exc:
             raise ErroTarefa(exc.codigo, str(exc)) from exc
 
     return ctx.tarefas.criar("holerites", run, restrita=True).para_dict()
+
+
+@router.post("/holerites/ler", status_code=202)
+def read_payslips(request: Request, arquivo: UploadFile = File(...)):
+    return _read(ler_upload(arquivo), arquivo.filename or "holerite", autor(request))
+
+
+@router.post("/holerites/recebidos/{id_}/ler", status_code=202)
+def read_received(id_: str, request: Request):
+    """O holerite que chegou por e-mail ou Telegram segue o mesmo caminho do que é enviado aqui: leitura e conferência."""
+    item = next((i for i in payslips.received() if i["id"] == id_ and not i["comprovante"]), None)
+    path = ctx.holerites.caminho_original(item["arquivo_id"]) if item else None
+    if path is None:
+        raise erro(404, "arquivo_nao_encontrado", "Este arquivo não está mais aqui. Ele já foi guardado ou descartado.")
+    return _read(path.read_bytes(), item["nome_arquivo"], autor(request))
+
+
+@router.post("/holerites/recebidos/descartar")
+def discard_received(data: Drafts):
+    return {"descartados": ctx.caixa_entrada.concluir_holerites(set(data.rascunhos), "descartado")}
+
+
+@router.post("/holerites/recebidos/registrar")
+def settle_received(data: ReceiptBatch, request: Request):
+    """Os comprovantes que esperavam dão baixa nos holerites que a pessoa confirmou."""
+    paid = receipts.settle({r.id: r.holerite_id for r in data.comprovantes}, autor(request))
+    log.info("%d holerite(s) com baixa pelo comprovante (%s)", len(paid), autor(request))
+    return {"holerites": paid}
+
+
+@router.post("/holerites/recebidos/{id_}/devolver", status_code=204)
+def give_back_received(id_: str):
+    """O comprovante não era de um funcionário: volta para Recebidos, em Ler boletos."""
+    receipts.give_back(id_)
+    return Response(status_code=204)
 
 
 @router.get("/holerites/ler/{task_id}")
@@ -254,12 +339,15 @@ def discard_drafts(data: Drafts):
 @router.get("/holerites")
 def list_payslips(mes: str = "", ano: str = "", tipo: str = "", funcionario_id: int | None = None, status: str = "", q: str = "",
                   parcela: str = ""):
-    return payslips.search(valid_month(mes), ano if ano.isdigit() and len(ano) == 4 else "", tipo, funcionario_id, status, q, parcela)
+    whole = valid_month(mes) and tipo in ("", PAYMENT) and not (funcionario_id or q)  # a folha do mês inteira, para comparar com a anterior
+    return {**payslips.search(valid_month(mes), ano if ano.isdigit() and len(ano) == 4 else "", tipo, funcionario_id, status, q, parcela),
+            "recebidos": receipts.received(), "mudancas": payroll_check.of_month(valid_month(mes)) if whole else None}
 
 
 @router.post("/holerites", status_code=201)
 def save_payslips(data: PayslipBatch, request: Request):
     result = payslips.save_batch([p.model_dump() for p in data.holerites], data.descartados, autor(request))
+    ctx.caixa_entrada.concluir_holerites({p.recebido for p in data.holerites if p.recebido}, "lancado")
     log.info("%d holerite(s) guardado(s), %d funcionário(s) novo(s) (%s)", len(result["guardados"]), result["novos_funcionarios"], autor(request))
     return result
 
@@ -302,29 +390,39 @@ def change_payslip(id_: int, data: PayslipChange, request: Request):
     return payslip
 
 
-@router.get("/holerites/{id_:int}/arquivo")
-def open_payslip(id_: int):
-    return _open(*payslips.file_of(id_, "arquivo"))
+@router.get("/holerites/{id_:int}/pix")
+def payslip_pix(id_: int):
+    """O recebedor, a chave, o valor e o QR code, para pagar o holerite no aplicativo do banco."""
+    return payments.pix_of(id_)
 
 
-@router.get("/holerites/{id_:int}/comprovante")
-def open_receipt(id_: int):
-    return _open(*payslips.file_of(id_, "comprovante"))
+@router.get("/holerites/{id_:int}/{campo}")
+def open_payslip_file(id_: int, campo: Literal["arquivo", "comprovante", "assinado"]):
+    return _open(*payslips.file_of(id_, campo))
 
 
 @router.post("/holerites/{id_:int}/comprovante")
 def attach_receipt(id_: int, request: Request, arquivo: UploadFile = File(...)):
     data = ler_upload(arquivo)
     validate_file(data)
-    payslip = payslips.attach(id_, data, arquivo.filename or "", autor(request))
+    payslip = receipts.attach(id_, data, arquivo.filename or "", autor(request))
     log.info("Comprovante anexado ao holerite %s (%s)", id_, autor(request))
     return payslip
 
 
-@router.delete("/holerites/{id_:int}/comprovante")
-def detach_receipt(id_: int, request: Request):
-    payslip = payslips.detach(id_, autor(request))
-    log.info("Comprovante tirado do holerite %s (%s)", id_, autor(request))
+@router.post("/holerites/{id_:int}/assinado")
+def attach_signed(id_: int, request: Request, arquivo: UploadFile = File(...)):
+    data = ler_upload(arquivo)
+    validate_file(data)
+    payslip = payslips.sign(id_, data, arquivo.filename or "", autor(request))
+    log.info("Holerite %s assinado guardado (%s)", id_, autor(request))
+    return payslip
+
+
+@router.delete("/holerites/{id_:int}/{campo}")
+def detach_payslip_file(id_: int, campo: Literal["comprovante", "assinado"], request: Request):
+    payslip = payslips.detach(id_, campo, autor(request))
+    log.info("Tirado do holerite %s: %s (%s)", id_, campo, autor(request))
     return payslip
 
 
@@ -396,6 +494,14 @@ def change_vacation(id_: int, data: VacationInput, request: Request):
     return result
 
 
+@router.post("/ferias/{id_:int}/aviso")
+def give_vacation_notice(id_: int, data: NoticeInput, request: Request):
+    """Marca o dia em que a pessoa recebeu (e assinou) o aviso de férias."""
+    found = vacation.notice_given(id_, data.data, autor(request))
+    log.info("Aviso das férias %s %s (%s)", id_, "entregue" if data.data else "ainda não entregue", autor(request))
+    return found
+
+
 @router.delete("/ferias/{id_:int}", status_code=204)
 def delete_vacation(id_: int, request: Request):
     vacation.delete(id_, autor(request))
@@ -415,3 +521,51 @@ def vacation_notice(id_: int):
 def thirteenth(ano: int | None = None):
     year = ano if ano and 2000 <= ano <= date.today().year + 1 else date.today().year
     return overview.thirteenth(year)
+
+
+# --------------------------------------------------------------------------- vales e empréstimos
+
+
+@router.get("/vales")
+def list_advances():
+    found = advances.listing()
+    return {**found, "proxima_folha": advances.next_payroll(found["vales"])}
+
+
+@router.post("/vales", status_code=201)
+def create_advance(data: AdvanceInput, request: Request):
+    saved = advances.save(data.model_dump(exclude_unset=True), autor(request))
+    log.info("Vale lançado (nº %s)", saved["id"])
+    return saved
+
+
+@router.patch("/vales/{id_:int}")
+def update_advance(id_: int, data: AdvanceInput, request: Request):
+    saved = advances.save(data.model_dump(exclude_unset=True), autor(request), id_)
+    log.info("Vale alterado (nº %s)", id_)
+    return saved
+
+
+@router.delete("/vales/{id_:int}", status_code=204)
+def delete_advance(id_: int, request: Request):
+    advances.delete(id_, autor(request))
+    log.info("Vale excluído (nº %s)", id_)
+    return Response(status_code=204)
+
+
+# --------------------------------------------------------------------------- feriados
+
+
+@router.get("/feriados")
+def list_holidays(ano: int | None = None):
+    year = ano or date.today().year
+    if not 2020 <= year <= 2100:
+        raise EmployeeError(422, "ano_invalido", "Ano inválido.")
+    return holidays.of_year(year)
+
+
+@router.put("/feriados")
+def save_holidays(data: HolidayList, request: Request):
+    holidays.save([item.model_dump() for item in data.feriados])
+    log.info("Feriados da cidade mudados por %s: agora são %d", autor(request), len(data.feriados))
+    return holidays.of_year(date.today().year)

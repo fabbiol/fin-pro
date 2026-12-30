@@ -26,7 +26,7 @@ RE_MOEDA_OU_ZERO = re.compile(r"(?<![\d,])(\d{1,3}(?:\.\d{3})+|\d+),(\d{2})(?!\d
 SINAIS_COMPROVANTE = (
     "comprovante", "valor pago", "total pago", "pagamento efetuado", "pagamento realizado", "pagamento concluido",
     "transacao efetuada", "transacao realizada", "transacao concluida", "operacao realizada", "data do pagamento",
-    "data de pagamento", "data do debito", "data da transacao", "data da operacao", "autenticacao", "id da transacao",
+    "data de pagamento", "data do debito", "data da transacao", "data da operacao", "autenticacao", "id da transacao", "id de transacao",
     "id/transacao", "e2e", "end to end", "transferencia realizada", "transferencia enviada", "pix enviado",
     "pix realizado", "pago em", "debitado", "codigo de autenticacao", "numero de controle",
 )
@@ -46,7 +46,8 @@ ROTULO_DESCONTO = r"desconto|abatimento|bonificacao|\(-\)"
 ROTULO_DATA_PAGAMENTO = (r"data d[oea] (pagamento|debito|transacao|operacao|transferencia|efetivacao|pix)|pago em|"
                          r"realizad[oa] em|efetuad[oa] em|debitado em|data/hora|data e hora|horario")
 ROTULO_VENCIMENTO = r"vencimento"
-ROTULO_NOME = r"beneficiario( final)?|favorecido|recebedor|destinatario|nome do recebedor|cedente|razao social|^para\b|^destino\b"
+ROTULO_NOME = (r"beneficiario( final)?|favorecido|recebedor|destinatario|nome do recebedor|quem recebeu|pago para|cedente|razao social|"
+               r"^para\b|^destino\b")
 ROTULO_CHAVE = r"chave( pix)?\b"
 LIMITE_CONFIANCA = 75
 MARGEM_CONFIANCA = 20
@@ -93,7 +94,7 @@ RE_SO_ROTULO = re.compile(r"^(nome|cpf|cnpj|cpf/cnpj|instituicao|banco|agencia|c
 
 def _nome(texto: str) -> str | None:
     texto = (texto or "").rsplit(":", 1)[-1] if ":" in (texto or "") else (texto or "")
-    texto = re.sub(r"^[\s:\-–]+", "", texto)
+    texto = re.sub(r"(?i)^[\s:\-–]+|^\s*nome\s+(?=\S)", "", texto)
     if RE_SO_ROTULO.match(normalizar(texto.strip())):
         return None
     texto = RE_CNPJ.sub("", RE_CPF.sub("", texto)).strip(" :-–|")
@@ -102,11 +103,17 @@ def _nome(texto: str) -> str | None:
     return texto[:80]
 
 
-def eh_comprovante(texto: str) -> bool:
+def _sinais(texto: str, lista: tuple[str, ...]) -> int:
     normal = normalizar(texto or "")
-    sinais = sum(1 for s in SINAIS_COMPROVANTE if s in normal)
-    boleto = sum(1 for s in SINAIS_BOLETO if s in normal)
-    return sinais >= 2 and sinais > boleto
+    return sum(1 for s in lista if s in normal)
+
+
+def eh_comprovante(texto: str) -> bool:
+    return 2 <= _sinais(texto, SINAIS_COMPROVANTE) > _sinais(texto, SINAIS_BOLETO)
+
+
+def parece_boleto(texto: str) -> bool:
+    return _sinais(texto, SINAIS_BOLETO) >= 2
 
 
 def extrair(texto: str, codigos: list[str] | None = None, hoje: date | None = None) -> dict:
@@ -241,6 +248,8 @@ def pontuar(extraido: dict, registro: dict, aba: str) -> tuple[int, list[str]]:
         elif pago is not None and abs(pago - valor) <= 0.01:
             pontos += 40
             motivos.append("mesmo valor")
+        elif aba == "pix" and pago is not None:
+            pontos -= 40  # a mesma pessoa recebe outros Pix: com outro valor, este comprovante deve ser de outro pagamento
         elif pago is not None and valor < pago <= valor * 1.3:
             pontos += 15
             motivos.append("valor com acréscimo")

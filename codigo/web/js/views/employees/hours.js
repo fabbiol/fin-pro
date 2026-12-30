@@ -7,13 +7,15 @@ import { brl, confirmar, dataBR, esc, hojeISO, MESES, numeroBR, parseValor, toas
 import { abrirFormularioPix } from "../pix/formulario.js";
 import {
   API, busy, cellText, count, currentPeriod, duration, empty, formModal, hoursText, isMonth, loadPeople, minutesIn, monthNav, notice,
-  optionLabel, PAGE, personCell, personOf, serviceDays, servicePayment, shiftDay, shiftMonth, view, weekday,
+  optionLabel, PAGE, personCell, personOf, REGISTERED, serviceDays, servicePayment, shiftDay, shiftMonth, view, weekday,
 } from "./state.js";
 
 const DAY_MINUTES = 24 * 60;
 const SERVICE_MINUTES = 8 * 60; // 8 horas = 1 dia trabalhado
 const REASONS = ["Almoço", "Depois do expediente", "Sábado", "Domingo", "Feriado"];
-const NOTHING = { minutes: 0, reason: "", daily: null };
+const USUAL = 50; // o adicional, em %: o de todo dia, que já está no valor da diária
+const REST_DAY = 100; // e o do dia de folga, quando a pessoa não folga outro dia
+const NOTHING = { minutes: 0, reason: "", daily: null, extra: USUAL };
 
 let period = currentPeriod(); // o período aberto na tela
 let today = period; // o período de hoje, quando esta seção foi aberta pela última vez
@@ -22,8 +24,8 @@ let data = null; // o período, como veio do servidor
 let owed = null; // o período anterior, quando ainda falta pagar alguém dele
 let days = []; // as colunas: os dias do período que já chegaram
 let team = []; // as linhas: quem aparece na planilha
-let saved = new Map(); // "pessoa|dia": { minutes, reason, daily }, o que está guardado
-const typed = new Map(); // "pessoa|dia": { minutes, reason, daily, text, problem }, o que mudou na tela e ainda não foi guardado
+let saved = new Map(); // "pessoa|dia": { minutes, reason, daily, extra }, o que está guardado
+const typed = new Map(); // "pessoa|dia": { minutes, reason, daily, extra, text, problem }, o que mudou na tela e ainda não foi guardado
 const dailies = new Map(); // pessoa: o texto digitado em "Valor da diária" que ainda não foi guardado
 let selected = ""; // a célula de que a linha de detalhes fala
 let drawnSummary = ""; // o resumo como foi desenhado pela última vez
@@ -41,7 +43,7 @@ const isWrong = ({ minutes }) => Number.isNaN(minutes) || minutes > DAY_MINUTES;
 function change(key, fields) {
   const before = saved.get(key) || NOTHING;
   const now = { ...cellOf(key), problem: "", ...fields };
-  if (now.minutes === before.minutes && (!now.minutes || now.reason === before.reason)) typed.delete(key);
+  if (now.minutes === before.minutes && (!now.minutes || (now.reason === before.reason && now.extra === before.extra))) typed.delete(key);
   else typed.set(key, now);
 }
 
@@ -52,20 +54,26 @@ const totalOf = (id) => data.pessoas.find((p) => p.funcionario_id === id);
 const savedDaily = (id) => totalOf(id)?.diaria || personOf(id).diaria || null;
 const dailyOf = (id) => (dailies.has(id) ? parseValor(dailies.get(id)) || null : savedDaily(id));
 
+/** A diária em centavos. No dia de folga pago com 100%, R$ 150,00 viram R$ 200,00. */
+const rateOf = (daily, extra) => (extra === REST_DAY ? Math.round((Math.round(daily * 100) * 4) / 3) : Math.round(daily * 100));
+const sumOf = (list, name) => list.reduce((sum, item) => sum + item[name], 0);
+
 /** A conta de uma pessoa com o que está na tela, igual à do servidor: horas ÷ 8 × diária, com meio centavo para cima. */
 function accountOf(id) {
-  const parts = new Map(); // diária: minutos. Só há mais de uma quando ela mudou no meio do período
+  const found = new Map(); // só há mais de uma parte quando a diária mudou no meio do período ou um dia vale 100%
   days.forEach((day) => {
-    const cell = cellOf(keyOf(id, day));
-    const daily = (!dailies.has(id) && cell.daily) || dailyOf(id);
-    if (cell.minutes) parts.set(daily, (parts.get(daily) || 0) + cell.minutes);
+    const { minutes, extra, daily: own } = cellOf(keyOf(id, day));
+    if (!minutes) return;
+    const daily = (!dailies.has(id) && own) || dailyOf(id);
+    const part = found.get(`${daily} ${extra}`) || { rate: rateOf(daily, extra), extra, minutes: 0 };
+    part.minutes += minutes;
+    found.set(`${daily} ${extra}`, part);
   });
-  const cents = [...parts].reduce((sum, [daily, minutes]) => sum + Math.round((minutes * Math.round(daily * 100)) / SERVICE_MINUTES), 0);
-  return { id, parts, minutes: [...parts.values()].reduce((sum, minutes) => sum + minutes, 0), total: cents / 100 };
+  const parts = [...found.values()];
+  return { id, parts, minutes: sumOf(parts, "minutes"), total: parts.reduce((sum, { rate, minutes }) => sum + Math.round((minutes * rate) / SERVICE_MINUTES), 0) / 100 };
 }
 
 const accounts = () => team.map(accountOf).filter(({ minutes }) => minutes);
-const sumOf = (list, name) => list.reduce((sum, item) => sum + item[name], 0);
 const daysText = (minutes) => serviceDays(minutes / SERVICE_MINUTES);
 
 // ------------------------------------------------------------------ abrir um período
@@ -108,7 +116,7 @@ function arrive(next, fresh, before, person) {
   [period, data, owed] = [next, fresh, before];
   days = [];
   for (let day = data.inicio; day <= data.fim && day <= hojeISO(); day = shiftDay(day, 1)) days.push(day);
-  saved = new Map(data.lancamentos.map((h) => [keyOf(h.funcionario_id, h.data), { minutes: h.minutos, reason: h.observacoes || "", daily: h.diaria }]));
+  saved = new Map(data.lancamentos.map((h) => [keyOf(h.funcionario_id, h.data), { minutes: h.minutos, reason: h.observacoes || "", daily: h.diaria, extra: h.adicional }]));
   team = [...new Set([...team, ...data.equipe, person])].filter((id) => personOf(id)); // quem já estava na tela continua, mesmo sem horas
   if (!personOf(personIn(selected))) selected = "";
   dailies.forEach((text, id) => { if (!personOf(id)) dailies.delete(id); });
@@ -162,6 +170,8 @@ const periodHtml = () => `<section class="card barra-filtros caixa-periodo">
 const dayLabel = (day) => `${day.slice(8)}/${MESES[Number(day.slice(5, 7)) - 1]}`;
 const weekdayName = (day) => [weekday(day), data.feriados[day]].filter(Boolean).join(", ");
 const isRest = (day) => Boolean(data.feriados[day]) || ["sábado", "domingo"].includes(weekday(day));
+/** O dia de descanso pela lei: domingo e feriado e, desde que são duas folgas por semana, talvez o sábado. */
+const restKind = (day) => (data.feriados[day] || weekday(day) === "domingo" ? "folga" : weekday(day) === "sábado" && day >= data.duas_folgas_desde ? "sabado" : "");
 const wasHere = (p, first, last) => (!p.admissao || p.admissao <= last) && (!p.desligamento || p.desligamento >= first);
 
 function sheetHtml() {
@@ -170,7 +180,8 @@ function sheetHtml() {
   const header = (day) => `<th scope="col" class="${isRest(day) ? "folga" : ""} ${day === hojeISO() ? "hoje" : ""}" title="${esc(weekdayName(day))}">${
     dayLabel(day)}<small>${day === hojeISO() ? "hoje" : weekday(day).slice(0, 3)}</small></th>`;
   return `${title}<div class="rh-celula"><p id="rh-celula-texto"></p><label id="rh-celula-motivo" hidden>Motivo <input class="input input-sm" list="rh-motivos" maxlength="300"
-      autocomplete="off" placeholder="Ex.: Almoço" data-digitar="motivo-da-celula"></label><datalist id="rh-motivos">${REASONS.map((reason) => `<option value="${reason}"></option>`).join("")}</datalist></div>
+      autocomplete="off" placeholder="Ex.: Almoço" data-digitar="motivo-da-celula"></label><datalist id="rh-motivos">${REASONS.map((reason) => `<option value="${reason}"></option>`).join("")}</datalist>
+      <label id="rh-celula-adicional" hidden>Adicional <select class="input input-sm rh-curto" data-mudar="adicional-da-celula"><option value="${USUAL}">50%</option><option value="${REST_DAY}">100%</option></select></label></div>
     <div class="rh-grade"><table data-digitar="celula" data-mudar="celula-pronta" aria-label="Horas de cada pessoa em cada dia"><thead><tr><th scope="col" class="nome">Nome</th>${days.map(header).join("")}
       <th scope="col" class="soma">Soma total</th><th scope="col" class="dias">Conversão para dias</th></tr></thead><tbody>${team.map(rowHtml).join("")}</tbody></table></div>`;
 }
@@ -194,12 +205,15 @@ function cellHtml(p, day) {
   const cell = cellOf(key);
   const away = !cell.minutes && !wasHere(p, day, day); // com horas já lançadas, dá para corrigir
   return `<td class="${classOf(key)}"><input id="rh-${key}" inputmode="decimal" maxlength="8" autocomplete="off" value="${esc(cell.text ?? cellText(cell.minutes))}" aria-label="${esc(p.nome)}, ${dayLabel(day)}"
-    aria-invalid="${Boolean(cell.problem)}" title="${away ? "Não trabalhava na empresa neste dia" : esc(cell.reason)}" ${away ? "disabled" : ""}></td>`;
+    aria-invalid="${Boolean(cell.problem)}" title="${away ? "Não trabalhava na empresa neste dia" : esc(titleOf(cell))}" ${away ? "disabled" : ""}></td>`;
 }
+
+const titleOf = ({ minutes, reason, extra }) => (minutes ? [reason, extra === REST_DAY ? "com 100%" : ""].filter(Boolean).join(" · ") : "");
 
 function classOf(key) {
   const cell = cellOf(key);
-  return [isRest(dayIn(key)) && "folga", cell.problem ? "erro" : typed.has(key) && "mudou", cell.minutes && cell.reason && "nota"].filter(Boolean).join(" ");
+  return [isRest(dayIn(key)) && "folga", cell.problem ? "erro" : typed.has(key) && "mudou", cell.minutes && cell.reason && "nota",
+    cell.minutes && cell.extra === REST_DAY && "dobro"].filter(Boolean).join(" ");
 }
 
 /** O que mudou numa célula aparece nela, na soma da linha, no resumo e no botão de guardar. */
@@ -207,7 +221,7 @@ function refresh(key) {
   const input = inputOf(key);
   const cell = cellOf(key);
   input.parentElement.className = classOf(key);
-  input.title = cell.minutes ? cell.reason : "";
+  input.title = titleOf(cell);
   input.setAttribute("aria-invalid", Boolean(cell.problem));
   const row = input.closest("tr");
   const { minutes } = accountOf(personIn(key));
@@ -226,12 +240,15 @@ function paintSummary() {
   drawnSummary = html;
 }
 
-/** A linha acima da planilha: de quem e de que dia é a célula, as horas por extenso e o motivo. */
+/** A linha acima da planilha: de quem e de que dia é a célula, as horas por extenso, o motivo e o adicional. */
 function paintDetail() {
   const line = view.root.querySelector("#rh-celula-texto");
   const reason = view.root.querySelector("#rh-celula-motivo");
+  const extra = view.root.querySelector("#rh-celula-adicional");
   const cell = cellOf(selected);
   reason.hidden = !cell.minutes || isWrong(cell);
+  extra.hidden = reason.hidden;
+  extra.querySelector("select").value = cell.extra;
   if (!reason.contains(document.activeElement)) reason.querySelector("input").value = cell.reason;
   if (!selected) {
     line.innerHTML = "Clique num dia e digite as horas. <strong>1,5</strong> é uma hora e meia.";
@@ -257,12 +274,27 @@ function summaryHtml() {
   const { sem_pagamento: unpaid, falta: owing } = data.total;
   return `${title}${data.fechado && unpaid ? `<span class="chip aviso">Falta pagar ${brl(owing)}</span>` : ""}
       ${waiting().length ? `<button type="button" class="btn btn-sm" data-acao="marcar-servico-pago">${icone("check", 15)} Marcar como pago</button>` : ""}</div>
-    <div class="tabela-wrap"><table class="tabela rh-sem-marcar rh-quanto" data-digitar="diaria-do-servico" data-mudar="diaria-pronta"><thead><tr><th class="num">Nº</th><th>Nome</th><th class="num">Dias trabalhados</th>
+    ${restHtml()}<div class="tabela-wrap"><table class="tabela rh-sem-marcar rh-quanto" data-digitar="diaria-do-servico" data-mudar="diaria-pronta"><thead><tr><th class="num">Nº</th><th>Nome</th><th class="num">Dias trabalhados</th>
       <th class="num">Valor da diária</th><th class="num">Total</th><th>Pagamento</th><th class="col-acoes">Ações</th></tr></thead><tbody>${list.map(personHtml).join("")}</tbody>
       <tfoot><tr><td></td><td>Total</td><td class="num" data-rotulo="Dias trabalhados">${daysText(sumOf(list, "minutes"))}</td><td></td>
         <td class="num" data-rotulo="Total" id="rh-total-geral">${brl(sumOf(list, "total"))}</td><td colspan="2"></td></tr></tfoot></table></div>
-    <div class="rh-rodape-tabela"><span class="sutil">Dias trabalhados = soma das horas ÷ 8. O valor da diária que você digitar vale deste período em diante; o que já foi pago não muda. O pagamento aparece sozinho quando é
+    <div class="rh-rodape-tabela"><span class="sutil">Dias trabalhados = soma das horas ÷ 8. O valor da diária que você digitar é o de 50% e vale deste período em diante; o que já foi pago não muda. Nos dias com 100%, a conta sai sozinha. O pagamento aparece sozinho quando é
       lançado em Pagamentos Pix ou no Caixa, no centro de custo <strong>${esc(data.centro_custo)}</strong>, separado dos salários.</span></div>`;
+}
+
+/** Os dias de folga que ainda estão com 50%, de quem é registrado e ainda não recebeu. `kind`: "folga" ou "sabado". */
+const restCells = (kind) => team.filter((id) => personOf(id).vinculo === REGISTERED && !totalOf(id)?.pagamento.ids.length)
+  .flatMap((id) => days.filter((day) => restKind(day) === kind).map((day) => keyOf(id, day))).filter((key) => cellOf(key).minutes && cellOf(key).extra === USUAL);
+
+function restHtml() {
+  const line = (kind, what, why) => {
+    const { length } = restCells(kind);
+    return length ? notice("info", `<strong>${count(length, "lançamento", "lançamentos")} de ${what} com 50%.</strong> ${why}
+      <button type="button" class="btn btn-sm" data-acao="pagar-folga" data-tipo="${kind}">Passar para 100%</button>`) : "";
+  };
+  const lines = line("folga", "domingo ou feriado", "Pela lei, esse dia vale 100%, a não ser que a pessoa folgue outro dia na mesma semana.")
+    + line("sabado", "sábado", `Desde ${dataBR(data.duas_folgas_desde)} são duas folgas por semana. Se o sábado for uma delas, vale a mesma regra. Confirme com o contador.`);
+  return lines ? `<div class="card-corpo rh-notas">${lines}</div>` : "";
 }
 
 /** Quem ainda pode ser marcado como pago: tem o valor e nenhum pagamento achado. */
@@ -295,10 +327,10 @@ function paintDaily(id) {
   paintPending();
 }
 
-/** Embaixo da diária: se ela está faltando, se vem do salário ou se uma parte das horas tem outra. */
+/** Embaixo da diária: se ela está faltando, se vem do salário ou se uma parte dos dias tem outra. */
 function noteOf({ id, parts }) {
-  if (parts.has(null)) return `<span class="rh-falta">falta o valor</span>`;
-  if (parts.size > 1) return [...parts].map(([daily, minutes]) => `${daysText(minutes)} × ${brl(daily)}`).join("<br>");
+  if (parts.some(({ rate }) => !rate)) return `<span class="rh-falta">falta o valor</span>`;
+  if (parts.length > 1 || parts[0].extra === REST_DAY) return parts.map(({ rate, extra, minutes }) => `${daysText(minutes)} × ${brl(rate / 100)}${extra === REST_DAY ? " (100%)" : ""}`).join("<br>");
   return dailies.has(id) || personOf(id).diaria_fixa || savedDaily(id) !== personOf(id).diaria ? "" : "pelo salário";
 }
 
@@ -377,9 +409,9 @@ async function save(button) {
     try {
       await api.post(`${API}/horas`, {
         mes: period, diarias: rates.map(([id, text]) => ({ funcionario_id: id, diaria: parseValor(text) })),
-        celulas: cells.map(([key, { minutes, reason }]) => {
+        celulas: cells.map(([key, { minutes, reason, extra }]) => {
           const before = saved.get(key) || NOTHING;
-          return { funcionario_id: personIn(key), data: dayIn(key), minutos: minutes, antes: before.minutes, observacoes: reason === before.reason ? null : reason };
+          return { funcionario_id: personIn(key), data: dayIn(key), minutos: minutes, antes: before.minutes, observacoes: reason === before.reason ? null : reason, adicional: extra };
         }),
       });
     } catch (erro) {
@@ -464,9 +496,21 @@ export const actions = {
     change(selected, { reason: input.value.trim() });
     refresh(selected);
   },
+  "adicional-da-celula": (select) => {
+    change(selected, { extra: Number(select.value) });
+    refresh(selected);
+  },
+  "pagar-folga": (button) => {
+    restCells(button.dataset.tipo).forEach((key) => {
+      change(key, { extra: REST_DAY });
+      refresh(key);
+    });
+    view.root.querySelector("[data-acao=guardar-planilha]").focus(); // o botão clicado some com o aviso
+  },
   "diaria-do-servico": (table, { target: input }) => {
     const id = ownerOf(input);
-    const same = parseValor(input.value) === savedDaily(id) && !(totalOf(id)?.partes.length > 1); // com duas diárias no período, digitar uma iguala tudo
+    const known = new Set(days.map((day) => saved.get(keyOf(id, day))?.daily).filter(Boolean));
+    const same = parseValor(input.value) === savedDaily(id) && known.size < 2; // com duas diárias no período, digitar uma iguala tudo
     if (same) dailies.delete(id);
     else dailies.set(id, input.value);
     paintDaily(id);

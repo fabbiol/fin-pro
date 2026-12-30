@@ -30,10 +30,11 @@ function paint(target) {
   }
   const { folha, a_pagar: due, servico: service, funcionarios: people } = data;
   const change = folha?.anterior ? folha.total - folha.anterior : 0;
-  const changeText = !folha?.anterior ? "holerites guardados" : Math.abs(change) < 0.01 ? "igual ao mês anterior" : `${brl(Math.abs(change))} a ${change > 0 ? "mais" : "menos"} que no mês anterior`;
+  const changeText = [!folha?.anterior ? "salários do mês" : Math.abs(change) < 0.01 ? "igual ao mês anterior" : `${brl(Math.abs(change))} a ${change > 0 ? "mais" : "menos"} que no mês anterior`,
+    ...(folha?.outros || []).map((o) => `${o.tipo} à parte: ${brl(o.valor)}`)].join(" · ");
   target.innerHTML = `
     <section class="kpis">
-      ${kpi(folha ? `holerites&mes=${folha.mes}` : "holerites", "marca", "carteira", folha ? `Folha de ${shortMonth(folha.mes)}` : "Folha", folha ? brl(folha.total) : "—", folha ? changeText : "nenhum holerite guardado")}
+      ${kpi(folha ? `holerites&mes=${folha.mes}` : "holerites", "marca", "carteira", folha ? `Folha de ${shortMonth(folha.mes)}` : "Folha", folha ? brl(folha.total) : "—", folha ? changeText : "nenhum holerite de pagamento")}
       ${kpi("holerites&status=Pendente", due.quantidade ? "aviso" : "ok", "relogio", "Holerites a pagar", brl(due.valor), due.quantidade ? count(due.quantidade, "holerite", "holerites") : "tudo pago")}
       ${kpi(`horas&mes=${service.mes}`, "marca", "calendario", "Prestação de Serviço", brl(service.total.total),
     `${service.total.pessoas ? `${hoursText(service.total.minutos)} h · ${count(service.total.pessoas, "pessoa", "pessoas")}` : "nenhuma hora"} até ${dataBR(service.fim)}`)}

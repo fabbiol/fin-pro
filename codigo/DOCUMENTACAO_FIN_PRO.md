@@ -49,7 +49,7 @@ O Fin Pro (antes chamado **Leitor de Boletos**) é o sistema financeiro do escri
 | **Dinheiro em espécie** | Caixa: entradas e saídas, com o bot do caixa |
 | **Combustível** | Diesel: compras no posto, abastecimentos de cada máquina, saldo em R$, consumo e relatórios |
 | **Contas a receber** | Empresas que compram a prazo: notas fiscais, cheques pré-datados, Pix/TED, fechamento todo dia 20 |
-| **Funcionários** | Holerites, férias, 13º e Prestação de Serviço de cada pessoa (seção 24) |
+| **Funcionários** | Holerites, férias, 13º, vales e Prestação de Serviço de cada pessoa (seção 24) |
 | **Análise** | Gastos por centro de custo, fechamento do mês para o contador, relatórios |
 | **Avisos** | Notificações no Windows, Telegram e e-mail; resumos de segunda e sexta |
 
@@ -113,7 +113,7 @@ deixa para alguém só conferir.
 | Relatórios | Central de relatórios (pronta, aguardando liberação) | Todos (cada parte conforme permissão) |
 | Empresas | Vendas a prazo, notas, cheques, recebimentos | Empresas |
 | Transferências de clientes | Notas pagas por Pix ou TED/DOC que a Operações manda (seção 13.6) | Transferências |
-| Funcionários | Holerites, férias, 13º e Prestação de Serviço (seção 24) | Funcionários (no começo, só o administrador) |
+| Funcionários | Holerites, férias, 13º, vales e Prestação de Serviço (seção 24) | Funcionários (no começo, só o administrador) |
 | Notificações | Lembretes e resumos | Avisos |
 | Configurações | Aplicativo, usuários, backup, integrações, saúde | Configurações / administrador |
 
@@ -143,8 +143,9 @@ pessoas cadastradas no bot dos boletos e no bot de notas.
 | `empresas.db` / `fechamentos.xlsx` | Empresas, notas fiscais, cheques e recebimentos |
 | `diesel.db` / `diesel.xlsx` | Máquinas, compras e abastecimentos de diesel |
 | `transferencias.db` / `transferencias.xlsx` | Notas pagas por Pix ou TED/DOC enviadas pela Operações |
-| `funcionarios.db` / `funcionarios.xlsx` | Cadastro dos funcionários, holerites, férias e Prestação de Serviço |
-| `holerites\` | Holerites e comprovantes de pagamento dos funcionários (separados dos outros arquivos) |
+| `funcionarios.db` / `funcionarios.xlsx` | Cadastro dos funcionários, holerites, férias, vales e Prestação de Serviço |
+| `holerites\` | Holerites, assinados e comprovantes de pagamento dos funcionários (separados dos outros arquivos) |
+| `feriados.json` | Os feriados da cidade, depois que alguém muda a lista na tela |
 | `diesel_precos.json` | Preço do litro de cada combustível |
 | `arquivos\` | PDFs e fotos originais (boletos, comprovantes, cupons, canhotos, cheques, notas) |
 | `usuarios.json` | Usuários e senhas (somente em hash) |
@@ -159,20 +160,22 @@ pessoas cadastradas no bot dos boletos e no bot de notas.
 
 ## 4. Painel
 
-A primeira tela do sistema. Soma **boletos e Pix juntos** em tudo.
+A primeira tela do sistema. Soma **boletos, Pix e a folha dos funcionários** em tudo. A folha aparece somada e sem nomes
+(seção 24.8.1).
 
 ### 4.1 Indicadores (cartões do topo)
 
 | Cartão | O que mostra | Clicar leva para |
 |---|---|---|
-| **A pagar** | Valor e quantidade de pendentes (boletos e Pix) | Boletos pendentes |
-| **Vencidos** | Valor em atraso, separando quantos boletos e quantos Pix | Boletos vencidos (com atalhos para Boletos e Pix) |
+| **A pagar** | Valor e quantidade de pendentes (boletos, Pix e funcionários) | Boletos pendentes |
+| **Vencidos** | Valor em atraso, separando quantos boletos, quantos Pix e se há funcionários | Boletos vencidos (com atalhos para Boletos, Pix e Funcionários) |
 | **Vencem em 7 dias** | Valor e quantidade que vencem na próxima semana | Boletos a vencer |
 | **Pagos no mês** | Valor pago no mês e **quanto foi de juros** ("R$ 87,30 de juros (2)") ou "sem juros" | Boletos pagos |
 
 ### 4.2 Previsão de saídas
 
-- Quanto vai sair em cada uma das **próximas 8 semanas** (boletos + Pix pendentes), começando hoje.
+- Quanto vai sair em cada uma das **próximas 8 semanas** (boletos, Pix e funcionários pendentes), começando hoje.
+- A folha, as férias e o 13º que ainda não têm holerite entram como **estimativa**, e o quadro diz quanto é estimado.
 - O que **já está em atraso** aparece separado.
 - Totais de **7 dias** e **30 dias**.
 - Clicar numa semana mostra os lançamentos dela.
@@ -186,7 +189,7 @@ A primeira tela do sistema. Soma **boletos e Pix juntos** em tudo.
 
 ### 4.4 Sininho (topo da tela)
 
-- Mostra os boletos e Pix que vencem hoje, os próximos e os vencidos.
+- Mostra os boletos, os Pix e os pagamentos de funcionários que vencem hoje, os próximos e os vencidos, e os prazos das férias.
 - Cada aviso pode ser marcado como **visto** ou **dispensado** e some da contagem.
 - Se a situação do boleto mudar (por exemplo, de "vence amanhã" para "vence hoje"), o aviso volta, porque é uma informação nova.
 
@@ -269,6 +272,9 @@ A primeira tela do sistema. Soma **boletos e Pix juntos** em tudo.
 - Arquivos repetidos são ignorados e boletos já lançados saem sozinhos da caixa.
 - Quando uma atualização melhora o leitor, o que ainda espera conferência é **lido de novo sozinho**, em segundo plano.
 - Comprovantes que chegam por esses canais dão **baixa automática**.
+- **Holerites e comprovantes de salário não aparecem aqui**, porque quem usa este quadro pode não ter acesso aos salários: eles vão
+  direto para Funcionários → Holerites → **Para conferir** (seção 24.1). Se o leitor não reconheceu a foto de um holerite, o botão
+  **É um holerite** manda o arquivo para lá.
 
 ---
 
@@ -611,7 +617,7 @@ Abas: **Análise de gastos**, **Fechamento do mês**, **Centros de custo**. Perm
 - Cartões: **Total gasto**, **Boletos**, **Pix**, **Dinheiro (caixa)**, **Folha de pagamento**, **Juros e multas** (quantos
   pagos com atraso) e **Sem centro de custo**.
 - **Por centro de custo**: total, %, quantidade, e quanto foi boleto, Pix, dinheiro e folha.
-- A **folha** vem dos holerites da aba Funcionários, somada e sem o nome de ninguém (seção 24.7).
+- A **folha** vem dos holerites e dos vales da aba Funcionários, somada e sem o nome de ninguém (seção 24.8).
 - **Gráfico por mês**, empilhado por centro de custo.
 - Maiores beneficiários e detalhamento.
 - **Exportar Excel**.
@@ -852,7 +858,8 @@ Dados em `dados\transferencias.db`, com a planilha `transferencias.xlsx` (abas *
 | **Depois de vencido** | Todo dia às 09:00, por até 30 dias (0 = até pagar) |
 
 - Cada lembrete tem os seus **canais**; escolha também os **dias da semana** dos avisos.
-- Valem para **boletos**, **Pix** (pela data prevista) e **cheques a depositar**.
+- Valem para **boletos**, **Pix** (pela data prevista), **cheques a depositar** e **funcionários**: a folha, o 13º, as férias e a
+  rescisão a pagar, o aviso de férias a entregar e o último dia para as férias começarem (seção 24.8.1).
 - Param quando o lançamento é pago — inclusive pelo botão **Já paguei** da notificação do Windows.
 - O sistema confere a cada minuto. Se o computador estava desligado, manda só o lembrete mais recente (não acumula).
 - Vencimento no fim de semana avisa que pode ser pago no próximo dia útil.
@@ -874,8 +881,8 @@ As mensagens trazem a **linha digitável só com números** e o **Pix Copia e Co
 
 | Resumo | Padrão | O que traz |
 |---|---|---|
-| **Segunda-feira** | 08:00 | Boletos e Pix que vencem na semana, vencidos em aberto, cheques a depositar, fechamentos das empresas que caem na semana, quanto as empresas devem e o saldo do caixa |
-| **Sexta-feira** | 17:00 | Quanto foi pago na semana em **boletos, Pix e saídas do caixa**, os maiores pagamentos, os **juros e multas** (quais e com quantos dias de atraso), descontos, onde mais se gastou, o que entrou (caixa e empresas) e o que ficou pendente |
+| **Segunda-feira** | 08:00 | Boletos, Pix e pagamentos de funcionários que vencem na semana, vencidos em aberto, cheques a depositar, fechamentos das empresas que caem na semana, quanto as empresas devem e o saldo do caixa |
+| **Sexta-feira** | 17:00 | Quanto foi pago na semana em **boletos, Pix, saídas do caixa e funcionários**, os maiores pagamentos, os **juros e multas** (quais e com quantos dias de atraso), descontos, onde mais se gastou, o que entrou (caixa e empresas) e o que ficou pendente |
 
 Cada resumo tem horário e canais próprios, sai uma vez no dia (ou assim que o sistema abrir, se o computador estava desligado),
 com **Ver como fica** e **Enviar agora**.
@@ -948,7 +955,7 @@ os botões **Atualizar a planilha agora** e **Limpar os logs**.
 | Caixa | Entradas e saídas em dinheiro |
 | Diesel | Compras, abastecimentos, máquinas e relatórios do diesel |
 | Transferências | Ver as notas pagas por Pix ou TED/DOC que a Operações manda e abrir o PDF |
-| Funcionários | Salários, holerites, férias, 13º e Prestação de Serviço. Nunca é marcada sozinha: o administrador escolhe quem vê |
+| Funcionários | Salários, holerites, férias, 13º, vales e Prestação de Serviço. Nunca é marcada sozinha: o administrador escolhe quem vê |
 | Avisos | Configurar os lembretes |
 | Configurações | Backup, bots, importação e acesso pela rede |
 
@@ -974,6 +981,8 @@ Regras comuns:
 - Arquivos de quem **não está cadastrado** são recusados.
 - Arquivos **repetidos** são reconhecidos.
 - Nada é lançado às cegas: o que o robô não tem certeza vai para a **Conferência** da tela.
+- O bot dos boletos também recebe **holerites** e **comprovantes de salário**. Eles vão para a aba Funcionários, e a resposta do
+  bot nunca traz nomes nem valores, porque o grupo todo lê.
 
 ---
 
@@ -1124,6 +1133,8 @@ A senha do servidor é criada e guardada por você e **nunca deve ser enviada pe
 | 8 | **Centro de custo** | Cerca de 72 boletos sem centro de custo; possível sugestão automática |
 | 9 | **IA (Claude)** | Opcional; ligar com uma chave da Anthropic, com limite de gasto mensal |
 | 10 | **Atalho da demonstração** | Atalho na Área de Trabalho para a versão de demonstração |
+| 11 | **INSS e imposto de renda de 2027** | Ainda não publicados em dezembro de 2026. Até entrarem no sistema, valem as tabelas de 2026 (seção 24.11) |
+| 12 | **Calendário de feriados de 2028** | A prefeitura publica em novembro. Os de data fixa e o Corpus Christi se repetem sozinhos; confira a lista em Funcionários → Feriados |
 
 ---
 
@@ -1138,11 +1149,13 @@ A senha do servidor é criada e guardada por você e **nunca deve ser enviada pe
 
 ### Fim do mês
 
-1. **Funcionários → Holerites → Enviar holerites**, para a folha entrar no fechamento.
-2. **Gastos → Fechamento do mês → Pacote para o contador (.zip)**.
-3. **Comprovantes → Pagos sem comprovante**, para completar o que faltar.
-4. **Diesel → Relatórios → Mês** (Simples para ver rápido; Completo ou Excel para guardar).
-5. **Empresas → Fechamentos** (o bot já envia no dia 20).
+1. **Funcionários → Vales → Copiar a lista** e mande para a contabilidade, antes de ela fechar a folha.
+2. **Funcionários → Holerites → Enviar holerites**. Veja o que mudou em cada um, pague pelo botão **Pix** e mande os comprovantes.
+3. Imprima, colha as assinaturas e envie o scan em **Enviar assinados**.
+4. **Gastos → Fechamento do mês → Pacote para o contador (.zip)**.
+5. **Comprovantes → Pagos sem comprovante**, para completar o que faltar.
+6. **Diesel → Relatórios → Mês** (Simples para ver rápido; Completo ou Excel para guardar).
+7. **Empresas → Fechamentos** (o bot já envia no dia 20).
 
 ### Atalhos
 
@@ -1167,11 +1180,12 @@ A senha do servidor é criada e guardada por você e **nunca deve ser enviada pe
 
 ## 24. Funcionários (holerites, férias, 13º e Prestação de Serviço)
 
-Menu **Funcionários**. Guarda o holerite de cada pessoa, controla os prazos das férias e do 13º, calcula a Prestação de
-Serviço lançada dia a dia e leva o total da folha para **Gastos** e para o **Fechamento do mês**. Permissão:
-**Funcionários** (24.8).
+Menu **Funcionários**. Guarda o holerite de cada pessoa, ajuda a conferir e a pagar a folha, controla os prazos das férias e do
+13º, confere se os vales foram descontados, calcula a Prestação de Serviço lançada dia a dia e leva o total para **Gastos** e para o
+**Fechamento do mês**. Permissão: **Funcionários** (24.9).
 
-Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Prestação de Serviço** e **Cadastro**.
+Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Prestação de Serviço**, **Vales** e **Cadastro**. O **Resumo** mostra, em
+**Precisa de atenção**, tudo o que está perto do prazo ou fora do normal.
 
 ### 24.1 Enviar os holerites
 
@@ -1183,6 +1197,11 @@ Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Prestação d
 3. Confira, corrija o que precisar, diga se **já pagou** (e o dia) ou se **ainda vai pagar** (e quando) e toque em
    **Guardar**. Antes disso nada é guardado. Se uma linha tiver problema, nenhuma entra e as erradas aparecem em vermelho.
 
+- **O que mudou**: embaixo de cada holerite de pagamento aparece o que mudou desde o último da mesma pessoa (desconto novo ou maior,
+  falta, horas extras, salário). O que diminui o que ela recebe fica em destaque. Diferenças de poucos reais não aparecem.
+- **Por e-mail ou Telegram**: o holerite que chega pelo bot ou pelo e-mail fica em **Para conferir**, no alto de Holerites, e só quem tem
+  acesso a esta aba vê. Se alguém enviar um holerite em **Ler boletos**, ele não é guardado lá, e a tela diz onde enviar.
+- **Comprovantes** do pagamento podem ser enviados pelo mesmo botão, junto com os holerites ou não (24.2.1).
 - **13º salário**: em **Tipo** você diz se é a **1ª parcela**, a **2ª parcela** ou a **parcela única**. Se o Fin Pro não
   achar a parcela no arquivo, a linha pede para você escolher.
 - **Arquivo com várias pessoas**: o tipo, o mês e o pagamento escolhidos no alto do arquivo valem para todos os holerites
@@ -1193,7 +1212,8 @@ Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Prestação d
 - Cada pessoa fica com um arquivo **só com as páginas dela**. Se a mesma página tiver duas pessoas, cada uma fica com a
   imagem da sua parte.
 - **Pessoa nova** entra no Cadastro com os dados do holerite. Em quem já está no cadastro, só os campos vazios são
-  completados; o salário só muda se você marcar **Mudar o salário do cadastro**.
+  completados; o salário só muda se você marcar **Mudar o salário do cadastro**. Se o de várias pessoas mudou, uma marca só atualiza
+  todos.
 - **De quem é o holerite**: a pessoa é achada pelo CPF ou, quando ele não vem (como nos recibos do 13º), pelo nome. Também
   serve o nome abreviado, cortado ou com uma letra trocada: se o código e a admissão forem os do cadastro, a pessoa já vem
   escolhida; se faltar um deles, a tela sugere e pede para conferir. Com dois parecidos no cadastro, você escolhe.
@@ -1207,14 +1227,40 @@ Abas: **Resumo**, **Holerites**, **Férias**, **13º salário**, **Prestação d
 ### 24.2 Lista dos holerites
 
 - Filtros por mês ou ano, tipo (no 13º, também a parcela), situação e busca pelo nome ou pela função. No alto: o total,
-  quanto já foi pago, quanto falta pagar e **quem está sem holerite** no mês.
-- **Um por um**, nos botões da linha: marcar como pago, **Corrigir** (lápis), **Excluir** (lixeira) e anexar o comprovante
-  (PDF ou foto).
+  quanto já foi pago, quanto falta pagar, quanto está **atrasado** e **quem está sem holerite** no mês (só depois que o mês acaba, e só
+  quem deveria ter um: veja o vínculo em 24.7).
+- **Prazo**: sem um dia informado para o pagamento, vale o prazo da lei (5º dia útil para o salário, 2 dias antes para as férias, 10 dias
+  para a rescisão, 30/11 e 20/12 para o 13º). Passou dele sem marcar como pago, o holerite aparece como **Atrasado**.
+- **O que mudou na folha**: com um mês escolhido, um quadro compara a folha com a do mês anterior: quem mudou e por quê, quem entrou, quem
+  saiu e a diferença do total. Ele fica aberto enquanto houver o que pagar.
+- **Um por um**, nos botões da linha: pagar por **Pix**, marcar como pago, **Corrigir** (lápis), **Excluir** (lixeira) e anexar o
+  **comprovante** e o holerite **assinado** (PDF ou foto).
 - **Vários de uma vez**: marque as linhas, ou **Marcar todos**, e escolha **Marcar como pagos**, **Mudar tipo ou parcela** ou
   **Excluir**.
 - **Excluir** tira o holerite da lista, dos Gastos e do Fechamento do mês, mesmo que já esteja pago. A pessoa continua no
   Cadastro, e as férias dela continuam marcadas. O mesmo arquivo pode ser enviado de novo depois.
-- Botão **Excel**: baixa a planilha com os holerites do filtro.
+- Botão **Excel**: baixa a planilha com os holerites do filtro, que diz também quem tem comprovante e quem assinou.
+
+#### 24.2.1 Pagar: o Pix e o comprovante
+
+- **Pix do salário**: o botão de Pix na linha do holerite mostra o QR code e o **Copia e Cola** com a chave e o valor certos. A chave fica no
+  Cadastro da pessoa; se faltar, a tela pede na hora. Depois de pagar no aplicativo do banco, clique em **Já paguei**.
+- Esse Pix **não entra em Pagamentos Pix**, que é visto por quem não tem acesso aos salários.
+- **O comprovante dá baixa**: mande o comprovante pelo Telegram, por e-mail ou pelo botão **Enviar holerites**. O Fin Pro acha a pessoa pela
+  chave Pix ou pelo nome de quem recebeu. Quando não há dúvida (um holerite só, com o mesmo valor e perto do prazo), o que chega pelo
+  Telegram ou por e-mail marca o holerite como pago na hora. Nos outros casos, ele espera em **Para conferir** até alguém escolher.
+- Um PDF com **vários comprovantes** é separado por pessoa. Um botão dá baixa de uma vez em todos os que já têm o holerite encontrado.
+- **Anexar o comprovante** direto num holerite também o marca como pago, no dia que está no comprovante. Se o valor for diferente, a tela avisa.
+- Comprovante de **agendamento** não dá baixa. **Não é de holerite** manda o comprovante de volta para Ler boletos.
+
+#### 24.2.2 Holerite assinado
+
+- O assinado fica num lugar só dele, separado do comprovante. A lei pede o recibo assinado **ou** o comprovante do depósito na conta da pessoa.
+- **Enviar assinados**: escaneie todos juntos, num arquivo só. O Fin Pro separa por pessoa e coloca cada um no holerite dela. O valor, o pagamento
+  e o cadastro não mudam. Um assinado sem holerite guardado entra como holerite novo.
+- Se os assinados forem enviados pelo botão comum, marque **Os repetidos são os mesmos holerites, já assinados**.
+- **Quem falta assinar**: aparece no alto da lista do mês e no filtro **Falta assinar**. Só conta o que já foi pago. Se todos do mês têm o
+  comprovante do depósito e ninguém assinou, a tela não cobra.
 
 ### 24.3 Prestação de Serviço
 
@@ -1231,9 +1277,15 @@ São as horas a mais (no almoço, no sábado…), pagas por **diária**. A tela 
   trocar de período ou fechar a janela sem guardar.
 - **Motivo** (opcional): com a célula escolhida, a linha acima da planilha mostra a pessoa, o dia e o motivo (Almoço, Sábado,
   Feriado…), que sai no recibo. A célula com motivo tem uma marca no canto.
+- **50% ou 100%** (Adicional): ao lado do motivo, cada dia pode valer **100%** em vez de 50%, como a lei pede no domingo, no feriado e no
+  segundo dia de folga da semana, quando a pessoa não folga em outro dia. O padrão é 50%. O valor da diária que você digita é o de 50%, e o
+  de 100% sai da conta: R$ 150,00 viram R$ 200,00. O dia com 100% fica marcado na planilha, no Excel e no recibo.
+- Quando há horas em **domingo, feriado ou sábado com 50%** de alguém registrado que ainda não recebeu, o resumo avisa, e um botão passa esses
+  dias para 100%. O sábado só entra a partir de 16/12/2026, quando a semana passou a ter duas folgas. Se o sábado é dia normal de trabalho na
+  empresa, ignore o aviso. Na dúvida, pergunte ao contador.
 - **Quem aparece:** quem tem horas neste período ou no anterior. Para incluir mais alguém, use **Acrescentar pessoa**.
 - **O período fecha todo dia 20.** "Outubro/novembro" vai de 21/10 a 20/11 e, no gráfico do Resumo, conta em novembro. Os
-  sábados, os domingos e os feriados nacionais ficam com a coluna em cinza.
+  sábados, os domingos e os feriados (nacionais e da cidade) ficam com a coluna em cinza.
 - Ao mudar o salário ou a diária no **Cadastro**, a tela pergunta **desde quando** o valor novo vale.
 - O botão **Excel** baixa o resumo e as horas de cada dia, no formato da planilha da empresa; **Recibo** (de uma pessoa) e
   **Recibos** (de todas) abrem o PDF para assinar.
@@ -1249,15 +1301,18 @@ São as horas a mais (no almoço, no sábado…), pagas por **diária**. A tela 
 
 ### 24.4 Férias
 
-- Mostra, para cada pessoa, os períodos em aberto, quantos dias faltam tirar e **até quando**, com aviso 90 dias antes e
-  quando vence.
+- Mostra, para cada pessoa, os períodos em aberto, quantos dias faltam tirar e **até quando**. O prazo que conta é o **último dia para as
+  férias começarem** e ainda terminarem a tempo. Depois dele, a tela diz quantos dias saem **em dobro**. O aviso vem 90 dias antes.
+- Só entra quem tem direito a férias (24.7). Quem saiu da empresa não aparece: as férias dele estão na rescisão.
 - Quem já tinha mais de um ano de casa quando entrou no Fin Pro precisa dizer **uma vez** desde quando as férias estão em
   aberto. Sem isso, o sistema não acusa férias vencidas à toa.
 - Ao **marcar férias**, a tela calcula a volta ao trabalho, o dia limite para **pagar** (2 dias antes) e para entregar o
   **aviso** (30 dias antes), e uma **estimativa** do valor pelo salário, com 1/3 a mais e os dias vendidos.
 - O que a lei não permite é recusado (mais dias do que o direito, vender mais de um terço, férias em cima de outras). O
   que depende de acordo aparece como aviso.
-- **Aviso de férias** em PDF, pronto para a pessoa assinar.
+- **Aviso de férias** em PDF, pronto para a pessoa assinar. Uma semana antes do prazo de entregar, o Fin Pro lembra; depois de entregue, clique
+  em **Já entreguei**.
+- As férias não podem começar nos dois dias antes de um feriado ou do descanso da semana: a tela avisa, contando também os feriados da cidade.
 
 ### 24.5 13º salário
 
@@ -1273,17 +1328,53 @@ São as horas a mais (no almoço, no sábado…), pagas por **diária**. A tela 
   todo ano: enquanto a do ano novo não estiver no sistema, vale a mais nova, e a tela diz de que ano ela é.
 - **Meses no ano**: para quem ficou afastado, vale o que o holerite mostra, quando é menos do que o cadastro diz.
 - **Sem holerite** quer dizer que o prazo passou e não há recibo guardado aqui; não quer dizer que não foi paga.
+- **Quem entrou depois de 16/11** não tem 1ª parcela: recebe tudo em dezembro e aparece como **Parcela única**.
+- **Quem saiu no ano** usa os números da rescisão e fica fora dos totais. Quem não tem direito a 13º pelo vínculo (24.7) não aparece.
 
-### 24.6 Cadastro
+### 24.6 Vales e empréstimos
+
+- **Lançar vale**: a pessoa, o dia em que recebeu o dinheiro, o valor, em quantos holerites vai ser descontado e o primeiro mês. Não precisa de
+  arquivo. O adiantamento que tem recibo da contabilidade, guardado em Holerites, entra sozinho na mesma conta.
+- O Fin Pro procura o desconto em cada holerite e mostra a situação de cada parcela: **Descontado**, **A descontar**, **Não descontado**,
+  **Descontou só parte** ou **Conferir no holerite** (quando os itens não foram lidos). Vale-transporte, vale-refeição, empréstimo consignado e
+  adiantamento de férias não contam como vale.
+- **Para descontar na próxima folha**: a lista pronta, com o que ficou para trás. **Copiar a lista** copia o texto para mandar à contabilidade.
+- **Descontos sem vale lançado**: o holerite descontou um vale que não está aqui. Confira se a pessoa recebeu mesmo o dinheiro.
+- **Quitar**: para o que foi acertado fora do holerite, e para diarista e prestador, que não têm holerite.
+- **Em Gastos**, o vale conta uma vez só, no dia em que foi entregue. Se ele já está em Pagamentos Pix ou no Caixa (mesma pessoa, mesmo valor e
+  datas próximas), conta só lá.
+
+### 24.7 Cadastro
 
 - Nome, CPF, código, função, admissão, saída, salário, valor da diária (em branco, vale a conta do salário) e **centro de
   custo** dos holerites (sem escolher, é o **Pessoal**).
+- **Vínculo**: diz o que cobrar de cada um. Sem escolher, vale **Registrado**.
+
+  | Vínculo | Holerite | Férias | 13º |
+  |---|---|---|---|
+  | Registrado | sim | sim | sim |
+  | Estagiário | sim | sim (recesso, sem o 1/3) | não |
+  | Sócio | sim (pró-labore) | não | não |
+  | Diarista e Prestador | não | não | não |
+
+- **Afastamento** (INSS ou licença): informe o primeiro dia e, quando souber, o último. Nos meses inteiros fora, o holerite não é cobrado.
+- **Chave Pix**: usada no Pix do salário e para reconhecer o comprovante da pessoa.
+- **Salários que mudaram no holerite**: quando o salário do holerite é outro, um quadro no alto mostra os dois valores e atualiza um ou todos.
+- **Salário mínimo**: o Resumo avisa quem está abaixo do mínimo do ano, e em dezembro já olha o do ano seguinte.
 - A **função** vem do holerite e aparece embaixo do nome nas listas de holerites, férias, 13º e Prestação de Serviço. Vai
   também para as planilhas, o recibo e o aviso de férias. Para corrigir ou completar, edite a pessoa aqui.
-- **Ficha** da pessoa: holerites, férias, Prestação de Serviço e dados numa tela só.
-- Quem tem holerite, horas ou férias não pode ser excluído: informe a **data de saída**. Os registros continuam guardados.
+- **Ficha** da pessoa: holerites, férias, vales, Prestação de Serviço e dados numa tela só.
+- Quem tem holerite, horas, férias ou vale não pode ser excluído: informe a **data de saída**. Os registros continuam guardados.
 
-### 24.7 Gastos, Fechamento e Relatórios
+#### 24.7.1 Feriados da cidade
+
+- O botão **Feriados**, em Férias e no Cadastro, mostra os do ano. Os de **Mirassol d'Oeste** já vêm prontos, conforme o decreto da prefeitura
+  (27/02, 14/05, Corpus Christi e 28/10), e os nacionais são calculados sozinhos.
+- Dá para acrescentar, tirar e marcar os que mudam com a Páscoa. O que mudar ali vale para os prazos do salário, da rescisão e das férias e para a
+  Prestação de Serviço.
+- Ponto facultativo, como o Carnaval, não é feriado para a empresa. Se vocês dão folga nesse dia, marque-o na janela.
+
+### 24.8 Gastos, Fechamento e Relatórios
 
 - O valor **líquido** do holerite entra em Gastos no centro de custo da pessoa: como pago, no dia do pagamento; se ainda não
   foi pago, em aberto, na data prevista.
@@ -1294,34 +1385,52 @@ São as horas a mais (no almoço, no sábado…), pagas por **diária**. A tela 
   anexe o comprovante no holerite e exclua o outro lançamento.
 - INSS, FGTS e imposto de renda pagos pela empresa não vêm do holerite: continuam entrando pelas guias, como boletos.
 
-### 24.8 Quem vê
+#### 24.8.1 Avisos, Painel e previsão
+
+- O **sininho**, o **Windows**, o **Telegram**, o **e-mail**, os resumos da semana e os comandos do bot avisam a folha, as férias, o 13º e a
+  rescisão a pagar, com o prazo da lei, além do aviso de férias a entregar e do último dia para as férias começarem.
+- O **Painel** e a **previsão de saídas** somam a folha. O que ainda não tem holerite entra como **estimativa**, pelo salário do cadastro e já com os
+  vales descontados, só até o dia do pagamento.
+- Quem recebe esses avisos pode não ter acesso aos salários. Por isso **tudo sai somado e sem nomes**, e o pagamento de uma pessoa só aparece
+  como "Pagamento de funcionário", sem dizer se é salário, férias ou rescisão.
+
+### 24.9 Quem vê
 
 - No começo, só o **administrador**. Para liberar para mais alguém: **Configurações → Usuários e acesso → Funcionários**.
   Essa permissão nunca é marcada sozinha, nem para os usuários que já existiam.
 - Isso vale com usuários cadastrados. Enquanto não houver **nenhum usuário**, e todos entrarem com a mesma **senha de
   acesso**, todos veem tudo, inclusive esta aba. Para limitar, cadastre um usuário para cada pessoa.
-- Os holerites ficam numa pasta própria (`dados\holerites`). Não aparecem na busca de **Comprovantes** nem nos bots do
-  Telegram, e só abrem para quem tem a permissão.
+- Os holerites, os assinados e os comprovantes ficam numa pasta própria (`dados\holerites`). Não aparecem em **Ler boletos**, na busca de
+  **Comprovantes** nem nas respostas dos bots, e só abrem para quem tem a permissão.
 - O registro de funcionamento (log) guarda só os números dos cadastros, nunca nomes ou valores.
 
-### 24.9 As regras usadas nas contas
+### 24.10 As regras usadas nas contas
 
 São contas de **conferência**: o valor oficial é sempre o do holerite da contabilidade. Na dúvida, pergunte ao contador.
 
 | Assunto | Regra | De onde vem |
 |---|---|---|
 | Prestação de Serviço | Soma das horas ÷ 8 = dias trabalhados; dias × valor da diária (o digitado ou salário ÷ 26, com 50% a mais); fecha todo dia 20 | Conta da empresa |
-| Férias | 30 dias por ano trabalhado, com 1/3 a mais; pagar até 2 dias antes; avisar 30 dias antes; vender até 1/3 | CLT, arts. 129 a 145; Constituição, art. 7º, XVII |
+| Domingo, feriado e segunda folga da semana | 100% a mais, quando a pessoa não folga em outro dia | Lei 605/1949, art. 9º; Súmula 146 do TST; Emenda Constitucional 141/2026; Portaria MTE 2.041/2026, art. 5º |
+| Prazo do salário | 5º dia útil do mês seguinte. O sábado conta; o domingo e o feriado, não | CLT, art. 459, § 1º; Instrução Normativa MTP 2/2021, art. 14 |
+| Prazo da rescisão | 10 dias depois da saída | CLT, art. 477, § 6º |
+| Prova do pagamento | Recibo assinado ou comprovante do depósito na conta da pessoa | CLT, art. 464 |
+| Vale | Pode ser descontado do salário | CLT, art. 462 |
+| Salário mínimo | R$ 1.621,00 em 2026 e R$ 1.743,00 a partir de 01/01/2027 | Decreto 13.219/2026 |
+| Férias | 30 dias por ano trabalhado, com 1/3 a mais; pagar até 2 dias antes; avisar 30 dias antes; vender até 1/3; em dobro depois do prazo | CLT, arts. 129 a 145; Constituição, art. 7º, XVII |
+| Recesso do estagiário | 30 dias por ano, sem o 1/3 | Lei 11.788/2008, art. 13 |
 | 13º | 1/12 por mês com 15 dias ou mais; 1ª parcela até 30/11 e o resto até 20/12 | Leis 4.090/1962 e 4.749/1965; Decreto 10.854/2021, arts. 76 a 80 |
 | INSS do 13º | Cada faixa do valor paga a sua alíquota (7,5%, 9%, 12% e 14%), até o teto; os centavos são cortados em cada faixa | Portaria Interministerial MPS/MF 13/2026; Manual do eSocial |
 | Imposto de renda do 13º | Separado do salário, sobre o 13º inteiro menos o INSS (ou o desconto simplificado, se for maior); não paga até R$ 5.000,00 e tem redução até R$ 7.350,00 | IN RFB 1.500/2014, art. 13; Leis 15.191/2025 e 15.270/2025 |
 
-### 24.10 Para quem mexe no código
+### 24.11 Para quem mexe no código
 
-Todo começo de ano, acrescente em `TAX_TABLES` (`app/employees/labor_rules.py`) as tabelas novas de INSS e de imposto de renda.
+Todo começo de ano, acrescente em `app/employees/labor_rules.py` as tabelas novas de INSS e de imposto de renda (`TAX_TABLES`) e o
+salário mínimo (`MINIMUM_WAGE`). Os feriados da cidade que já vêm prontos ficam em `CITY_HOLIDAYS`.
 
-Pacote `app/employees` (regras em `labor_rules.py`, leitura em `payslip_reader.py`), rotas em `app/rotas/employees.py`
-(`/api/funcionarios`, todas com login e a permissão `funcionarios`) e tela em `web/js/views/employees`. Dados em
-`dados\funcionarios.db`, com a planilha `funcionarios.xlsx` (abas **Funcionários**, **Holerites**, **Prestação de
-Serviço** e **Férias**), histórico e backup. Os holerites dos testes (`tests/payslip_samples.py`) são inventados: não use
-dados reais.
+Pacote `app/employees`: regras em `labor_rules.py`, leitura em `payslip_reader.py`, conferência da folha em `payroll_check.py`, Pix e
+comprovantes em `payments.py` e `receipts.py`, vales em `advances.py`, feriados em `holidays.py`, e o que vai para os avisos e o Painel em
+`payables.py`. Rotas em `app/rotas/employees.py` (`/api/funcionarios`, todas com login e a permissão `funcionarios`) e tela em
+`web/js/views/employees`. Dados em `dados\funcionarios.db`, com a planilha `funcionarios.xlsx` (abas **Funcionários**, **Holerites**,
+**Prestação de Serviço**, **Férias** e **Vales**), histórico e backup. Os holerites e os comprovantes dos testes
+(`tests/payslip_samples.py` e `tests/receipt_samples.py`) são inventados: não use dados reais.

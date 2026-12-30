@@ -36,7 +36,7 @@ def _validar(dados: bytes) -> None:
     try:
         abrir_imagem(dados)
     except Exception as exc:
-        raise erro(422, "comprovante_invalido", "Envie o comprovante em PDF ou como foto (JPG, PNG, HEIC...).") from exc
+        raise erro(422, "comprovante_invalido", "Envie o arquivo em PDF ou como foto (JPG, PNG, HEIC...).") from exc
 
 
 def _extraido_valido(extraido: dict) -> dict:

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import io
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Callable
 
 from openpyxl import Workbook
@@ -146,7 +146,7 @@ def montar(mes: date, pode: Callable[[str], bool], hoje: date | None = None) -> 
         folha = folha if isinstance(folha, list) else []
         saida["contas"] = _parte("contas", _contas, boletos, pix, caixa, folha, mes, hoje)
         saida["historico"] = _parte("histórico", _historico, boletos, pix, caixa, folha, mes, hoje)
-    previsao = servicos.previsao_saidas(boletos, pix, hoje, semanas=5)
+    previsao = servicos.previsao_saidas(boletos, pix, hoje, semanas=5, folha=ctx.folha(hoje, hoje + timedelta(days=34)))
     saida["previsao"] = {"em_atraso": {k: previsao["em_atraso"][k] for k in ("total", "quantidade")},
                          **{k: previsao["totais"][k] for k in ("7_dias", "30_dias")}}
     if pode("caixa"):
@@ -192,7 +192,7 @@ def gerar_xlsx(r: dict) -> bytes:
             ("  · Pix", contas["por_tipo"]["Pix"]["valor"], f"{contas['por_tipo']['Pix']['quantidade']} pago(s)", True),
             ("  · Dinheiro (caixa)", contas["por_tipo"]["Dinheiro"]["valor"],
              f"{contas['por_tipo']['Dinheiro']['quantidade']} saída(s)", True),
-            ("  · Folha de pagamento", contas["por_tipo"]["Folha"]["valor"], "holerites pagos, somados", True),
+            ("  · Folha de pagamento", contas["por_tipo"]["Folha"]["valor"], "holerites pagos e vales, somados", True),
             ("Juros e multas pagos", contas["juros_multa"], f"{contas['pagos_com_atraso']} pago(s) com atraso", True),
             ("Descontos", contas["desconto"], "", True),
             ("Vence no mês (total)", contas["vencimento"]["total"], f"{contas['vencimento']['quantidade']} lançamento(s)", True),

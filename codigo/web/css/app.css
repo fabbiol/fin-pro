@@ -478,6 +478,7 @@ select.input { padding-right: 28px; }
 .data-bloco.aviso span { color: var(--aviso); }
 .lista-mini .info { flex: 1; min-width: 0; }
 .lista-mini .titulo { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lista-mini .titulo.quebra { white-space: normal; }
 .lista-mini .info .sutil { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lista-mini .valor { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lista-mini .acoes { display: flex; gap: 2px; }
@@ -1039,6 +1040,7 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   inset: 0;
   z-index: 100;
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* um texto comprido não deixa a janela passar da largura do celular */
   place-items: center;
   padding: 20px;
   background: rgba(6, 14, 17, .55);
@@ -1464,7 +1466,9 @@ body.arrastando .soltar-overlay { display: grid; }
 .nav-contador.info { background: var(--info); color: #fff; }
 @media (max-width: 720px) {
   .caixa-lista li { flex-wrap: wrap; }
+  .caixa-info { flex-basis: 200px; } /* sem espaço para o texto, os botões descem */
   .caixa-info .sutil { white-space: normal; }
+  .caixa-acoes { flex: 0 1 auto; }
 }
 .nav-contador + .nav-contador { margin-left: 4px; }
 .nav-contador[hidden] + .nav-contador { margin-left: auto; }
@@ -1504,6 +1508,7 @@ body.arrastando .soltar-overlay { display: grid; }
 .previsao .legenda i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
 .prev-boleto { background: var(--marca); }
 .prev-pix { background: #2a62c7; }
+.prev-folha { background: #d97706; }
 .prev-atraso { background: var(--erro); }
 .prev-totais { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
 .prev-totais div { display: flex; flex-direction: column; padding: 10px 12px; border-radius: var(--raio-sm); background: var(--superficie-2); }
@@ -1895,6 +1900,19 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-tipo i { flex: none; width: 10px; height: 10px; border-radius: 3px; }
 .rh-tipo + .sutil { padding-left: 17px; }
 .rh-falta { color: var(--aviso); }
+[data-aviso]:empty { display: none; }
+.rh-escolha { margin: 6px 0 2px; max-width: 520px; }
+.rh-folha { margin-bottom: 14px; }
+.rh-folha .caixa-cabecalho { margin: 0; padding: 14px 18px; }
+.rh-folha .tabela-wrap { border-top: 1px solid var(--borda); }
+.rh-folha .tabela td { vertical-align: top; }
+.rh-mudancas { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.rh-mudancas li { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; }
+.rh-notas .rh-mudancas { margin-top: 6px; }
+.rh-notas .rh-mudancas .chip { background: var(--superficie); }
+.rh-folha-resto { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 12px 18px 14px; border-top: 1px solid var(--borda); list-style: none; }
+.caixa-lista li:has(.rh-escolha) { align-items: flex-start; }
+.qr-info > .rh-pix-botoes { flex-direction: row; }
 .rh-falta a { color: inherit; text-decoration: underline; }
 .rh-estimado { color: var(--texto-3); font-weight: 400; }
 @media (min-width: 721px) { /* numa janela estreita, a tabela rola para o lado e os botões da linha continuam à vista */
@@ -1903,15 +1921,21 @@ button.diesel-precos:hover { border-color: var(--marca); }
   .rh .tabela tbody tr:hover .col-acoes { background: var(--superficie-2); }
   .rh .tabela tr.selecionado .col-acoes { background: color-mix(in srgb, var(--marca-suave) 60%, var(--superficie)); }
 }
+@media (min-width: 1241px) { /* dois arquivos por linha, para a linha da tabela não ficar alta demais */
+  .rh .tabela:has(.rh-arquivos) td[data-rotulo="Funcionário"] { min-width: 140px; }
+  .rh-arquivos { min-width: 218px; }
+}
 @media (min-width: 721px) and (max-width: 1240px) {
   .rh .tabela :is(th, td) { padding-inline: 8px; }
-  .rh-arquivos { flex-wrap: wrap; max-width: 152px; }
+  .rh-arquivos { max-width: 152px; }
 }
-.rh-curto { flex: none; width: auto; }
+.rh-curto { flex: none; width: auto; max-width: 100%; } /* no celular, uma opção comprida não passa da borda do cartão */
 .rh-cabecalho { padding: 14px 14px 12px; border-bottom: 1px solid var(--borda); }
 .rh-cabecalho > .chip { margin-right: auto; }
+.rh-cabecalho .linha-botoes { align-items: center; }
 .rh-rodape-tabela { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; }
-.rh-arquivos { display: flex; align-items: center; gap: 2px; }
+.rh-arquivos { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.rh-arquivos > span { display: inline-flex; align-items: center; }
 .rh-arquivos .btn { padding: 0 8px; }
 .rh-mini { width: 24px; height: 24px; }
 .rh-informar { margin-left: -11px; }
@@ -1927,6 +1951,9 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-notas { display: flex; flex-direction: column; gap: 8px; }
 .rh-notas:empty { display: none; }
 .rh-notas .chips-situacao { margin-top: 7px; }
+.rh-notas .chip-filtro { height: auto; min-height: 32px; padding-block: 4px; }
+.rh-notas .alerta.ok > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.rh-notas .alerta.ok .chips-situacao { margin: 0; }
 .rh-marcar { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--texto-2); cursor: pointer; }
 .rh-marcar input, .rh-guardar input, .rh-pagamento input[type="radio"] { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--marca); cursor: pointer; }
 .rh-form { display: flex; flex-direction: column; gap: 14px; }
@@ -1934,6 +1961,7 @@ button.diesel-precos:hover { border-color: var(--marca); }
 .rh-pagamento legend { padding: 0 4px; font-size: 12.5px; font-weight: 600; color: var(--texto-2); }
 .rh-pagamento label { display: inline-flex; align-items: center; gap: 7px; }
 .rh-pagamento input[type="radio"] { margin: 0; }
+.rh-pagamento:has(input[value="1"]:checked) small { display: none; }
 .rh-pagamento .input { width: auto; }
 .rh-mais > summary, .rh-campos summary { padding: 4px 0; color: var(--marca); font-size: 13px; font-weight: 600; cursor: pointer; }
 .rh-mais[open] > summary { margin-bottom: 8px; }
@@ -1988,6 +2016,7 @@ html:has(.rh-grade) { scroll-padding-block: 96px; } /* a célula em foco não fi
 .rh-grade td.mudou { background: var(--aviso-suave); }
 .rh-grade td.erro { background: var(--erro-suave); color: var(--erro); }
 .rh-grade td.nota::after { content: ""; position: absolute; top: 0; right: 0; border: solid var(--marca); border-width: 0 0 7px 7px; border-bottom-color: transparent; border-left-color: transparent; } /* como o comentário do Excel: tem motivo */
+.rh-grade td.dobro::before { content: "100%"; position: absolute; bottom: 1px; left: 4px; color: var(--marca); font-size: 9.5px; font-weight: 650; line-height: 1.2; pointer-events: none; }
 .rh-grade :is(.soma, .dias) { min-width: 96px; max-width: 96px; padding: 0 12px; background: var(--superficie-2); font-weight: 650; }
 .rh-grade thead :is(.soma, .dias) { padding: 7px 12px; white-space: normal; }
 .rh-grade input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0 6px; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; text-align: right; }
@@ -2014,6 +2043,15 @@ html:has(.rh-grade) { scroll-padding-block: 96px; } /* a célula em foco não fi
 .rh-calculo td { padding: 6px 0; border-top: 1px solid var(--borda); }
 .rh-calculo .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rh-calculo .total td { font-weight: 700; }
+
+/* vales */
+.rh-lista { margin: 0; padding: 4px 18px; list-style: none; }
+.rh-lista li { display: flex; align-items: baseline; gap: 6px 12px; padding: 10px 0; }
+.rh-lista li + li { border-top: 1px solid var(--borda); }
+.rh-lista li > span { flex: 1; min-width: 0; }
+.rh-lista strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rh-parcelas { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.rh-parcelas li { display: grid; grid-template-columns: 62px 92px auto; align-items: center; justify-content: start; gap: 8px; font-variant-numeric: tabular-nums; }
 
 /* ficha e resumo */
 .rh-ficha { display: flex; flex-direction: column; gap: 14px; padding: 16px 18px; }
@@ -2056,11 +2094,14 @@ html:has(.rh-grade) { scroll-padding-block: 96px; } /* a célula em foco não fi
   .rh .tabela tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; }
   .rh .tabela td { width: auto; padding: 0; }
   .rh .tabela .num .sutil { white-space: normal; }
-  .rh .tabela td:is([data-rotulo="Funcionário"], [data-rotulo="Arquivos"], .col-acoes) { grid-column: 1 / -1; }
+  .rh .tabela td:is([data-rotulo="Funcionário"], [data-rotulo="Arquivos"], .rh-mudou, .col-acoes) { grid-column: 1 / -1; }
+  .rh-folha .tabela tr { padding-left: 18px; }
   .rh .tabela td:is([data-rotulo="Funcionário"], [data-rotulo="Arquivos"])::before { content: none; }
   .rh .tabela .rh-arquivos, .rh .tabela .col-acoes { margin-left: -8px; }
   .rh-sem-marcar tr { padding-left: 14px; }
   .rh-solta tr { padding: 8px 0; }
+  .rh-lista li { flex-wrap: wrap; }
+  .rh-lista li > span { flex-basis: 60%; }
   .rh-pergunta { grid-template-columns: minmax(0, 1fr) auto; }
   .rh-pergunta label { grid-column: 1 / -1; }
   .rh-rodape-tabela { flex-wrap: wrap; }

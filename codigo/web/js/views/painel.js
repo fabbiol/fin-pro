@@ -1,5 +1,6 @@
 // Tela: Painel (indicadores, gráfico e listas rápidas).
 import { api } from "../api.js";
+import { pode } from "../estado.js";
 import { LEGENDA_GRAFICO, montarGrafico } from "../grafico.js";
 import { icone } from "../icons.js";
 import { MESES, abrirModal, brl, copiar, dataBR, dataHoraBR, esc, mensagemErro, toast } from "../ui.js";
@@ -42,11 +43,15 @@ function kpi({ titulo, valor, detalhe, iconeNome, classe, link }) {
 }
 
 const plural = (n, singular, pluralTexto) => `${n} ${n === 1 ? singular : pluralTexto}`;
+const oQueEntra = (k) => (k.folha_qtd ? "boletos, Pix e funcionários" : "boletos e Pix");
+// a folha aparece somada para todos, mas só abre para quem pode ver os salários
+const abrirFolha = (rotulo, classe = "btn btn-sm btn-fantasma") => (pode("funcionarios")
+  ? `<a class="${classe}" href="#/funcionarios?aba=holerites&status=Pendente">${rotulo}</a>` : "");
 
 function detalheVencidos(k) {
   const partes = [k.vencidos_boletos_qtd ? plural(k.vencidos_boletos_qtd, "boleto", "boletos") : "",
-    k.vencidos_pix_qtd ? plural(k.vencidos_pix_qtd, "Pix", "Pix") : ""].filter(Boolean);
-  return `${partes.join(" e ")} em atraso`;
+    k.vencidos_pix_qtd ? plural(k.vencidos_pix_qtd, "Pix", "Pix") : "", k.vencidos_folha_qtd ? "funcionários" : ""].filter(Boolean);
+  return `${partes.join(", ").replace(/, ([^,]*)$/, " e $1")} em atraso`;
 }
 
 function blocoData(iso, classe = "") {
@@ -61,6 +66,11 @@ function itemBoleto(r) {
   else if (r.situacao === "vence_hoje") quando = "vence hoje";
   else if (r.dias_para_vencer !== null) quando = `vence em ${r.dias_para_vencer} dia(s)`;
   const pix = r.tipo_pagamento === "pix";
+  if (r.tipo_pagamento === "folha") {
+    return `<li>${blocoData(r.vencimento, classe)}
+      <div class="info"><div class="titulo quebra">${abrirFolha(esc(r.beneficiario), "") || esc(r.beneficiario)}</div>
+        <div class="sutil">${quando}</div></div><div class="valor">${brl(r.valor)}</div></li>`;
+  }
   return `<li data-id="${r.id}" data-tipo="${pix ? "pix" : "boletos"}">
     ${r.vencimento ? blocoData(r.vencimento, classe) : `<div class="data-bloco">—</div>`}
     <div class="info">
@@ -93,7 +103,8 @@ function htmlPrevisao(p) {
     </button>`;
   return `<section class="card previsao">
     <div class="card-cabecalho"><h3>${icone("calendario", 17)} Previsão de saídas</h3>
-      <div class="legenda"><span><i class="prev-boleto"></i>Boletos</span><span><i class="prev-pix"></i>Pix</span><span><i class="prev-atraso"></i>Em atraso</span></div></div>
+      <div class="legenda"><span><i class="prev-boleto"></i>Boletos</span><span><i class="prev-pix"></i>Pix</span>${
+        p.semanas.some((s) => s.folha) ? `<span><i class="prev-folha"></i>Funcionários</span>` : ""}<span><i class="prev-atraso"></i>Em atraso</span></div></div>
     <div class="card-corpo">
       <div class="prev-totais">
         <div><span>Em atraso</span><strong class="erro-texto-forte">${brl(p.em_atraso.total)}</strong></div>
@@ -103,8 +114,9 @@ function htmlPrevisao(p) {
       </div>
       <div class="prev-lista">
         ${p.em_atraso.quantidade ? linha("Em atraso", p.em_atraso.total, p.em_atraso.quantidade, "atraso", [[p.em_atraso.total, "prev-atraso"]], "atraso") : ""}
-        ${p.semanas.map((s, i) => linha(periodoSemana(s, i), s.total, s.quantidade, String(i), [[s.boletos, "prev-boleto"], [s.pix, "prev-pix"]])).join("")}
+        ${p.semanas.map((s, i) => linha(periodoSemana(s, i), s.total, s.quantidade, String(i), [[s.boletos, "prev-boleto"], [s.pix, "prev-pix"], [s.folha, "prev-folha"]])).join("")}
       </div>
+      ${p.totais.estimado ? `<p class="sutil">Inclui ${brl(p.totais.estimado)} de estimativa: folha, férias e 13º que ainda não têm holerite.</p>` : ""}
       ${p.sem_vencimento.quantidade ? `<p class="sutil">${p.sem_vencimento.quantidade} lançamento(s) sem vencimento (${brl(p.sem_vencimento.total)}) não entram na previsão.</p>` : ""}
     </div></section>`;
 }
@@ -116,10 +128,10 @@ function abrirSemana(alvo) {
     titulo: `Saídas · ${grupo.titulo}`,
     tamanho: "lg",
     corpo: `<ul class="lista-mini">${grupo.itens.map((i) => `<li>
-        <div class="info"><div class="titulo">${i.tipo === "pix" ? `<span class="chip">Pix</span> ` : ""}${esc(i.nome || "Sem nome")}</div>
+        <div class="info"><div class="titulo${i.tipo === "folha" ? " quebra" : ""}">${i.tipo === "pix" ? `<span class="chip">Pix</span> ` : ""}${esc(i.nome || "Sem nome")}</div>
           <div class="sutil">Vence ${dataBR(i.vencimento)}${i.centro_custo ? ` · ${esc(i.centro_custo)}` : ""}</div></div>
         <div class="valor">${brl(i.valor)}</div>
-        <a class="btn btn-sm btn-fantasma" href="#/${i.tipo === "pix" ? "pix" : "boletos"}?q=${encodeURIComponent(i.nome || "")}">Abrir</a></li>`).join("")}</ul>
+        ${i.tipo === "folha" ? abrirFolha("Abrir") : `<a class="btn btn-sm btn-fantasma" href="#/${i.tipo === "pix" ? "pix" : "boletos"}?q=${encodeURIComponent(i.nome || "")}">Abrir</a>`}</li>`).join("")}</ul>
       <p class="sutil" style="margin-top:12px">Total: <strong>${brl(grupo.total)}</strong></p>`,
     rodape: `<button class="btn btn-primario" data-fechar>Fechar</button>`,
   });
@@ -141,12 +153,12 @@ function renderizar(d) {
 
   raiz.innerHTML = `
     <section class="kpis">
-      ${kpi({ titulo: "A pagar", valor: brl(k.pendentes_valor), detalhe: `${plural(k.pendentes_qtd, "pendente", "pendentes")} (boletos e Pix)`, iconeNome: "carteira", classe: "marca", link: "#/boletos?situacao=pendente" })}
+      ${kpi({ titulo: "A pagar", valor: brl(k.pendentes_valor), detalhe: `${plural(k.pendentes_qtd, "pendente", "pendentes")} (${oQueEntra(k)})`, iconeNome: "carteira", classe: "marca", link: "#/boletos?situacao=pendente" })}
       ${kpi({ titulo: "Vencidos", valor: brl(k.vencidos_valor), detalhe: k.vencidos_qtd ? detalheVencidos(k) : "Nenhum em atraso", iconeNome: "alerta", classe: "erro", link: "#/boletos?situacao=vencido" })}
-      ${kpi({ titulo: "Vencem em 7 dias", valor: brl(k.proximos7_valor), detalhe: `${plural(k.proximos7_qtd, "lançamento", "lançamentos")} (boletos e Pix)`, iconeNome: "calendario", classe: "aviso", link: "#/boletos?situacao=a_vencer,vence_hoje" })}
+      ${kpi({ titulo: "Vencem em 7 dias", valor: brl(k.proximos7_valor), detalhe: `${plural(k.proximos7_qtd, "lançamento", "lançamentos")} (${oQueEntra(k)})`, iconeNome: "calendario", classe: "aviso", link: "#/boletos?situacao=a_vencer,vence_hoje" })}
       ${kpi({ titulo: "Pagos no mês", valor: brl(k.pagos_mes_valor), detalhe: k.juros_mes_valor
         ? `${plural(k.pagos_mes_qtd, "pago", "pagos")} · <span class="juros-linha">${brl(k.juros_mes_valor)} de juros (${k.juros_mes_qtd})</span>`
-        : `${plural(k.pagos_mes_qtd, "pago", "pagos")} (boletos e Pix) · sem juros`, iconeNome: "ok", classe: "ok", link: "#/boletos?situacao=pago" })}
+        : `${plural(k.pagos_mes_qtd, "pago", "pagos")} (${oQueEntra(k)}) · sem juros`, iconeNome: "ok", classe: "ok", link: "#/boletos?situacao=pago" })}
     </section>
 
     ${htmlPrevisao(previsao)}
@@ -179,8 +191,9 @@ function renderizar(d) {
         <div class="card">
           <div class="card-cabecalho"><h3 style="color:var(--erro)">${icone("alerta", 17)} Vencidos${d.vencidos.length ? ` (${d.vencidos.length})` : ""}</h3>
             <span class="linha-botoes">${k.vencidos_boletos_qtd ? `<a class="btn btn-sm btn-fantasma" href="#/boletos?situacao=vencido">Boletos</a>` : ""}
-              ${k.vencidos_pix_qtd ? `<a class="btn btn-sm btn-fantasma" href="#/pix?situacao=vencido">Pix</a>` : ""}</span></div>
-          <div class="card-corpo"><ul class="lista-mini lista-rolagem">${d.vencidos.map(itemBoleto).join("") || `<li class="sutil">Nenhum boleto ou Pix vencido.</li>`}</ul></div>
+              ${k.vencidos_pix_qtd ? `<a class="btn btn-sm btn-fantasma" href="#/pix?situacao=vencido">Pix</a>` : ""}
+              ${k.vencidos_folha_qtd ? abrirFolha("Funcionários") : ""}</span></div>
+          <div class="card-corpo"><ul class="lista-mini lista-rolagem">${d.vencidos.map(itemBoleto).join("") || `<li class="sutil">Nada vencido.</li>`}</ul></div>
         </div>
         <div class="card">
           <div class="card-cabecalho"><h3>${icone("banco", 17)} Maiores beneficiários</h3></div>

@@ -13,6 +13,9 @@ saem sozinhos da caixa.
 **Comprovantes de pagamento** são tratados na hora: o sistema descobre de qual boleto ou Pix é, marca como pago
 com o valor pago, juros/multa e desconto, e anexa o comprovante. Quando não dá para ter certeza (ex.: parcelas
 iguais), o comprovante fica na caixa de entrada para alguém escolher o lançamento.
+
+**Holerites** não ficam aqui, porque a caixa é aberta a todos os usuários: o arquivo vai para a pasta da aba Funcionários, e
+quem tem acesso a ela o encontra em Holerites, para conferir ou descartar (``holerites``).
 """
 
 from __future__ import annotations
@@ -48,7 +51,10 @@ DIAS_PRIMEIRA_LEITURA = 7
 MAX_EMAILS_POR_VEZ = 40
 MAX_ITENS = 300
 DIAS_MANTER_CONCLUIDOS = 30
-VERSAO_LEITURA = 2  # aumente quando o leitor melhorar: o que ainda espera conferência é lido de novo (``reler_antigos``)
+VERSAO_LEITURA = 3  # aumente quando o leitor melhorar: o que ainda espera conferência é lido de novo (``reler_antigos``)
+HOLERITE = "holerite"  # o que só a aba Funcionários mostra: o holerite ou o comprovante do pagamento dele
+AGENDAMENTO = ("Este comprovante é de um AGENDAMENTO, não de um pagamento efetuado. Envie o comprovante "
+               "depois que o pagamento for realizado. Ele ficou no Fin Pro para conferência.")
 TAMANHO_MINIMO_IMAGEM = 15_000  # logotipos e assinaturas de e-mail costumam ser menores
 TAMANHO_MAXIMO = 20 * 1024 * 1024
 EXTENSOES = (".pdf", ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".bmp", ".tif", ".tiff")
@@ -240,19 +246,63 @@ class CaixaEntrada:
             publico["extraido"] = analise.get("extraido") or {}
         return publico
 
+    def _itens(self) -> list[dict]:
+        """O que todos os usuários podem ver: os holerites ficam de fora."""
+        return [i for i in self._estado["itens"] if i.get("tipo") != HOLERITE]
+
     def listar(self, incluir_concluidos: bool = False) -> list[dict]:
         with self._lock:
-            itens = [i for i in self._estado["itens"] if incluir_concluidos or i["estado"] in ("pendente", "erro")]
+            itens = [i for i in self._itens() if incluir_concluidos or i["estado"] in ("pendente", "erro")]
             return [self._publico(i) for i in sorted(itens, key=lambda i: i["recebido_em"], reverse=True)]
 
     def obter(self, id_: str) -> dict | None:
         with self._lock:
-            item = next((i for i in self._estado["itens"] if i["id"] == id_), None)
+            item = next((i for i in self._itens() if i["id"] == id_), None)
             return copy.deepcopy(item) if item else None
 
     def contagem(self) -> int:
         with self._lock:
-            return sum(1 for i in self._estado["itens"] if i["estado"] in ("pendente", "erro"))
+            return sum(1 for i in self._itens() if i["estado"] in ("pendente", "erro"))
+
+    def holerites(self) -> list[dict]:
+        """O que espera na aba Funcionários, e só ela mostra, do mais novo para o mais antigo: os holerites e os comprovantes do
+        pagamento deles (com o que foi lido em ``comprovante``; no holerite, vem None)."""
+        campos = ("id", "origem", "remetente", "assunto", "recebido_em", "nome_arquivo", "arquivo_id")
+        with self._lock:
+            itens = [i for i in self._estado["itens"] if i.get("tipo") == HOLERITE and i["estado"] == "pendente"]
+            return [{**{campo: i.get(campo) for campo in campos}, "comprovante": copy.deepcopy((i["resultado"] or {}).get("comprovante"))}
+                    for i in sorted(itens, key=lambda i: i["recebido_em"], reverse=True)]
+
+    def concluir_holerites(self, ids: set[str], estado: str) -> int:
+        """``estado``: "lancado" (já está guardado na aba), "pago" (o comprovante deu baixa) ou "descartado"."""
+        return self._concluir(lambda i: i.get("tipo") == HOLERITE and i["id"] in ids, estado) if ids else 0
+
+    def virar_holerite(self, id_: str, arquivo_id: str) -> None:
+        """É um holerite que o leitor não reconheceu (foto ruim): sai da vista de todos."""
+        with self._lock:
+            item = next(i for i in self._itens() if i["id"] == id_)
+            item.update(self._de_funcionario(arquivo_id))
+            self._gravar()
+
+    def virar_comprovante(self, id_: str, resultado: dict) -> None:
+        """O comprovante não era de um funcionário: volta para a lista que todos veem."""
+        with self._lock:
+            item = next(i for i in self._estado["itens"] if i["id"] == id_)
+            item.update(tipo="comprovante", resultado=jsonable_encoder(resultado), arquivo_id=resultado["arquivo"]["id"])
+            item["resumo"] = resumo_da_leitura(item["resultado"])
+            self._gravar()
+
+    def esperar(self, partes: list[dict], nome: str, remetente: str) -> None:
+        """Comprovantes que alguém enviou na aba Funcionários: ficam na mesma lista dos que chegam sozinhos."""
+        with self._lock:
+            self._estado["itens"] += [{**self._novo(nome, "tela", remetente), **self._de_funcionario(**jsonable_encoder(parte))} for parte in partes]
+            self._limpar_antigos()
+            self._gravar()
+
+    @staticmethod
+    def _de_funcionario(arquivo_id: str, comprovante: dict | None = None) -> dict:
+        return {"tipo": HOLERITE, "estado": "pendente", "erro": None, "resultado": {"comprovante": comprovante} if comprovante else None,
+                "arquivo_id": arquivo_id, "resumo": resumo_da_leitura(None)}
 
     def arquivos_em_uso(self) -> set[str]:
         with self._lock:
@@ -270,7 +320,7 @@ class CaixaEntrada:
             return alterados
 
     def descartar(self, id_: str) -> bool:
-        return bool(self._concluir(lambda i: i["id"] == id_, "descartado"))
+        return bool(self._concluir(lambda i: i["id"] == id_ and i.get("tipo") != HOLERITE, "descartado"))
 
     def marcar_lancados(self, arquivo_ids: set[str]) -> int:
         return self._concluir(lambda i: i.get("arquivo_id") in arquivo_ids, "lancado") if arquivo_ids else 0
@@ -280,6 +330,12 @@ class CaixaEntrada:
         itens = [i for i in self._estado["itens"] if i["estado"] in ("pendente", "erro") or (i.get("concluido_em") or "") > limite]
         self._estado["itens"] = sorted(itens, key=lambda i: i["recebido_em"], reverse=True)[:MAX_ITENS]
 
+    @staticmethod
+    def _novo(nome: str, origem: str, remetente: str = "", assunto: str = "") -> dict:
+        return {"id": uuid.uuid4().hex[:12], "origem": origem, "remetente": (remetente or "")[:120], "assunto": (assunto or "")[:200],
+                "recebido_em": _agora(), "nome_arquivo": Path(nome or "arquivo").name[:120], "hash": None,
+                "estado": "pendente", "erro": None, "resultado": None, "arquivo_id": None, "concluido_em": None}
+
     def receber(self, dados: bytes, nome: str, origem: str, remetente: str = "", assunto: str = "",
                 usuario: str = "") -> dict | None:
         """Lê um arquivo recebido e o coloca na caixa de entrada. Devolve o item, ou None se já tinha chegado antes."""
@@ -287,22 +343,34 @@ class CaixaEntrada:
         with self._lock:
             if any(i.get("hash") == impressao for i in self._estado["itens"]):
                 return None
-        item = {"id": uuid.uuid4().hex[:12], "origem": origem, "remetente": (remetente or "")[:120], "assunto": (assunto or "")[:200],
-                "recebido_em": _agora(), "nome_arquivo": Path(nome or "arquivo").name[:120], "hash": impressao,
-                "estado": "pendente", "erro": None, "resultado": None, "arquivo_id": None, "concluido_em": None}
+        item = {**self._novo(nome, origem, remetente, assunto), "hash": impressao}
         self._interpretar(item, dados, usuario or remetente)
         with self._lock:
             self._estado["itens"].append(item)
             self._limpar_antigos()
             self._gravar()
-        log.info("Recebido por %s: %s (%s)", origem, item["nome_arquivo"], item["estado"])
+        log.info("Recebido por %s: %s (%s)", origem, HOLERITE if item.get("tipo") == HOLERITE else item["nome_arquivo"], item["estado"])
         return item
 
-    def _interpretar(self, item: dict, dados: bytes, usuario: str | None) -> None:
-        """Lê o arquivo e anota no item o que encontrou. Sem ``usuario``, um comprovante fica para conferir, sem dar baixa."""
-        item.update(estado="pendente", erro=None, leitura=VERSAO_LEITURA)
+    def _interpretar(self, item: dict, dados: bytes, usuario: str | None) -> bool:
+        """Lê o arquivo e anota no item o que encontrou. Sem ``usuario``, um comprovante fica para conferir, sem dar baixa.
+
+        Devolve se havia no arquivo algo que é só da aba Funcionários. O que não couber neste item vira outros.
+        """
+        item.update(tipo=None, estado="pendente", erro=None, leitura=VERSAO_LEITURA)
+        novos = []
         try:
             resultado = jsonable_encoder(self.processar(dados, item["nome_arquivo"]))
+            novos = [{**item, "id": uuid.uuid4().hex[:12], **self._de_funcionario(**parte)} for parte in resultado.pop("funcionarios", [])]
+            for novo in novos if usuario is not None else []:
+                self._registrar_comprovante(novo, usuario)
+            so_deles = bool(novos) and not resultado.get("arquivo")
+            if so_deles:
+                item.update({**novos[0], "id": item["id"]})
+            with self._lock:
+                self._estado["itens"] += novos[1:] if so_deles else novos
+            if so_deles:
+                return True
             item.update(resultado=resultado, arquivo_id=(resultado.get("arquivo") or {}).get("id"))
             if resultado.get("comprovante"):
                 item["tipo"] = "comprovante"
@@ -320,28 +388,35 @@ class CaixaEntrada:
                 log.exception("Falha ao guardar arquivo recebido")
             item.update(estado="erro", erro=str(exc)[:300] or "Não foi possível ler o arquivo.")
         item["resumo"] = resumo_da_leitura(item["resultado"])
+        return bool(novos)
 
-    def reler_antigos(self, caminho_original: Callable[[str], Path | None]) -> int:
-        """Lê de novo o que chegou antes de o leitor melhorar e ainda espera conferência. Devolve quantos mudaram."""
+    def reler_antigos(self, caminho_original: Callable[[str], Path | None], remover: Callable[[str], None] = lambda _id: None) -> int:
+        """Lê de novo o que chegou antes de o leitor melhorar e ainda espera conferência. Devolve quantos mudaram.
+
+        O que é de um funcionário e estava na pasta geral vai para a aba, e ``remover(arquivo_id)`` apaga a cópia da pasta geral.
+        Vale também para o que alguém já descartou: o arquivo ainda fica alguns dias na pasta.
+        """
         with self._lock:
-            antigos = [copy.deepcopy(i) for i in self._estado["itens"] if i["estado"] in ("pendente", "erro")
-                       and i.get("tipo") != "comprovante" and i.get("leitura", 1) < VERSAO_LEITURA]
+            antigos = [copy.deepcopy(i) for i in self._itens() if i["estado"] in ("pendente", "erro", "descartado")
+                       and i.get("leitura", 1) < VERSAO_LEITURA]
         relidos = 0
         for antigo in antigos:
             caminho = caminho_original(antigo["arquivo_id"])
             if self._parar.is_set():
                 break
             novo = copy.deepcopy(antigo)
-            if caminho is not None:
-                self._interpretar(novo, caminho.read_bytes(), None)
-            if caminho is None or novo["estado"] == "erro":
+            de_funcionario = caminho is not None and self._interpretar(novo, caminho.read_bytes(), None)
+            if not de_funcionario and (caminho is None or novo["estado"] == "erro" or antigo["estado"] == "descartado"):
                 novo = {**antigo, "leitura": VERSAO_LEITURA}  # não ficou melhor: vale a leitura que já estava lá
+            novo["estado"] = "descartado" if antigo["estado"] == "descartado" else novo["estado"]
             with self._lock:
                 item = next((i for i in self._estado["itens"] if i["id"] == antigo["id"]), None)
-                if item and item["estado"] in ("pendente", "erro"):  # ninguém conferiu enquanto isso
+                if item and item["estado"] == antigo["estado"]:  # ninguém conferiu enquanto isso
                     relidos += novo["resultado"] != antigo["resultado"]
                     item.update(novo)
                     self._gravar()
+                    if de_funcionario:
+                        remover(antigo["arquivo_id"])  # só agora: quem lançou enquanto isso não perde o arquivo do boleto
         return relidos
 
     @staticmethod
@@ -351,14 +426,17 @@ class CaixaEntrada:
         return bool(documentos) and all(d.get("duplicado") for d in documentos)
 
     def _registrar_comprovante(self, item: dict, usuario: str) -> None:
-        analise = item["resultado"]["comprovante"]
+        analise = (item["resultado"] or {}).get("comprovante") or {}
         sugerido = analise.get("sugerido")
         if not sugerido or not self.registrar_pagamento:
             return
         try:
             pagamento = self.registrar_pagamento(sugerido["aba"], sugerido["id"], analise["extraido"], usuario, item["arquivo_id"])
         except Exception as exc:
-            log.warning("Não foi possível registrar o pagamento do comprovante %s: %s", item["nome_arquivo"], exc)
+            if item.get("tipo") == HOLERITE:  # sem nomes no registro do servidor
+                log.warning("Não foi possível dar baixa no holerite %s: %s", sugerido["id"], getattr(exc, "codigo", type(exc).__name__))
+            else:
+                log.warning("Não foi possível registrar o pagamento do comprovante %s: %s", item["nome_arquivo"], exc)
             return
         item.update(estado="pago", pagamento=pagamento, concluido_em=_agora())
 
@@ -579,10 +657,33 @@ class CaixaEntrada:
             return maior["file_id"], f"foto-telegram-{datetime.now():%Y%m%d-%H%M%S}.jpg", int(maior.get("file_size") or 0)
         return None
 
-    @staticmethod
-    def _mensagem_resposta(item: dict | None) -> str:
+    def _mensagem_resposta(self, item: dict | None) -> str:
         if item is None:
             return "Este arquivo já tinha sido recebido antes."
+        with self._lock:
+            deles = [i for i in self._estado["itens"] if i.get("tipo") == HOLERITE and i["hash"] == item["hash"]]
+        para_todos = [] if item.get("tipo") == HOLERITE else [self._mensagem_para_todos(item)]
+        return "\n\n".join(para_todos + ([self._mensagem_de_funcionarios(deles)] if deles else []))
+
+    @staticmethod
+    def _mensagem_de_funcionarios(itens: list[dict]) -> str:
+        """Sem nome nem valor: quem está no grupo do Telegram pode não ter acesso aos salários."""
+        comprovantes = [i for i in itens if i["resultado"]]
+        if not comprovantes:
+            return "Recebi um holerite. Ele está em Funcionários → Holerites, onde só quem tem acesso vê, esperando conferência."
+        if all(i["resultado"]["comprovante"]["extraido"].get("agendado") for i in comprovantes):
+            return AGENDAMENTO
+        total, pagos = len(comprovantes), sum(i["estado"] == "pago" for i in comprovantes)
+        if total == 1:
+            texto = ("Recebi o comprovante do pagamento de um funcionário"
+                     + (" e dei baixa no holerite." if pagos else ", mas não achei com certeza o holerite. Alguém precisa escolher qual é."))
+        else:
+            texto = (f"Recebi {total} comprovantes de pagamento de funcionários e dei baixa em {pagos}."
+                     + (f" Falta alguém escolher o holerite de {total - pagos}." if pagos < total else ""))
+        return f"{texto} Veja em Funcionários → Holerites, onde só entra quem tem acesso."
+
+    @staticmethod
+    def _mensagem_para_todos(item: dict) -> str:
         if item.get("tipo") == "comprovante":
             return CaixaEntrada._mensagem_comprovante(item)
         if item["estado"] == "ja_lancado":
@@ -622,8 +723,7 @@ class CaixaEntrada:
             return "\n".join(l for l in linhas if l)
         r = item.get("resumo") or {}
         if r.get("agendado"):
-            return ("Este comprovante é de um AGENDAMENTO, não de um pagamento efetuado. Envie o comprovante "
-                    "depois que o pagamento for realizado. Ele ficou no Fin Pro para conferência.")
+            return AGENDAMENTO
         valor = f" de {_moeda(r['valor_pago'])}" if r.get("valor_pago") else ""
         data = f" pago em {_data_br(r['data_pagamento'])}" if r.get("data_pagamento") else ""
         duvida = ("há mais de um boleto parecido (por exemplo, parcelas do mesmo valor)" if (r.get("candidatos") or 0) > 1

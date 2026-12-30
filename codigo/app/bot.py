@@ -45,6 +45,7 @@ def _pendentes(hoje: date) -> list[dict]:
         for r in registros:
             if r.get("status") == "Pendente" and r.get("id", 0) > 0:
                 itens.append({**r, "_tipo": tipo, "_nome": (r.get("recebedor") if tipo == "pix" else r.get("beneficiario")) or "Sem nome"})
+    itens += [{**r, "_tipo": "folha", "_nome": r["beneficiario"]} for r in ctx.folha(hoje, hoje + timedelta(days=6)) if r["status"] == "Pendente"]
     return sorted(itens, key=lambda r: (r.get("vencimento") or date.max, r["_nome"].lower()))
 
 
@@ -64,8 +65,8 @@ def _quando(venc, hoje: date) -> str:
 def _item(r: dict, hoje: date) -> str:
     venc = r.get("vencimento")
     marca = "🔴" if isinstance(venc, date) and venc < hoje else "🟠" if isinstance(venc, date) and venc <= hoje + timedelta(days=2) else "🔵"
-    linhas = [f"{marca} <b>{html.escape(r['_nome'])}</b> · {_moeda(r.get('valor'))}",
-              f"{'Pix' if r['_tipo'] == 'pix' else 'Boleto'} #{r['id']} · {_quando(venc, hoje)}"]
+    origem = "Funcionários" if r["_tipo"] == "folha" else f"{'Pix' if r['_tipo'] == 'pix' else 'Boleto'} #{r['id']}"
+    linhas = [f"{marca} <b>{html.escape(r['_nome'])}</b> · {_moeda(r.get('valor'))}", f"{origem} · {_quando(venc, hoje)}"]
     if r.get("centro_custo"):
         linhas[-1] += f" · {html.escape(r['centro_custo'])}"
     if r["_tipo"] == "boleto" and r.get("linha_digitavel"):
@@ -141,7 +142,8 @@ def responder(texto: str, nome: str = "", hoje: date | None = None) -> list[str]
         itens = [r for r in pendentes if termo in normalizar(r["_nome"]) or termo in normalizar(r.get("numero_documento") or "")]
         return _lista(f"Pendentes com “{html.escape(argumento)}”", itens, hoje, "Nenhum boleto ou Pix pendente encontrado.")
     if comando in ("previsao", "resumo"):
-        p = servicos.previsao_saidas(ctx.repositorio.listar(), ctx.repositorio_pix.listar(), hoje, semanas=4)
+        folha = ctx.folha(hoje, hoje + timedelta(days=27))
+        p = servicos.previsao_saidas(ctx.repositorio.listar(), ctx.repositorio_pix.listar(), hoje, semanas=4, folha=folha)
         if comando == "previsao":
             linhas = [f"<b>Previsão de saídas</b>", f"🔴 Em atraso: {_moeda(p['em_atraso']['total'])} ({p['em_atraso']['quantidade']})"]
             for i, s in enumerate(p["semanas"]):
@@ -151,7 +153,7 @@ def responder(texto: str, nome: str = "", hoje: date | None = None) -> list[str]
             linhas.append(f"\nTotal nas 4 semanas: <b>{_moeda(p['totais']['periodo'])}</b>")
             return ["\n".join(linhas)]
         inicio_mes = hoje.replace(day=1)
-        pagos = [r for aba in (ctx.repositorio.listar(), ctx.repositorio_pix.listar()) for r in aba
+        pagos = [r for aba in (ctx.repositorio.listar(), ctx.repositorio_pix.listar(), folha) for r in aba
                  if r.get("status") == "Pago" and isinstance(r.get("data_pagamento"), date) and r["data_pagamento"] >= inicio_mes]
         pago_mes = sum(float(r.get("valor_pago") or r.get("valor") or 0) for r in pagos)
         juros = sum(float(r.get("juros_multa") or 0) for r in pagos)

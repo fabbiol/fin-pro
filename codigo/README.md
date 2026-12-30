@@ -205,8 +205,12 @@ Menu **Funcionários**. Envie o PDF da contabilidade (com todo mundo junto, um p
 holerite de cada um, mostra para conferir e guarda. Na **Prestação de Serviço**, as horas são digitadas como na planilha da
 empresa (uma linha por pessoa, uma coluna por dia), viram dias trabalhados (soma ÷ 8) e, com o valor da diária de cada um,
 mostram o total e quem já recebeu por Pix. As **férias** aparecem com os prazos da lei e o **13º**, com a conta do holerite:
-as duas parcelas, o INSS, o imposto de renda e o líquido.
+as duas parcelas, o INSS, o imposto de renda e o líquido. Os **vales** são conferidos no holerite de cada mês.
 
+- Cada holerite mostra o que mudou desde o mês anterior e tem o **Pix pronto** para pagar. O **comprovante** que chega pelo Telegram ou
+  por e-mail dá baixa sozinho, e os **assinados** podem ser escaneados todos juntos.
+- A folha, as férias e o 13º entram nos **avisos**, no **Painel** e na previsão de saídas, com o prazo da lei e os feriados da cidade,
+  sempre somados e sem nomes.
 - O total dos holerites entra em **Gastos** e no **Fechamento do mês**, somado e sem o nome de ninguém. A Prestação de
   Serviço tem um centro de custo só dela, separado dos salários.
 - Os dados ficam em `dados\funcionarios.db` (planilha `funcionarios.xlsx`) e os holerites em `dados\holerites`.

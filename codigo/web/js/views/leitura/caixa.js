@@ -67,6 +67,8 @@ export function renderizarCaixa() {
             : i.estado === "pendente"
             ? `<button class="btn btn-sm btn-primario" data-caixa="revisar">${icone("olho", 14)} Revisar</button>`
             : i.arquivo_id ? `<a class="btn btn-sm" href="/api/arquivos/${esc(i.arquivo_id)}" target="_blank" rel="noopener">${icone("arquivo", 14)} Abrir arquivo</a>` : ""}
+          ${i.arquivo_id && (i.estado === "erro" || i.resumo?.sem_codigo) ? `<button class="btn btn-sm btn-fantasma" data-caixa="holerite"
+            title="Guardar na aba Funcionários, onde só quem tem acesso vê">É um holerite</button>` : ""}
           <button class="btn-icone" data-caixa="descartar" title="Descartar (não é boleto ou já foi lançado)">${icone("lixeira", 15)}</button>
         </div></li>`;
     }).join("")}</ul>`;
@@ -113,6 +115,10 @@ export async function aoClicarCaixa(e) {
       const { item } = await api.post(`/api/entrada/${id}/registrar`, { aba, id: Number(registroId) });
       toast(textoPagamento(item.pagamento), "ok", { duracao: 7000 });
       window.dispatchEvent(new Event("avisos:atualizar"));
+      await carregarCaixa();
+    } else if (acao === "holerite") {
+      await api.post(`/api/entrada/${id}/holerite`);
+      toast("Foi para Funcionários, em Holerites. Aqui ele não aparece mais.", "ok", { duracao: 5000 });
       await carregarCaixa();
     } else if (acao === "descartar") {
       await api.post("/api/entrada/descartar", { ids: [id] });

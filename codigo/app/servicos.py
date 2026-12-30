@@ -184,11 +184,12 @@ def _inicio_mes(d: date, deslocamento: int = 0) -> date:
     return date(d.year + indice // 12, indice % 12 + 1, 1)
 
 
-def painel(registros: list[dict], hoje: date | None = None, pix: list[dict] | None = None) -> dict:
-    """Indicadores, gráfico e listas do Painel, somando boletos e Pix (os Pix vêm marcados com ``tipo_pagamento``)."""
+def painel(registros: list[dict], hoje: date | None = None, pix: list[dict] | None = None, folha: list[dict] | None = None) -> dict:
+    """Indicadores, gráfico e listas do Painel, somando boletos, Pix e a ``folha`` dos funcionários (cada um com o ``tipo_pagamento``)."""
     hoje = hoje or date.today()
     registros = [*({**r, "tipo_pagamento": "boleto"} for r in registros),
-                 *({**p, "tipo_pagamento": "pix", "beneficiario": p.get("recebedor") or p.get("beneficiario") or ""} for p in pix or [])]
+                 *({**p, "tipo_pagamento": "pix", "beneficiario": p.get("recebedor") or p.get("beneficiario") or ""} for p in pix or []),
+                 *(folha or [])]
     inicio_mes = _inicio_mes(hoje)
     fim_semana = hoje + timedelta(days=6)  # 7 dias contando hoje, como na Projeção
 
@@ -218,7 +219,7 @@ def painel(registros: list[dict], hoje: date | None = None, pix: list[dict] | No
         if sit == "vencido":
             k["vencidos_qtd"] += 1
             k["vencidos_valor"] += v
-            k["vencidos_pix_qtd" if r["tipo_pagamento"] == "pix" else "vencidos_boletos_qtd"] += 1
+            k[{"pix": "vencidos_pix_qtd", "folha": "vencidos_folha_qtd"}.get(r["tipo_pagamento"], "vencidos_boletos_qtd")] += 1
         elif isinstance(venc, date) and venc <= fim_semana:
             k["proximos7_qtd"] += 1
             k["proximos7_valor"] += v
@@ -240,7 +241,7 @@ def painel(registros: list[dict], hoje: date | None = None, pix: list[dict] | No
 
     beneficiarios: dict[str, dict] = {}
     for r in registros:
-        if situacao(r, hoje) == "cancelado" or not r.get("beneficiario"):
+        if situacao(r, hoje) == "cancelado" or not r.get("beneficiario") or r["tipo_pagamento"] == "folha":
             continue
         chave = normalizar(r["beneficiario"]).strip()
         item = beneficiarios.setdefault(chave, {"beneficiario": r["beneficiario"], "quantidade": 0, "valor": 0.0})
@@ -265,6 +266,7 @@ def painel(registros: list[dict], hoje: date | None = None, pix: list[dict] | No
             "pendentes_qtd": k["pendentes_qtd"], "pendentes_valor": k["pendentes_valor"],
             "vencidos_qtd": k["vencidos_qtd"], "vencidos_valor": k["vencidos_valor"],
             "vencidos_boletos_qtd": k["vencidos_boletos_qtd"], "vencidos_pix_qtd": k["vencidos_pix_qtd"],
+            "vencidos_folha_qtd": k["vencidos_folha_qtd"], "folha_qtd": len(folha or []),
             "proximos7_qtd": k["proximos7_qtd"], "proximos7_valor": k["proximos7_valor"],
             "pagos_mes_qtd": k["pagos_mes_qtd"], "pagos_mes_valor": k["pagos_mes_valor"],
             "juros_mes_qtd": k["juros_mes_qtd"], "juros_mes_valor": k["juros_mes_valor"],
@@ -275,9 +277,9 @@ def painel(registros: list[dict], hoje: date | None = None, pix: list[dict] | No
              **{chave: round(v, 2) for chave, v in valores.items()}}
             for m, valores in serie.items()
         ],
-        # Todos os vencidos (boletos e Pix), do mais antigo para o mais recente
+        # Todos os vencidos, do mais antigo para o mais recente (o "id" da folha é um texto: não se compara com o dos outros)
         "vencidos": [item(r) for r in sorted(
-            (r for r in com_data if r["vencimento"] < hoje), key=lambda r: (r["vencimento"], r["id"]))],
+            (r for r in com_data if r["vencimento"] < hoje), key=lambda r: (r["vencimento"], r["tipo_pagamento"] == "folha", r["id"]))],
         "proximos": [item(r) for r in sorted(
             (r for r in com_data if r["vencimento"] >= hoje), key=lambda r: r["vencimento"])[:8]],
         "top_beneficiarios": sorted(
@@ -304,7 +306,7 @@ def analise_gastos(
 ) -> dict:
     """Quanto foi gasto em cada centro de custo (boletos + Pix + dinheiro do caixa + holerites), por mês e por beneficiário.
 
-    ``folha``: os holerites somados, sem o nome de ninguém (``employees.overview.for_spending``)."""
+    ``folha``: os holerites e os vales somados, sem o nome de ninguém (``employees.overview.for_spending``)."""
     hoje = hoje or date.today()
     itens = []
     if tipo in ("todos", "boleto"):
@@ -533,8 +535,8 @@ def gerar_xlsx_analise(analise: dict, descricao_filtros: str) -> bytes:
 # --------------------------------------------------------------------------- previsão de saídas
 
 
-def previsao_saidas(boletos: list[dict], pix: list[dict], hoje: date | None = None, semanas: int = 8) -> dict:
-    """Quanto vai sair nas próximas semanas (boletos e Pix pendentes), com o que já está em atraso à parte.
+def previsao_saidas(boletos: list[dict], pix: list[dict], hoje: date | None = None, semanas: int = 8, folha: list[dict] | None = None) -> dict:
+    """Quanto vai sair nas próximas semanas (boletos, Pix e ``folha`` pendentes), com o que já está em atraso à parte.
 
     Cada semana começa hoje (semana 1 = hoje até daqui a 6 dias), para ler "o que vence nos próximos 7 dias".
     """
@@ -542,11 +544,11 @@ def previsao_saidas(boletos: list[dict], pix: list[dict], hoje: date | None = No
     semanas = max(1, min(int(semanas), 26))
     faixas = [{"inicio": hoje + timedelta(days=7 * n), "fim": hoje + timedelta(days=7 * n + 6)} for n in range(semanas)]
     atraso = {"total": 0.0, "quantidade": 0, "itens": []}
-    grupos = [{**f, "total": 0.0, "boletos": 0.0, "pix": 0.0, "quantidade": 0, "itens": []} for f in faixas]
+    grupos = [{**f, "total": 0.0, "boletos": 0.0, "pix": 0.0, "folha": 0.0, "quantidade": 0, "itens": []} for f in faixas]
     sem_data = {"total": 0.0, "quantidade": 0}
-    for tipo, registros in (("boleto", boletos), ("pix", pix)):
+    for tipo, registros in (("boleto", boletos), ("pix", pix), ("folha", folha or [])):
         for r in registros:
-            if r.get("status") != "Pendente" or r.get("id") is None or r["id"] < 0:
+            if r.get("status") != "Pendente" or r.get("id") is None or (tipo != "folha" and r["id"] < 0):
                 continue
             valor = _valor(r)
             venc = r.get("vencimento")
@@ -555,7 +557,8 @@ def previsao_saidas(boletos: list[dict], pix: list[dict], hoje: date | None = No
                 sem_data["quantidade"] += 1
                 continue
             item = {"tipo": tipo, "id": r["id"], "nome": (r.get("recebedor") if tipo == "pix" else r.get("beneficiario")) or "",
-                    "valor": round(valor, 2), "vencimento": venc.isoformat(), "centro_custo": r.get("centro_custo") or ""}
+                    "valor": round(valor, 2), "vencimento": venc.isoformat(), "centro_custo": r.get("centro_custo") or "",
+                    "estimado": bool(r.get("estimado"))}
             if venc < hoje:
                 atraso["total"] += valor
                 atraso["quantidade"] += 1
@@ -565,13 +568,13 @@ def previsao_saidas(boletos: list[dict], pix: list[dict], hoje: date | None = No
             if indice < semanas:
                 grupo = grupos[indice]
                 grupo["total"] += valor
-                grupo["boletos" if tipo == "boleto" else "pix"] += valor
+                grupo["boletos" if tipo == "boleto" else tipo] += valor
                 grupo["quantidade"] += 1
                 grupo["itens"].append(item)
     for grupo in grupos:
         grupo["itens"].sort(key=lambda i: (i["vencimento"], -i["valor"]))
         grupo.update(inicio=grupo["inicio"].isoformat(), fim=grupo["fim"].isoformat(),
-                     total=round(grupo["total"], 2), boletos=round(grupo["boletos"], 2), pix=round(grupo["pix"], 2))
+                     **{parte: round(grupo[parte], 2) for parte in ("total", "boletos", "pix", "folha")})
     atraso["itens"].sort(key=lambda i: i["vencimento"])
     atraso["total"] = round(atraso["total"], 2)
     proximos = lambda dias: round(sum(i["valor"] for g in grupos for i in g["itens"]  # noqa: E731
@@ -582,5 +585,6 @@ def previsao_saidas(boletos: list[dict], pix: list[dict], hoje: date | None = No
         "em_atraso": atraso,
         "sem_vencimento": {"total": round(sem_data["total"], 2), "quantidade": sem_data["quantidade"]},
         "totais": {"7_dias": proximos(7), "30_dias": proximos(30), "periodo": round(sum(g["total"] for g in grupos), 2),
-                   "com_atraso": round(atraso["total"] + sum(g["total"] for g in grupos), 2)},
+                   "com_atraso": round(atraso["total"] + sum(g["total"] for g in grupos), 2),
+                   "estimado": round(sum(i["valor"] for g in grupos for i in g["itens"] if i["estimado"]), 2)},
     }

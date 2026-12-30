@@ -1,4 +1,4 @@
-"""O pagamento dos funcionários em Pagamentos Pix e no Caixa: quem já recebeu e o que pode estar contado duas vezes.
+"""O pagamento dos funcionários: o Pix de um holerite, quem já recebeu e o que pode estar contado duas vezes em Pix e no Caixa.
 
 Só procura, não grava nada. Um Pix não diz de qual funcionário é: a pessoa é achada pelo nome do recebedor ou da descrição, e
 o período da Prestação de Serviço, pela descrição ("outubro/novembro de 2026") ou, sem ela, pela data.
@@ -12,8 +12,9 @@ from datetime import timedelta
 from .. import contexto as ctx
 from .. import cost_center
 from ..caixa.servico import saidas_para_gastos
+from ..pix import formatar_chave, gerar_copia_e_cola, qrcode_svg
 from . import labor_rules as rules
-from .base import as_day
+from .base import as_day, get, month_name
 from .models import DEFAULT_CENTER, PAID
 from .payslip_reader import MONTHS, RE_PERIOD, name_parts, plain
 
@@ -43,6 +44,28 @@ def last_keys() -> dict[str, dict]:
     """A última chave Pix usada para cada recebedor, pelo nome completo: ``{"maria da silva": {"tipo_chave", "chave"}}``."""
     return {plain(r["recebedor"]): {"tipo_chave": r["tipo_chave"], "chave": r["chave"]}
             for r in sorted(ctx.repositorio_pix.listar(), key=lambda r: r["id"]) if r.get("recebedor") and r.get("chave")}
+
+
+def key_of(employee: dict, last: dict[str, dict]) -> dict | None:
+    """A chave Pix da pessoa: a do cadastro ou, sem ela, a do último Pix (``last``: o que ``last_keys`` devolveu)."""
+    if employee.get("pix_chave"):
+        return {"tipo_chave": employee["pix_tipo"], "chave": employee["pix_chave"]}
+    return last.get(plain(employee.get("nome")))
+
+
+def pix_of(payslip_id: int) -> dict:
+    """O Pix de um holerite, para pagar pelo QR code ou pelo código. Ele não é lançado em Pagamentos Pix, que todos os usuários veem.
+
+    Sem a chave no cadastro, vem só a sugestão: a do último Pix para a pessoa."""
+    payslip = get(payslip_id, "holerites")
+    employee = get(payslip["funcionario_id"], "funcionarios")
+    kind, key = employee.get("pix_tipo") or "", employee.get("pix_chave") or ""
+    result = {"recebedor": employee["nome"], "valor": payslip["valor"], "tipo_chave": kind, "chave": key}
+    if not key:
+        return {**result, "sugestao": key_of(employee, last_keys())}
+    code = gerar_copia_e_cola(kind, key, payslip["valor"], employee["nome"],
+                              descricao=f"{payslip['tipo']} {month_name(payslip['competencia'])}")
+    return {**result, "chave_formatada": formatar_chave(kind, key), "copia_e_cola": code, "qrcode": qrcode_svg(code).decode()}
 
 
 def closeness(name: str, entry: dict) -> int:

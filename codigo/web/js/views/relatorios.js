@@ -92,7 +92,7 @@ function htmlGeral(r) {
           ${kpi("Boletos", brl(t.Boleto.valor), `${t.Boleto.quantidade} pago(s)`)}
           ${kpi("Pix", brl(t.Pix.valor), `${t.Pix.quantidade} pago(s)`)}
           ${kpi("Dinheiro (caixa)", brl(t.Dinheiro.valor), `${t.Dinheiro.quantidade} saída(s)`)}
-          ${kpi("Folha de pagamento", brl(t.Folha.valor), "holerites pagos")}
+          ${kpi("Folha de pagamento", brl(t.Folha.valor), "holerites pagos e vales")}
           ${kpi("Juros e multas", brl(c.juros_multa), c.pagos_com_atraso ? `${c.pagos_com_atraso} pago(s) com atraso` : "nenhum atraso", c.juros_multa ? "erro" : "")}
           ${c.desconto ? kpi("Descontos", brl(c.desconto), "", "ok") : ""}
           ${kpi("Ainda em aberto", brl(c.vencimento.em_aberto), `do que vence em ${esc(r.titulo)}`)}

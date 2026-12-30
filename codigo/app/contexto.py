@@ -5,6 +5,8 @@ Os módulos de rotas (``app/rotas``) importam daqui, em vez de cada um criar a s
 
 from __future__ import annotations
 
+import logging
+from datetime import date
 from urllib.parse import quote
 
 from . import admin, backup as modulo_backup, config, importacao, janela, usuarios as modulo_usuarios
@@ -20,6 +22,8 @@ from .empresas.modelos import ABAS_EMPRESAS
 from .repositorio import FonteLembretes, RepositorioBoletos
 from .transferencias.modelos import ABAS_TRANSFERENCIAS
 from .tarefas import GerenciadorTarefas
+
+log = logging.getLogger(__name__)
 
 planilha = BancoBoletos(config.DADOS_DIR / "boletos.db", config.PLANILHA_PATH, config.BACKUPS_DIR)
 fila = FilaGravacao(planilha, config.DADOS_DIR / "gravacao_pendente.json")
@@ -72,6 +76,30 @@ def _cheques_a_depositar() -> list[dict]:
         return []
 
 
+def folha(hoje: date | None = None, ate: date | None = None) -> list[dict]:
+    """Salários, férias e 13º no formato dos boletos, somados e sem nomes. Com ``ate``, também a estimativa do que falta chegar.
+
+    O módulo de funcionários nunca pode derrubar o Painel nem os lembretes dos boletos."""
+    from .employees import payables
+
+    try:
+        return payables.to_pay(hoje or date.today(), ate)
+    except Exception:
+        log.exception("Falha ao somar a folha de pagamento")
+        return []
+
+
+def _lembretes_dos_funcionarios() -> list[dict]:
+    """O que falta pagar aos funcionários e os prazos das férias, nos mesmos avisos de vencimento."""
+    from .employees import payables
+
+    try:
+        return payables.reminders(date.today())
+    except Exception:
+        log.exception("Falha ao montar os lembretes dos funcionários")
+        return []
+
+
 def _resumo_da_semana(tipo: str, hoje):
     """Resumo de segunda (o que vence na semana) ou de sexta (o que foi pago), com boletos, Pix, caixa e empresas."""
     from . import resumo_semanal
@@ -79,7 +107,8 @@ def _resumo_da_semana(tipo: str, hoje):
     return resumo_semanal.mensagem(resumo_semanal.coletar(tipo, hoje), config.URL_APP)
 
 
-notificacoes = ServicoNotificacoes(FonteLembretes(repositorio, repositorio_pix, _cheques_a_depositar),
+notificacoes = ServicoNotificacoes(FonteLembretes(repositorio, repositorio_pix,
+                                                  lambda: _cheques_a_depositar() + _lembretes_dos_funcionarios()),
                                    config.DADOS_DIR / "notificacoes.json", config.URL_APP, montar_link=link_notificacao,
                                    montar_resumo=_resumo_da_semana)
 

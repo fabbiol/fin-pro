@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import os
 import re
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -110,13 +110,14 @@ def cancelar_gravacao(op_id: str):
 
 @router.get("/api/painel")
 def obter_painel():
-    return servicos.painel(ctx.repositorio.listar(), pix=ctx.repositorio_pix.listar())
+    return servicos.painel(ctx.repositorio.listar(), pix=ctx.repositorio_pix.listar(), folha=ctx.folha())
 
 
 @router.get("/api/previsao")
 def previsao_de_saidas(semanas: int = Query(8, ge=1, le=26)):
-    """Quanto vai sair nas próximas semanas (boletos e Pix pendentes) e o que já está em atraso."""
-    return servicos.previsao_saidas(ctx.repositorio.listar(), ctx.repositorio_pix.listar(), semanas=semanas)
+    """Quanto vai sair nas próximas semanas (boletos, Pix e folha pendentes) e o que já está em atraso."""
+    folha = ctx.folha(ate=date.today() + timedelta(days=7 * semanas - 1))
+    return servicos.previsao_saidas(ctx.repositorio.listar(), ctx.repositorio_pix.listar(), semanas=semanas, folha=folha)
 
 
 @router.post("/api/planilha/abrir")

@@ -23,7 +23,7 @@ from .contexto import (  # noqa: F401 - reexportados para os testes e scripts
     administrador, arquivos, fila, importacoes, notificacoes, planilha, repositorio, repositorio_pix, tarefas,
 )
 from .contexto import link_notificacao as _link_notificacao  # noqa: F401
-from .employees import overtime
+from .employees import holidays, overtime, payslips, receipts
 from .employees.base import EmployeeError
 from .planilha import PlanilhaBloqueadaError, RegistroNaoEncontrado
 from .rede import GerenciadorRede
@@ -48,7 +48,7 @@ def _aquecer_ocr() -> None:
 def _reler_caixa_de_entrada() -> None:
     """Depois de uma melhoria no leitor. Em segundo plano: cada foto leva alguns segundos."""
     try:
-        relidos = contexto.caixa_entrada.reler_antigos(contexto.arquivos.caminho_original)
+        relidos = contexto.caixa_entrada.reler_antigos(contexto.arquivos.caminho_original, contexto.arquivos.remover)
         if relidos:
             log.info("Caixa de entrada: %d arquivo(s) lidos de novo com o leitor novo", relidos)
     except Exception:
@@ -84,9 +84,8 @@ def _limpar_temporarios() -> None:
         removidos = contexto.arquivos.limpar_nao_referenciados({i for i in referenciados if i}, config.DIAS_MANTER_ARQUIVOS_NAO_LANCADOS)
         if removidos:
             log.info("%d arquivo(s) temporário(s) removido(s)", removidos)
-        holerites = {RepositorioArquivos.id_de_caminho(registro.get(campo))
-                     for registro in contexto.funcionarios.listar("holerites") for campo in ("arquivo", "comprovante")}
-        contexto.holerites.limpar_nao_referenciados(holerites, config.DIAS_MANTER_ARQUIVOS_NAO_LANCADOS)
+        contexto.holerites.limpar_nao_referenciados(payslips.files_in_use() | contexto.caixa_entrada.arquivos_em_uso(),
+                                                    config.DIAS_MANTER_ARQUIVOS_NAO_LANCADOS)
         contexto.importacoes.limpar()
     except Exception:
         log.exception("Falha na limpeza de arquivos temporários")
@@ -100,12 +99,15 @@ def _telegram_da_caixa_de_entrada() -> tuple[str, list[dict]]:
 def _ler_arquivo_recebido(dados: bytes, nome: str) -> dict:
     from .servico_leitura import processar_leitura
 
-    return processar_leitura(dados, nome)
+    return processar_leitura(dados, nome, guardar=True)
 
 
 def _registrar_pagamento_recebido(aba: str, id_: int, extraido: dict, usuario: str, arquivo_id: str | None) -> dict:
     from . import servico_comprovante
 
+    if aba == "holerites":
+        receipts.register([{"holerite_id": id_, "arquivo_id": arquivo_id, "data": extraido["data_pagamento"]}], usuario)
+        return {"aba": aba, "id": id_}
     registro = servico_comprovante.registrar(aba, id_, extraido, usuario, arquivo_id)
     return servico_comprovante.resumo_pagamento(aba, registro)
 
@@ -181,6 +183,7 @@ async def lifespan(_app: FastAPI):
         log.exception("Falha ao preparar o banco de dados das transferências")
     try:
         contexto.funcionarios.garantir()  # banco dos funcionários (cadastro, holerites, férias e horas) + funcionarios.xlsx
+        holidays.load()
         overtime.prepare()
     except Exception:
         log.exception("Falha ao preparar o banco de dados dos funcionários")

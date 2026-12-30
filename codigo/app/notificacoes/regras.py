@@ -11,6 +11,7 @@ DIAS_SEMANA = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", 
 ORDEM_CATEGORIA = {"vencido": 0, "hoje": 1, "amanha": 2, "proximos": 3}
 EMOJI_CATEGORIA = {"vencido": "🔴", "hoje": "🟠", "amanha": "🟡", "proximos": "🔵"}
 LIMITE_TELEGRAM = 3900
+DOS_FUNCIONARIOS = ("folha", "ferias")  # ``tipo_pagamento`` da folha a pagar e dos prazos das férias, que não têm valor
 
 
 def brl(valor: float) -> str:
@@ -44,7 +45,8 @@ def montar_alertas(registros: list[dict], hoje: date, dias_antes: int = 3, inclu
             "vencimento": vencimento.isoformat(),
             "dias": dias,
             "categoria": categoria,
-            "fim_de_semana": dias >= 0 and vencimento.weekday() >= 5,
+            # o boleto que cai no sábado pode ser pago na segunda; o salário e o aviso de férias, não
+            "fim_de_semana": dias >= 0 and vencimento.weekday() >= 5 and r.get("tipo_pagamento") not in DOS_FUNCIONARIOS,
             "linha_digitavel": r.get("linha_digitavel") or "",
             "linha_digitos": re.sub(r"\D", "", r.get("linha_digitavel") or ""),
             "tipo_pagamento": r.get("tipo_pagamento") or "boleto",
@@ -94,7 +96,7 @@ def _titulo_individual(alerta: dict) -> str:
             "amanha": "Cheque para depositar amanhã",
         }.get(alerta["categoria"], f"Cheque para depositar em {alerta['dias']} dias")
         return titulo + (f" · lembrete {alerta['lembrete']}" if alerta.get("lembrete") else "")
-    base = "Pix" if alerta.get("tipo_pagamento") == "pix" else "Boleto"
+    base = {"pix": "Pix", "folha": "Pagamento de funcionários", "ferias": "Prazo das férias"}.get(alerta.get("tipo_pagamento"), "Boleto")
     titulo = {
         "vencido": f"{base} vencido",
         "hoje": f"{base} vence hoje",
@@ -122,26 +124,32 @@ def montar_mensagem(alertas: list[dict], hoje: date, url_app: str) -> Mensagem:
         titulo = _titulo_individual(alertas[0])
     else:
         partes = []
+        dos_funcionarios = [a for a in alertas if a.get("tipo_pagamento") in DOS_FUNCIONARIOS]
+        nome = "prazo" if dos_funcionarios else "boleto"
         if a_vencer:
-            partes.append(f"{len(a_vencer)} boleto{'s' if len(a_vencer) > 1 else ''} a vencer")
+            partes.append(f"{len(a_vencer)} {nome}{'s' if len(a_vencer) > 1 else ''} a vencer")
         if vencidos:
             partes.append(f"{len(vencidos)} vencido{'s' if len(vencidos) > 1 else ''}")
         titulo = " e ".join(partes)
     total = sum(a["valor"] for a in alertas)
-    link = f"{url_app}/#/boletos?situacao=pendente"
+    so_funcionarios = all(a.get("tipo_pagamento") in DOS_FUNCIONARIOS for a in alertas)
+    link = f"{url_app}/#/{'funcionarios' if so_funcionarios else 'boletos?situacao=pendente'}"
 
     def documento(a):
         return f" · Doc. {a['numero_documento']}" if a["numero_documento"] else ""
 
-    itens = [(_titulo_individual(a), f"{a['beneficiario']} · {brl(a['valor'])} · {descrever_prazo(a)}", a["id"]) for a in alertas]
+    def valor(a, antes=" · ", depois=""):  # o prazo das férias não tem valor
+        return "" if a.get("tipo_pagamento") == "ferias" else f"{antes}{brl(a['valor'])}{depois}"
 
-    resumo = "\n".join(f"{a['beneficiario']} · {brl(a['valor'])} · {descrever_prazo(a)}" for a in alertas[:3])
+    itens = [(_titulo_individual(a), f"{a['beneficiario']}{valor(a)} · {descrever_prazo(a)}", a["id"]) for a in alertas]
+
+    resumo = "\n".join(f"{a['beneficiario']}{valor(a)} · {descrever_prazo(a)}" for a in alertas[:3])
     if len(alertas) > 3:
         resumo += f"\n+ {len(alertas) - 3} outro(s) · total {brl(total)}"
 
     linhas_texto = []
     for a in alertas:
-        linha = f"• {a['beneficiario']} — {brl(a['valor'])} — {descrever_prazo(a)}{documento(a)}"
+        linha = f"• {a['beneficiario']}{valor(a, ' — ')} — {descrever_prazo(a)}{documento(a)}"
         if a["linha_digitos"]:
             linha += f"\n  Linha digitável: {a['linha_digitos']}"
         elif a.get("chave_pix"):
@@ -161,7 +169,7 @@ def montar_mensagem(alertas: list[dict], hoje: date, url_app: str) -> Mensagem:
             f"<span style='color:{cor}'>{escape(descrever_prazo(a))}</span>"
             f"<span style='color:#7d8b95'>{escape(documento(a))}</span>{linha_dig}</td>"
             "<td style='padding:10px 8px;border-bottom:1px solid #e2e8ec;text-align:right;white-space:nowrap'>"
-            f"<strong>{brl(a['valor'])}</strong></td></tr>"
+            f"{valor(a, '<strong>', '</strong>')}</td></tr>"
         )
     html = (
         "<div style='font-family:Segoe UI,Arial,sans-serif;max-width:640px;color:#0e1a22'>"
@@ -177,7 +185,7 @@ def montar_mensagem(alertas: list[dict], hoje: date, url_app: str) -> Mensagem:
     rodape = f"\n<b>Total:</b> {brl(total)}"
     blocos = []
     for a in alertas:
-        bloco = (f"\n{EMOJI_CATEGORIA[a['categoria']]} <b>{escape(a['beneficiario'])}</b> — {brl(a['valor'])}\n"
+        bloco = (f"\n{EMOJI_CATEGORIA[a['categoria']]} <b>{escape(a['beneficiario'])}</b>{valor(a, ' — ')}\n"
                  f"{escape(descrever_prazo(a))}{escape(documento(a))}")
         if a["linha_digitos"]:
             # <code>: tocar na mensagem do Telegram copia exatamente isto — por isso, só os números
@@ -188,7 +196,7 @@ def montar_mensagem(alertas: list[dict], hoje: date, url_app: str) -> Mensagem:
     telegram = cabecalho
     for i, bloco in enumerate(blocos):
         if len(telegram) + len(bloco) + len(rodape) > LIMITE_TELEGRAM:
-            telegram += f"\n\n… e mais {len(blocos) - i} boleto(s)."
+            telegram += f"\n\n… e mais {len(blocos) - i}."
             break
         telegram += bloco + "\n"
     telegram += rodape

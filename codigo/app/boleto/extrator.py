@@ -771,6 +771,7 @@ def ler_arquivo(dados: bytes, *, planilha=None, referencia: date | None = None, 
         "avisos": sorted(set(avisos)),
         "tempo_ms": int((time.perf_counter() - inicio) * 1000),
         "texto": "\n".join(textos),
+        "textos": textos,  # um por página
     }
 
 

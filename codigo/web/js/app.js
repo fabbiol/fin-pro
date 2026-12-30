@@ -30,7 +30,7 @@ const ROTAS = {
   caixa: { titulo: "Caixa", subtitulo: "Dinheiro que entra e que sai: por dia, semana, mês ou ano, com os relatórios", view: caixa },
   empresas: { titulo: "Empresas", subtitulo: "Vendas a prazo: notas fiscais, cheques, recebimentos e o fechamento de cada cliente", view: empresas },
   transferencias: { titulo: "Transferências de clientes", subtitulo: "Notas pagas por Pix ou TED/DOC que a Operações manda. Confirme os Pix recebidos no Bradesco ou ligue o comprovante do pagamento", view: transferencias },
-  funcionarios: { titulo: "Funcionários", subtitulo: "Holerites, férias, 13º e prestação de serviço de cada pessoa", view: funcionarios },
+  funcionarios: { titulo: "Funcionários", subtitulo: "Holerites, férias, 13º, vales e prestação de serviço de cada pessoa", view: funcionarios },
   notificacoes: { titulo: "Notificações", subtitulo: "Avisos de boletos e Pix a vencer no Windows, no Telegram e por e-mail", view: notificacoes },
   config: { titulo: "Configurações", subtitulo: "Aplicativo, usuários, backup, integrações e saúde do sistema", view: configuracoes },
 };
@@ -57,6 +57,7 @@ let avisos = null;
 const CLASSE_AVISO = { vencido: "erro", hoje: "aviso", amanha: "aviso", proximos: "info" };
 
 function prazoAviso(a) {
+  if (a.tipo_pagamento === "ferias") return a.dias === 0 ? "é hoje" : a.dias === 1 ? "é amanhã" : `faltam ${a.dias} dias`;
   if (a.tipo_pagamento === "cheque") {  // cheque pré-datado: é para depositar, não para pagar
     if (a.dias < 0) return `depositar (passou ${-a.dias} dia(s))`;
     return a.dias === 0 ? "depositar hoje" : a.dias === 1 ? "depositar amanhã" : `depositar em ${a.dias} dias`;
@@ -258,12 +259,15 @@ let vistosNestaAbertura = new Set(); // continuam destacados como "Novo" enquant
 
 function linkAviso(a) {
   if (a.tipo_pagamento === "cheque") return "#/empresas?aba=cheques";
+  // quem não vê os salários recebe o aviso com o total, mas não tem a aba para abrir
+  if (a.tipo_pagamento === "ferias") return pode("funcionarios") ? "#/funcionarios?aba=ferias" : "#/painel";
+  if (a.tipo_pagamento === "folha") return pode("funcionarios") ? "#/funcionarios?aba=holerites&status=Pendente" : "#/painel";
   return a.tipo_pagamento === "pix"
     ? `#/pix?q=${encodeURIComponent(a.beneficiario)}`
     : `#/boletos?q=${encodeURIComponent(a.linha_digitos || a.beneficiario)}`;
 }
 
-const ROTULO_TIPO_AVISO = { pix: "Pix", cheque: "Cheque a depositar" };
+const ROTULO_TIPO_AVISO = { pix: "Pix", cheque: "Cheque a depositar", folha: "Funcionários", ferias: "Férias" };
 
 function renderizarAvisos() {
   const todos = avisos?.alertas || [];
@@ -289,7 +293,7 @@ function renderizarAvisos() {
           ${novo(a) ? `<span class="sino-novo">Novo</span>` : ""}
         </span>
         <strong>${esc(a.beneficiario)}</strong>
-        <span class="sutil">${brl(a.valor)} · ${dataBR(a.vencimento)}${a.numero_documento ? ` · Doc. ${esc(a.numero_documento)}` : ""}</span>
+        <span class="sutil">${a.tipo_pagamento === "ferias" ? "" : `${brl(a.valor)} · `}${dataBR(a.vencimento)}${a.numero_documento ? ` · Doc. ${esc(a.numero_documento)}` : ""}</span>
       </a>
       <button class="btn-icone sino-dispensar" type="button" data-sino="dispensar" title="Dispensar este aviso" aria-label="Dispensar este aviso">${icone("x", 14)}</button>
     </li>`;
@@ -305,7 +309,7 @@ function renderizarAvisos() {
       ? `<ul class="sino-lista">${ordenados.slice(0, 12).map(item).join("")}</ul>`
       : `<div class="sino-vazio">${icone("ok", 22)}<span>${dispensados
         ? "Nenhum aviso para mostrar."
-        : `Nenhum boleto ou Pix pendente vencendo nos próximos ${dias} dias.`}</span></div>`}
+        : `Nada pendente vencendo nos próximos ${dias} dias.`}</span></div>`}
     ${rodape ? `<div class="sino-rodape">${rodape}</div>` : ""}`;
 }
 

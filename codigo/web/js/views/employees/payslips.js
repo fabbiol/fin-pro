@@ -2,17 +2,21 @@
 import { api } from "../../api.js";
 import { carregarCentros, opcoesCentro, tratarNovoCentro } from "../../centros.js";
 import { icone } from "../../icons.js";
-import { brl, confirmar, dataBR, debounce, esc, hojeISO, numeroBR, parseValor, toast } from "../../ui.js";
+import { brl, confirmar, dataBR, dataHoraBR, debounce, esc, hojeISO, numeroBR, parseValor, toast } from "../../ui.js";
+import { ORIGENS } from "../leitura/estado.js";
+import { payrollHtml } from "./changes.js";
+import * as pix from "./pix.js";
 import * as reading from "./reading.js";
 import {
   API, busy, cardLink, count, currentMonth, empty, formModal, isMonth, kindOf, kindOptions, kindValue, loadPeople, moneyField, monthName, notice,
-  options, PAID, paymentFields, paymentStatus, PENDING, peopleOptions, personCell, readPayment, shortMonth, summaryItem, THIRTEENTH, typeTag,
-  uploadButton, view,
+  options, PAGE, PAID, PAYMENT, paymentFields, paymentStatus, PENDING, peopleOptions, personCell, readPayment, shortMonth, summaryItem, THIRTEENTH, typeTag,
+  UNSIGNED, uploadButton, view,
 } from "./state.js";
 
 // period: "2026-11", "2026", "" (todos) ou null (ainda não escolhido) · part: uma das parcelas do 13º
 const filters = { period: null, kind: "", part: "", status: "", q: "" };
 const selected = new Set(); // holerites marcados para pagar, corrigir ou excluir juntos
+let checkOpen = null; // o quadro do que mudou na folha: aberto ou fechado pela pessoa. Sem escolha, abre enquanto há o que pagar
 const shown = new Map(); // os holerites que estão na tela (nesta lista ou na ficha de uma pessoa), pelo número
 let data = null;
 
@@ -54,17 +58,82 @@ export async function load() {
 
 // ------------------------------------------------------------------ desenho
 
+const receivedPayslips = () => data.recebidos.filter((item) => !item.comprovante);
+const receivedReceipts = () => data.recebidos.filter((item) => item.comprovante);
+const suggested = () => receivedReceipts().filter((item) => item.comprovante.sugerido);
+
+/** O que chegou por e-mail ou Telegram e os comprovantes enviados aqui: cada um espera alguém conferir. */
+function receivedHtml() {
+  if (!data.recebidos.length) return "";
+  const [slips, sure] = [receivedPayslips().length, suggested().length];
+  return `<section class="card caixa-entrada">
+    <header class="caixa-cabecalho"><h3>${icone("caixa", 18)} Para conferir <span class="chip info">${data.recebidos.length}</span></h3>
+      <span class="sutil">Só quem tem acesso a Funcionários vê estes arquivos.</span><span class="espaco"></span>
+      ${slips > 1 ? `<button class="btn btn-sm btn-primario" data-acao="conferir-recebidos">${icone("olho", 14)} Conferir os ${slips} holerites</button>` : ""}
+      ${sure > 1 ? `<button class="btn btn-sm btn-primario" data-acao="registrar-recebidos">${icone("check", 14)} Dar baixa nos ${sure} encontrados</button>` : ""}</header>
+    <ul class="caixa-lista">${data.recebidos.map((item) => (item.comprovante ? receiptHtml(item) : waitingHtml(item))).join("")}</ul></section>`;
+}
+
+function waitingRow(item, title, about, buttons, extra = "") {
+  const [image, origin] = ORIGENS[item.origem] || ["arquivo", item.origem];
+  const from = [`${origin}${item.origem === "tela" ? " por" : " de"} ${item.remetente || "remetente desconhecido"}`, item.assunto && `“${item.assunto}”`, dataHoraBR(item.recebido_em)];
+  return `<li data-recebido="${esc(item.id)}"><span class="caixa-origem" title="${esc(origin)}">${icone(image, 16)}</span>
+    <div class="caixa-info"><strong>${title}</strong>${about}<span class="sutil">${esc(from.filter(Boolean).join(" · "))}</span>${extra}</div>
+    <div class="caixa-acoes">
+      <a class="btn btn-sm btn-fantasma" href="${API}/holerites/rascunhos/${esc(item.arquivo_id)}" target="_blank" rel="noopener">${icone("arquivo", 14)} Abrir</a>
+      ${buttons}
+      <button class="btn-icone perigo" data-acao="descartar-recebido" data-id="${esc(item.id)}" title="Descartar"
+        aria-label="Descartar ${esc(item.nome_arquivo)}">${icone("lixeira", 16)}</button></div></li>`;
+}
+
+const waitingHtml = (item) => waitingRow(item, esc(item.nome_arquivo), "",
+  `<button class="btn btn-sm btn-primario" data-acao="conferir-recebidos" data-id="${esc(item.id)}">${icone("olho", 14)} Conferir</button>`);
+
+/** Um comprovante e de qual holerite ele pode ser. O sugerido já vem escolhido. */
+function receiptHtml(item) {
+  const r = item.comprovante;
+  const who = r.pessoas.length ? r.pessoas.join(" ou ") : r.beneficiario;
+  const id = `rh-recebido-${esc(item.id)}`;
+  const choice = r.holerites.length ? `<div class="campo rh-escolha"><label for="${id}">Qual holerite ele pagou?</label>
+      <select id="${id}" class="input input-sm" data-mudar="escolher-holerite">${options([["", "Escolha o holerite"], ...r.holerites.map((p) => [p.id,
+    `${p.funcionario} · ${describe(p)} · ${brl(p.valor)}${p.status === PAID ? " · já pago" : ""}`])], r.sugerido)}</select></div>` : "";
+  return waitingRow(item, `Comprovante de ${r.valor === null ? "valor não lido" : brl(r.valor)}${r.data ? ` em ${dataBR(r.data)}` : ""}`,
+    `<span>${who ? `para ${esc(who)}` : "não li quem recebeu"}</span>`,
+    `${r.holerites.length ? `<button class="btn btn-sm btn-primario" data-acao="registrar-recebido" data-id="${esc(item.id)}" ${r.sugerido ? "" : "disabled"}>${icone("check", 14)} Dar baixa</button>` : ""}
+      <button class="btn btn-sm btn-fantasma" data-acao="devolver-recebido" data-id="${esc(item.id)}" title="Mandar para Ler boletos, onde ficam os outros comprovantes">Não é de holerite</button>`,
+    `${choice}<span class="rh-falta" data-aviso>${esc(receiptWarning(r, r.sugerido))}</span>`);
+}
+
+/** O que a pessoa precisa saber antes de dar baixa no holerite `chosen` com este comprovante. */
+function receiptWarning(r, chosen) {
+  const payslip = r.holerites.find((p) => p.id === Number(chosen));
+  if (r.agendado) return `É um agendamento${r.data ? ` para ${dataBR(r.data)}` : ""}. Dê baixa só depois que o pagamento sair.`;
+  if (r.repetido) return "O holerite com este valor já tem comprovante. Se for o mesmo pagamento, descarte este.";
+  if (payslip && r.valor !== null && Math.abs(payslip.valor - r.valor) >= 0.01) return `O valor é diferente: este holerite é de ${brl(payslip.valor)}.`;
+  if (payslip || !r.pessoas.length) return "";
+  if (!r.holerites.length) return "O holerite desta pessoa ainda não está aqui. Envie o holerite e volte para dar baixa.";
+  return r.holerites.some((p) => p.valor === r.valor) ? "Não achei com certeza. Escolha o holerite." : "Nenhum holerite desta pessoa tem este valor. Confira antes de escolher.";
+}
+
+const settle = (button, pairs) => busy(button, async () => {
+  const { holerites: paid } = await api.post(`${API}/holerites/recebidos/registrar`, { comprovantes: pairs });
+  toast(`${count(paid.length, "holerite pago", "holerites pagos")}, com o comprovante guardado.`, "ok");
+  await view.redraw();
+});
+const chosenFor = (item) => Number(view.root.querySelector(`#rh-recebido-${CSS.escape(item.id)}`)?.value || 0);
+
 function paint(target) {
   if (!data.meses.length) {
-    target.innerHTML = `<section class="card">${empty("arquivo", "Envie os holerites",
+    target.innerHTML = `${receivedHtml()}<section class="card">${empty("arquivo", "Envie os holerites",
       `Pode ser o PDF da contabilidade com todo mundo junto, um arquivo de cada pessoa ou uma foto. O Fin Pro separa por pessoa, lê o nome,
-      o mês e os valores, e você confere antes de guardar. Quem ainda não está no cadastro entra sozinho.`,
+      o mês e os valores, e você confere antes de guardar. Quem ainda não está no cadastro entra sozinho. Os comprovantes do pagamento
+      também podem ser enviados aqui.`,
       `<div class="linha-botoes">${uploadButton()}</div><p class="sutil">Também dá para arrastar os arquivos para esta tela.</p>`)}</section>`;
     return;
   }
   const years = [...new Set(data.meses.map((m) => m.slice(0, 4)))];
   const months = [...new Set([...data.meses, ...(filters.period?.length === 7 ? [filters.period] : [])])].sort().reverse();
-  target.innerHTML = `
+  target.innerHTML = `${receivedHtml()}
     <section class="card barra-filtros">
       <div class="filtros-linha">
         <label class="busca">${icone("busca", 16)}<input id="rh-busca" class="input" type="search" value="${esc(filters.q)}" autocomplete="off"
@@ -74,7 +143,8 @@ function paint(target) {
           <optgroup label="Mês">${options(months.map((m) => [m, monthName(m)]), filters.period)}</optgroup>
           <optgroup label="Ano inteiro">${options(years.map((y) => [y, `Ano de ${y}`]), filters.period)}</optgroup></select>
         <select id="rh-situacao" class="input input-sm rh-curto" aria-label="Situação" data-mudar="situacao-holerites">
-          ${options([["", "Todas as situações"], [PENDING, "A pagar"], [PAID, "Pagos"]], filters.status)}</select>
+          ${options([["", "Todas as situações"], [PENDING, "A pagar"], [PAID, "Pagos"], [UNSIGNED, UNSIGNED]], filters.status)}</select>
+        ${uploadButton("Enviar assinados", "btn", "enviar-assinados")}
         ${uploadButton()}
       </div>
     </section>
@@ -101,7 +171,15 @@ function resultHtml() {
       ${summaryItem("Atrasado", brl(late.valor), count(late.quantidade, "holerite", "holerites"), late.quantidade ? "erro" : "")}
     </section>
     ${data.sem_holerite.length ? `<div class="rh-espaco">${notice("aviso", `<strong>Ainda sem holerite de pagamento em ${esc(periodName())}:</strong>
-      ${data.sem_holerite.map((p) => cardLink(p.id, p.nome)).join(", ")}`)}</div>` : ""}
+      ${data.sem_holerite.map((p) => cardLink(p.id, p.nome)).join(", ")}. Quem não é registrado ou ficou afastado: informe no <a href="${PAGE}?aba=cadastro">Cadastro</a>.`)}</div>` : ""}
+    ${data.sem_assinatura.length ? `<div class="rh-espaco">${notice("info", `<strong>Ainda sem o holerite assinado em ${esc(periodName())}:</strong>
+      ${data.sem_assinatura.map((p) => {
+    const about = [p.tipos.every((kind) => kind === PAYMENT) ? "" : p.tipos.join(" e "), p.comprovante ? "tem o comprovante" : ""].filter(Boolean);
+    return `${cardLink(p.id, p.nome)}${about.length ? ` (${esc(about.join(", "))})` : ""}`;
+  }).join(", ")}.
+      Pela lei, a prova do pagamento é o holerite assinado ou o comprovante do depósito na conta da pessoa.
+      <button class="btn btn-sm" data-acao="ver-sem-assinatura">Ver só estes</button>`)}</div>` : ""}
+    ${data.mudancas ? payrollHtml(data.mudancas, checkOpen ?? data.mudancas.a_pagar) : ""}
     <section class="card tabela-card">
       <div class="acoes-lote" id="rh-lote" ${selected.size ? "" : "hidden"}>${batchHtml()}</div>
       ${data.holerites.length ? `<div class="tabela-wrap">${tableHtml()}</div>
@@ -137,6 +215,12 @@ function tableHtml() {
 
 /** Uma linha da lista. Na ficha da pessoa (`card`) saem o nome e a caixa de marcar. */
 export function rowHtml(p, { card = false } = {}) {
+  const proof = (field, label, image, hint) => (p[`tem_${field}`]
+    ? `<span><a class="btn btn-sm btn-fantasma" href="${file}/${field}" target="_blank" rel="noopener">${icone(image, 14)} ${label}</a>
+        <button class="btn-icone perigo rh-mini" data-acao="tirar-arquivo" data-id="${p.id}" data-campo="${field}" title="Tirar o ${label.toLowerCase()}"
+          aria-label="Tirar o ${label.toLowerCase()} de ${esc(p.funcionario)}">${icone("x", 13)}</button></span>`
+    : `<label class="btn btn-sm btn-fantasma" tabindex="0" role="button" data-teclar="abrir-arquivos" title="${hint}">${icone("mais", 14)} ${label}
+        <input type="file" accept="application/pdf,image/*,.heic,.heif" data-mudar="anexar-arquivo" data-id="${p.id}" data-campo="${field}" hidden></label>`);
   const file = `${API}/holerites/${p.id}`;
   return `<tr class="${selected.has(p.id) && !card ? "selecionado" : ""}">
     ${card ? "" : `<td class="col-check"><input type="checkbox" data-mudar="marcar-holerites" value="${p.id}" ${selected.has(p.id) ? "checked" : ""}
@@ -148,13 +232,10 @@ export function rowHtml(p, { card = false } = {}) {
     <td data-rotulo="Situação">${paymentStatus(p)}</td>
     <td data-rotulo="Arquivos"><div class="rh-arquivos">
       ${p.tem_arquivo ? `<a class="btn btn-sm btn-fantasma" href="${file}/arquivo" target="_blank" rel="noopener">${icone("arquivo", 14)} Holerite</a>` : ""}
-      ${p.tem_comprovante
-    ? `<a class="btn btn-sm btn-fantasma" href="${file}/comprovante" target="_blank" rel="noopener">${icone("clipe", 14)} Comprovante</a>
-        <button class="btn-icone perigo rh-mini" data-acao="tirar-comprovante" data-id="${p.id}" title="Tirar o comprovante" aria-label="Tirar o comprovante">${icone("x", 13)}</button>`
-    : `<label class="btn btn-sm btn-fantasma" tabindex="0" role="button" data-teclar="abrir-arquivos"
-        title="Comprovante do Pix ou do depósito, ou o holerite assinado">${icone("mais", 14)} Comprovante
-        <input type="file" accept="application/pdf,image/*,.heic,.heif" data-mudar="anexar-comprovante" data-id="${p.id}" hidden></label>`}</div></td>
+      ${proof("comprovante", "Comprovante", "clipe", `Guardar o comprovante do Pix ou do depósito${p.status === PAID ? "" : " e dar baixa"}`)}
+      ${proof("assinado", "Assinado", "check", "Guardar o holerite assinado pela pessoa")}</div></td>
     <td class="col-acoes">
+      ${p.status === PENDING && p.valor ? `<button class="btn-icone" data-acao="pix-do-holerite" data-id="${p.id}" title="Pagar com Pix" aria-label="Pagar ${esc(p.funcionario)} com Pix">${icone("pix", 16)}</button>` : ""}
       ${p.status === PENDING ? `<button class="btn-icone ok" data-acao="pagar-holerite" data-id="${p.id}" title="Marcar como pago" aria-label="Marcar como pago">${icone("check", 16)}</button>` : ""}
       <button class="btn-icone" data-acao="editar-holerite" data-id="${p.id}" title="Corrigir" aria-label="Corrigir">${icone("editar", 16)}</button>
       <button class="btn-icone perigo" data-acao="excluir-holerite" data-id="${p.id}" title="Excluir" aria-label="Excluir">${icone("lixeira", 16)}</button></td></tr>`;
@@ -306,7 +387,55 @@ async function edit(payslip) {
   });
 }
 
+/** O que dizer quando o arquivo de um holerite foi guardado. O comprovante também dá baixa, com o dia que foi lido nele. */
+function attached({ valor, data_pagamento: day, comprovante }, field) {
+  if (field === "assinado") toast("Holerite assinado guardado.", "ok");
+  else if (comprovante.valor !== null && Math.abs(comprovante.valor - valor) >= 0.01) {
+    toast(`Comprovante guardado, mas confira: ele é de ${brl(comprovante.valor)} e o holerite é de ${brl(valor)}.`, "erro", { duracao: 9000 });
+  } else toast(comprovante.agendado ? "Comprovante guardado. Como é um agendamento, o holerite continua a pagar." : `Comprovante guardado. Pago em ${dataBR(day)}.`, "ok");
+}
+
 export const actions = {
+  "ver-folha": (button) => {
+    checkOpen = button.getAttribute("aria-expanded") !== "true";
+    paintResult();
+    view.root.querySelector("[data-acao=ver-folha]").focus();
+  },
+  "conferir-recebidos": (button) => reading.receiveStored(receivedPayslips().filter((item) => !button.dataset.id || item.id === button.dataset.id)),
+  "escolher-holerite": (select) => {
+    const row = select.closest("[data-recebido]");
+    const { comprovante } = data.recebidos.find((item) => item.id === row.dataset.recebido);
+    row.querySelector("[data-acao=registrar-recebido]").disabled = !select.value;
+    row.querySelector("[data-aviso]").textContent = receiptWarning(comprovante, select.value);
+  },
+  "registrar-recebido": (button) => settle(button, [{ id: button.dataset.id, holerite_id: chosenFor({ id: button.dataset.id }) }]),
+  "registrar-recebidos": (button) => {
+    const pairs = suggested().map((item) => ({ id: item.id, holerite_id: chosenFor(item) })).filter((pair) => pair.holerite_id);
+    return pairs.length ? settle(button, pairs) : undefined;
+  },
+  "devolver-recebido": async (button) => {
+    const ok = await confirmar({
+      titulo: "Não é de holerite?", mensagem: "O comprovante vai para Ler boletos, onde todos os usuários podem ver.", textoConfirmar: "Mandar para Ler boletos",
+    });
+    if (!ok) return;
+    await busy(button, async () => {
+      await api.post(`${API}/holerites/recebidos/${button.dataset.id}/devolver`);
+      toast("O comprovante está em Ler boletos, para conferir.", "ok");
+      await view.redraw();
+    });
+  },
+  "descartar-recebido": async (button) => {
+    const item = data.recebidos.find((received) => received.id === button.dataset.id);
+    const ok = await confirmar({
+      titulo: item.comprovante ? "Descartar o comprovante?" : "Descartar o holerite recebido?", mensagem: `${item.nome_arquivo} sai desta lista e não é guardado.`,
+      textoConfirmar: "Descartar", perigo: true,
+    });
+    if (!ok) return;
+    await busy(button, async () => {
+      await api.post(`${API}/holerites/recebidos/descartar`, { rascunhos: [item.id] });
+      await view.redraw();
+    });
+  },
   "buscar-holerite": (input) => {
     filters.q = input.value;
     selected.clear();
@@ -321,6 +450,11 @@ export const actions = {
     filters.status = select.value;
     selected.clear();
     refresh();
+  },
+  "ver-sem-assinatura": () => {
+    filters.status = UNSIGNED;
+    selected.clear();
+    view.redraw();
   },
   "tipo-holerites": (button) => {
     Object.assign(filters, { kind: button.dataset.valor, part: "" });
@@ -355,29 +489,31 @@ export const actions = {
   "excluir-holerites": (button) => removePayslips(chosenOnes(), button),
   "pagar-holerites": () => pay(chosenOnes().filter((p) => p.status === PENDING)),
   "pagar-holerite": (button) => pay([payslipOf(button.dataset.id)]),
+  "pix-do-holerite": (button) => pix.open(button, payslipOf(button.dataset.id), describe),
   "editar-holerite": (button) => busy(button, () => edit(payslipOf(button.dataset.id))),
   "excluir-holerite": (button) => removePayslips([payslipOf(button.dataset.id)], button),
-  "anexar-comprovante": async (input) => {
+  "anexar-arquivo": async (input) => {
+    const { id, campo: field } = input.dataset;
     const file = input.files[0];
     input.value = "";
     if (!file) return;
     const label = input.closest("label");
     label.classList.add("rh-ocupado");
     await busy(null, async () => {
-      await api.enviarPara(`${API}/holerites/${input.dataset.id}/comprovante`, file);
-      toast("Comprovante anexado.", "ok");
+      attached(await api.enviarPara(`${API}/holerites/${id}/${field}`, file), field);
       await view.redraw();
     });
     label.classList.remove("rh-ocupado");
   },
-  "tirar-comprovante": async (button) => {
+  "tirar-arquivo": async (button) => {
     const p = payslipOf(button.dataset.id);
+    const { campo: field } = button.dataset;
     const ok = await confirmar({
-      titulo: "Tirar o comprovante", mensagem: `O holerite de ${p.funcionario} fica sem comprovante. Você pode anexar outro depois.`, textoConfirmar: "Tirar", perigo: true,
+      titulo: `Tirar o ${field}`, mensagem: `O holerite de ${p.funcionario} fica sem o ${field}. Você pode anexar outro depois.`, textoConfirmar: "Tirar", perigo: true,
     });
     if (!ok) return;
     await busy(button, async () => {
-      await api.del(`${API}/holerites/${p.id}/comprovante`);
+      await api.del(`${API}/holerites/${p.id}/${field}`);
       await view.redraw();
     });
   },

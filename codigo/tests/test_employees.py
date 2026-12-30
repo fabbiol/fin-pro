@@ -14,7 +14,7 @@ from app import acesso, contexto, main, relatorio_geral, usuarios
 from app.arquivos import RepositorioArquivos
 from app.banco import BancoBoletos
 from app.boleto import leitores
-from app.employees import base, overtime, overview, payslips, registry, vacation
+from app.employees import advances, base, overtime, overview, payslips, receipts, registry, vacation
 from app.employees.models import EMPLOYEE_SHEETS, OVERTIME
 
 URL = "/api/funcionarios"
@@ -38,7 +38,7 @@ def system(tmp_path, monkeypatch):
     monkeypatch.setattr(contexto, "funcionarios", bank)
     monkeypatch.setattr(contexto, "planilha", accounts)
     monkeypatch.setattr(contexto, "holerites", RepositorioArquivos(tmp_path / "holerites"))
-    for module in (base, overtime, overview, payslips, registry, vacation):
+    for module in (advances, base, overtime, overview, payslips, receipts, registry, vacation):
         monkeypatch.setattr(module, "date", FrozenDate)
     yield bank
     bank.parar()
@@ -374,8 +374,8 @@ def test_mudar_a_parcela_o_tipo_ou_o_mes_de_varios(client, bonuses):
 
 
 def _sheet(client, month: str, *cells, dailies=()):
-    """Guarda a planilha de um período. Cada célula: ``(funcionário, dia, minutos, antes, motivo)``; ``antes`` começa em 0, vazia."""
-    fields = ("funcionario_id", "data", "minutos", "antes", "observacoes")
+    """Guarda a planilha de um período. Cada célula: ``(funcionário, dia, minutos, antes, motivo, adicional)``; ``antes`` começa em 0."""
+    fields = ("funcionario_id", "data", "minutos", "antes", "observacoes", "adicional")
     return client.post(f"{URL}/horas", json={
         "mes": month, "celulas": [{"antes": 0, **dict(zip(fields, cell, strict=False))} for cell in cells],
         "diarias": [{"funcionario_id": id_, "diaria": value} for id_, value in dailies]})
@@ -488,6 +488,34 @@ def test_um_aumento_no_cadastro_nao_mistura_duas_diarias_no_mesmo_periodo(client
     assert (person["diaria"], person["total"]) == (180, 330)
     _sheet(client, "2026-12", dailies=[(maria["id"], 200)])  # a digitada no resumo junta tudo numa só
     assert [part["valor"] for part in _person(client, "2026-12", MARIA["name"])["partes"]] == [400]
+
+
+def test_o_dia_de_folga_pode_valer_100_por_cento(client):
+    maria = _employee(client, salario=2600)  # diária de R$ 150,00 com 50% e de R$ 200,00 com 100%
+    _sheet(client, "2026-12", (maria["id"], "2026-12-01", 480, 0, "Almoço"), (maria["id"], "2026-12-06", 240, 0, "Domingo"))
+    assert _person(client, "2026-12", MARIA["name"])["total"] == 225  # sem escolher, tudo continua com 50%
+    assert _services(client, "2026-12")["duas_folgas_desde"] == "2026-12-16"
+
+    _sheet(client, "2026-12", (maria["id"], "2026-12-06", 240, 240, None, 100))
+    person = _person(client, "2026-12", MARIA["name"])
+    parts = [(p["diaria"], p["adicional"], p["diarias"], p["valor"]) for p in person["partes"]]
+    assert parts == [(150, 50, 1, 150), (200, 100, 0.5, 100)] and (person["diaria"], person["total"]) == (150, 250)
+    _sheet(client, "2026-12", (maria["id"], "2026-12-06", 480, 240))  # mudou só as horas: o 100% e o motivo continuam
+    day = next(h for h in _services(client, "2026-12")["lancamentos"] if h["data"] == "2026-12-06")
+    assert (day["minutos"], day["adicional"], day["observacoes"]) == (480, 100, "Domingo")
+    _sheet(client, "2026-12", dailies=[(maria["id"], 160)])  # a diária digitada é a de 50%; a do dia de folga acompanha
+    assert [p["valor"] for p in _person(client, "2026-12", MARIA["name"])["partes"]] == [160, 213.33]
+
+    book = load_workbook(io.BytesIO(client.get(f"{URL}/horas/exportar", params={"mes": "2026-12"}).content))
+    lines = list(book["Resumo"].iter_rows(values_only=True))
+    assert lines[3][3:6] == ("Valor da diária", "Total", "Adicional")
+    assert [line[3:6] for line in lines[4:6]] == [(160, 160, 50), (213.33, 213.33, 100)]
+    receipt = client.get(f"{URL}/horas/recibo", params={"mes": "2026-12", "funcionario_id": maria["id"]})
+    text = " ".join(s.texto for s in leitores.ler_pdf(receipt.content)[0][0].segmentos)
+    assert "Domingo · com 100%" in text and "R$ 213,33 (100%)" in text and "R$ 373,33" in text
+    _sheet(client, "2026-12", (maria["id"], "2026-12-06", 480, 480, None, 50))
+    assert _person(client, "2026-12", MARIA["name"])["total"] == 320
+    assert _sheet(client, "2026-12", (maria["id"], "2026-12-07", 60, 0, "", 75)).status_code == 422
 
 
 def test_horas_sem_salario_ganham_a_diaria_quando_o_cadastro_e_completado(client):
@@ -705,7 +733,7 @@ def test_decimo_terceiro_estimado_ja_com_os_descontos(client):
     assert _bonus(people[PEDRO["name"]]) == [None] * 5
     assert all(p["estimado"] and {x["situacao"] for x in p["parcelas"]} == {"Sem holerite"} for p in year["pessoas"])  # os dois prazos passaram
     assert year["total"] == {"total": 6600, "primeira": 3300, "inss": 686.5, "irrf": 385.1, "outros": 0, "segunda": 2228.4,
-                             "sem_salario": 1, "estimados": 2, "pago": 0, "a_pagar": 0}
+                             "pessoas": 3, "na_rescisao": 0, "sem_salario": 1, "estimados": 2, "pago": 0, "a_pagar": 0}
 
 
 def test_decimo_terceiro_com_os_numeros_do_holerite(client):
@@ -749,8 +777,11 @@ FIRST = _bonus_slip("1ª parcela", 1200, 1200, 0, status="Pago")
     ([_bonus_slip("1ª parcela", 0.01, 0.01, 0)], {}, 0, [0, 0.01, 0, 0, 0], 0, ["Atrasada", "Sem holerite"]),
     ([_bonus_slip("1ª parcela", 500, 500, 0)], {"admissao": date(2026, 7, 1)}, 6, [1200, 500, 90, 0, 610], 0, ["Atrasada", "Sem holerite"]),
     ([], {"desligamento": date(2026, 6, 30)}, 6, [1200, 0, 90, 0, 1110], 0, ["Na rescisão", "Na rescisão"]),
+    ([], {"admissao": date(2026, 11, 16)}, 2, [400, 200, 30, 0, 170], 0, ["Sem holerite", "Sem holerite"]),
+    ([], {"admissao": date(2026, 11, 17)}, 1, [200, 0, 15, 0, 185], 0, ["Parcela única", "Sem holerite"]),
+    ([], {"admissao": date(2026, 12, 20)}, 0, [0, 0, 0, 0, 0], 0, ["Sem direito", "Sem direito"]),
 ], ids=["só o da 2ª", "2ª só com a metade", "2ª sem os itens", "com pensão", "parcela única", "só o líquido", "afastado", "afastado, só a 1ª",
-        "entrou em julho", "saiu em junho"])
+        "entrou em julho", "saiu em junho", "entrou a tempo da 1ª", "entrou depois da 1ª", "entrou no fim do ano"])
 def test_cada_jeito_de_vir_o_holerite_do_decimo_terceiro(monkeypatch, slips, employee, twelfths, expected, others, status):
     person = {"id": 1, "nome": "Maria", "admissao": date(2024, 3, 10), "desligamento": None, "salario": 2400, **employee}
     monkeypatch.setattr(overview, "rows", lambda sheet: slips)
@@ -781,7 +812,7 @@ def test_quem_tem_registros_nao_e_excluido_e_o_nome_novo_vai_para_todos(client):
     _error(client.delete(f"{URL}/{maria['id']}"), 409, "tem_registros")
     client.patch(f"{URL}/{maria['id']}", json={"nome": "Maria Exemplo Souza"})
     card = client.get(f"{URL}/{maria['id']}").json()
-    assert card["registros"] == {"holerites": 0, "horas": 1, "ferias": 0}
+    assert card["registros"] == {"holerites": 0, "horas": 1, "ferias": 0, "vales": 0}
     assert [(s["mes"], s["nome"], s["minutos"]) for s in card["servicos"]] == [("2026-12", "novembro/dezembro de 2026", 60)]
     assert _services(client, "2026-12")["pessoas"][0]["funcionario"] == "Maria Exemplo Souza"
     left = client.patch(f"{URL}/{maria['id']}", json={"desligamento": "2026-12-20"}).json()
@@ -795,7 +826,7 @@ def test_resumo_mostra_numeros_e_o_que_precisa_de_atencao(client):
     _save(client, [_line(f, data="2026-12-07") for f in _read(client, everyone())])
     summary = client.get(f"{URL}/resumo").json()
     assert summary["funcionarios"] == {"ativos": 3, "sairam": 0}
-    assert (summary["folha"]["mes"], summary["folha"]["total"], summary["folha"]["anterior"]) == ("2026-11", round(3 * NET, 2), 0)
+    assert summary["folha"] == {"mes": "2026-11", "total": round(3 * NET, 2), "anterior": None, "outros": []}
     assert summary["a_pagar"] == {"quantidade": 3, "valor": round(3 * NET, 2)}
     assert (summary["servico"]["mes"], summary["servico"]["fim"], summary["servico"]["total"]["pessoas"]) == ("2027-01", "2027-01-20", 0)
     assert len(summary["meses"]) == 12 and summary["meses"][-2]["tipos"] == {"Pagamento": round(3 * NET, 2)}

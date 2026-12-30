@@ -87,10 +87,10 @@ def payslips_xlsx(found: list[dict], description: str) -> bytes:
     columns = [("Mês", 20, ""), ("Funcionário", 38, ""), ("Função", 26, ""), ("Tipo", 16, ""), ("Parcela", 14, ""), ("Vencimentos", 15, MONEY),
                ("Descontos", 15, MONEY), ("Líquido", 15, MONEY), ("INSS", 13, MONEY), ("IRRF", 13, MONEY), ("FGTS do mês", 13, MONEY),
                ("Situação", 12, ""), ("Data prevista", 13, DATE_FORMAT), ("Pago em", 13, DATE_FORMAT), ("Centro de custo", 22, ""),
-               ("Comprovante", 13, ""), ("Observações", 36, "")]
+               ("Comprovante", 13, ""), ("Assinado", 11, ""), ("Observações", 36, "")]
     lines = [[p["mes_nome"], p["funcionario"], _role(people, p), p["tipo"], p["parcela"] or "", *(p[name] for name in names), p["status"],
-              as_day(p["vencimento"]), as_day(p["data_pagamento"]), p["centro_custo"], "Sim" if p["tem_comprovante"] else "Não",
-              p["observacoes"] or ""] for p in found]
+              as_day(p["vencimento"]), as_day(p["data_pagamento"]), p["centro_custo"],
+              *("Sim" if p[name] else "Não" for name in ("tem_comprovante", "tem_assinado")), p["observacoes"] or ""] for p in found]
     workbook = Workbook()
     workbook.active.title = "Holerites"
     _sheet(workbook.active, "Holerites", f"{description} · gerado em {datetime.now():%d/%m/%Y %H:%M} pelo Fin Pro", columns, lines,
@@ -110,10 +110,12 @@ def service_xlsx(period: dict) -> bytes:
     title = f"prestação de serviço / {period['nome']}".upper()
     subtitle = (f"De {_day(period['inicio'])} a {_day(period['fim'])} · 8 horas = 1 dia trabalhado · "
                 f"gerado em {datetime.now():%d/%m/%Y %H:%M} pelo Fin Pro")
+    extra = any(part["adicional"] == 100 for person in period["pessoas"] for part in person["partes"])  # sem folga paga, fica igual à da empresa
     columns = [("Nº", 6, "0"), ("Nome", 38, ""), ("Dias trabalhados", 13, DAYS_FORMAT), ("Valor da diária", 15, MONEY), ("Total", 16, MONEY),
-               ("Função", 26, ""), ("Pagamento", 40, "")]
-    lines = [[position, person["funcionario"], part["diarias"], part["diaria"] or "falta o valor", part["valor"], _role(people, person),
-              paid(person["pagamento"])] for position, person in enumerate(period["pessoas"], start=1) for part in person["partes"]]
+               *([("Adicional", 11, '0"%"')] if extra else []), ("Função", 26, ""), ("Pagamento", 40, "")]
+    lines = [[position, person["funcionario"], part["diarias"], part["diaria"] or "falta o valor", part["valor"],
+              *([part["adicional"]] if extra else []), _role(people, person), paid(person["pagamento"])]
+             for position, person in enumerate(period["pessoas"], start=1) for part in person["partes"]]
     workbook = Workbook()
     workbook.active.title = "Resumo"
     _sheet(workbook.active, f"RESUMO {title}", subtitle, columns, lines, {3: total["diarias"], 5: total["total"]})
@@ -207,9 +209,11 @@ def service_pdf(period: dict, employees: list[dict]) -> bytes:
 
         def content(p, table, space) -> list:
             days = [["Data", "Dia", "Horas", "Motivo"],
-                    *([f"{h['data']:%d/%m/%Y}", _weekday(h["data"]), hours(h["minutos"]), h["observacoes"]] for h in entries)]
+                    *([f"{h['data']:%d/%m/%Y}", _weekday(h["data"]), hours(h["minutos"]),
+                       " · ".join(filter(None, [h["observacoes"], "com 100%" if h["adicional"] == 100 else ""]))] for h in entries)]
             count = [["Soma das horas", "Dias trabalhados (horas ÷ 8)", "Valor da diária", "Total"],
-                     *([hours(part["minutos"]), number(part["diarias"]), moeda(part["diaria"]) if part["diaria"] else "falta o valor",
+                     *([hours(part["minutos"]), number(part["diarias"]),
+                        f"{moeda(part['diaria'])}{' (100%)' if part['adicional'] == 100 else ''}" if part["diaria"] else "falta o valor",
                         moeda(part["valor"]) if part["diaria"] else ""] for part in person["partes"])]
             if len(person["partes"]) > 1:
                 count.append([hours(person["minutos"]), number(person["diarias"]), "", moeda(person["total"])])

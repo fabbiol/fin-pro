@@ -1,10 +1,13 @@
-// Funcionários · Cadastro: a lista de pessoas e o formulário (salário, diária, admissão, saída e centro de custo).
+// Funcionários · Cadastro: a lista de pessoas, os reajustes e o formulário (vínculo, salário, diária, chave Pix, admissão, saída,
+// afastamento e centro de custo).
 import { api } from "../../api.js";
 import { carregarCentros, opcoesCentro, tratarNovoCentro } from "../../centros.js";
 import { icone } from "../../icons.js";
 import { brl, confirmar, dataBR, esc, numeroBR, parseValor, toast } from "../../ui.js";
+import { keyFields, readKey, watchKey } from "./pix.js";
 import {
-  API, busy, cardLink, count, currentPeriod, empty, formModal, loadPeople, moneyField, options, PAGE, periodStart, personOf, shiftMonth, uploadButton, view,
+  API, BONDS, busy, cardLink, count, currentPeriod, empty, formModal, loadPeople, moneyField, monthName, options, PAGE, periodStart, personOf, REGISTERED,
+  shiftMonth, uploadButton, view,
 } from "./state.js";
 
 let q = "";
@@ -25,22 +28,42 @@ function paint(target) {
     return;
   }
   const left = view.people.filter((p) => p.situacao !== "Ativo").length;
-  target.innerHTML = `
+  target.innerHTML = `${raisesHtml()}
     <section class="card barra-filtros"><div class="filtros-linha">
       <label class="busca">${icone("busca", 16)}<input id="rh-busca-cadastro" class="input" type="search" value="${esc(q)}" autocomplete="off" placeholder="Buscar pelo nome, CPF ou função"
         aria-label="Buscar no cadastro" data-digitar="buscar-cadastro"></label>
       ${left ? `<label class="rh-marcar"><input type="checkbox" data-mudar="mostrar-quem-saiu" ${showLeft ? "checked" : ""}> Mostrar quem saiu (${left})</label>` : ""}
+      <button class="btn" data-acao="feriados">${icone("calendario", 16)} Feriados</button>
       <button class="btn btn-primario" data-acao="novo-funcionario">${icone("mais", 16)} Novo funcionário</button></div></section>
     <section class="card tabela-card" id="rh-cadastro">${listHtml()}</section>`;
 }
 
+/** Os reajustes que vieram no holerite: um clique passa todos para o cadastro. */
+function raisesHtml() {
+  const { raises } = view;
+  if (!raises.length) return "";
+  const button = (ids, label, name = "") => `<button class="btn btn-sm ${name ? "" : "btn-primario"}" data-acao="atualizar-salarios" data-ids="${ids}"
+    ${name ? `aria-label="Atualizar o salário de ${esc(name)}"` : ""}>${icone("check", 14)} ${label}</button>`;
+  return `<section class="card tabela-card"><div class="card-cabecalho rh-cabecalho"><h3>${icone("carteira", 17)} Salários que mudaram no holerite</h3>
+    ${raises.length > 1 ? button(raises.map((r) => r.id).join(), `Atualizar todos (${raises.length})`) : ""}</div>
+    <div class="tabela-wrap"><table class="tabela rh-sem-marcar"><thead><tr><th>Funcionário</th><th class="num">No cadastro</th><th class="num">No holerite</th>
+      <th class="col-acoes">Ações</th></tr></thead><tbody>${raises.map((r) => `<tr><td data-rotulo="Funcionário">${cardLink(r.id, r.nome)}</td>
+      <td class="num" data-rotulo="No cadastro">${brl(r.de)}</td><td class="num" data-rotulo="No holerite"><strong>${brl(r.para)}</strong><div class="sutil">${esc(monthName(r.mes))}</div></td>
+      <td class="col-acoes">${button(r.id, "Atualizar", r.nome)}</td></tr>`).join("")}</tbody></table></div>
+    <div class="rh-rodape-tabela"><span class="sutil">O salário do cadastro é usado nas férias, no 13º e na diária. As horas já lançadas continuam com a diária que tinham.</span></div></section>`;
+}
+
+/** O vínculo, quando não é o de quem tem registro, e o afastamento. */
+const situationHtml = (p) => [p.vinculo === REGISTERED ? "" : `<span class="chip apagado">${esc(p.vinculo)}</span>`,
+  p.afastado ? `<span class="chip aviso">Afastado${p.afastado_ate ? ` até ${dataBR(p.afastado_ate)}` : ""}</span>` : ""].filter(Boolean).join(" ");
+
 function listHtml() {
   const wanted = simple(q);
-  const found = view.people.filter((p) => (showLeft || p.situacao === "Ativo") && simple(`${p.nome} ${p.cpf} ${p.cargo}`).includes(wanted));
+  const found = view.people.filter((p) => (showLeft || p.situacao === "Ativo") && simple(`${p.nome} ${p.cpf} ${p.cargo} ${p.vinculo}`).includes(wanted));
   if (!found.length) return empty("busca", "Ninguém encontrado", q ? `Nada com “${esc(q)}”.` : "Todos os cadastros são de pessoas que saíram.");
   return `<div class="tabela-wrap"><table class="tabela rh-sem-marcar"><thead><tr><th>Funcionário</th><th>Função</th><th>Admissão</th><th class="num">Salário</th><th class="num">Diária</th>
     <th>Centro de custo</th><th class="col-acoes">Ações</th></tr></thead><tbody>${found.map((p) => `<tr class="${p.situacao === "Ativo" ? "" : "linha-cancelada"}">
-    <td data-rotulo="Funcionário">${cardLink(p.id, p.nome)}<div class="sutil">${esc(p.cpf) || "sem CPF"}</div>${missingHtml(p)}</td>
+    <td data-rotulo="Funcionário">${cardLink(p.id, p.nome)}<div class="sutil">${esc(p.cpf) || "sem CPF"}</div>${situationHtml(p)}${missingHtml(p)}</td>
     <td data-rotulo="Função">${esc(p.cargo)
       || `<button class="btn btn-sm btn-fantasma rh-informar" data-acao="editar-funcionario" data-id="${p.id}" aria-label="Informar a função de ${esc(p.nome)}">Informar</button>`}${p.departamento ? `<div class="sutil">${esc(p.departamento)}</div>` : ""}</td>
     <td data-rotulo="Admissão">${dataBR(p.admissao)}${p.desligamento ? `<div class="sutil">saída em ${dataBR(p.desligamento)}</div>` : ""}</td>
@@ -73,15 +96,20 @@ export async function edit(person = null) {
     corpo: `<div class="grade-campos">
       ${text("nome", "Nome completo", { max: 120, wide: true, required: true, extra: person ? "" : "autofocus" })}
       ${text("cpf", "CPF", { max: 14, extra: `inputmode="numeric"` })}${text("cargo", "Função")}
+      <div class="campo"><label for="rh-c-vinculo">Vínculo</label><select id="rh-c-vinculo" name="vinculo" class="input">${options(Object.keys(BONDS), p.vinculo || REGISTERED)}</select>
+        <small class="sutil" data-vinculo></small></div>
       ${date("admissao", "Admissão")}${person ? date("desligamento", "Saída da empresa", "Só quando a pessoa sair.") : ""}
       ${moneyField("salario", "Salário do mês", numeroBR(p.salario))}
       ${moneyField("diaria_fixa", "Valor da diária", numeroBR(p.diaria_fixa), { hint: " " })}
       <div class="campo"><label for="rh-c-centro">Centro de custo</label><select id="rh-c-centro" name="centro_custo" class="input" data-centro-select data-vazio="Pessoal (padrão)">
         ${opcoesCentro(centers, p.centro_custo, { vazio: "Pessoal (padrão)" })}</select><small class="sutil">Onde o holerite entra em Gastos, a partir do próximo.</small></div>
+      ${keyFields(p.pix_tipo, p.pix_chave)}
       </div>
       <div class="rh-recalcular" data-recalcular hidden><div class="campo"><label for="rh-c-desde">A diária nova vale</label>
         <select id="rh-c-desde" name="recalcular_desde" class="input">${options(since, now)}</select></div></div>
-      <details class="rh-mais" ${p.departamento || p.codigo || p.observacoes ? "open" : ""}><summary>Outros dados</summary><div class="grade-campos">
+      <details class="rh-mais" ${p.departamento || p.codigo || p.observacoes || p.afastado_desde ? "open" : ""}><summary>Afastamento e outros dados</summary><div class="grade-campos">
+        ${date("afastado_desde", "Afastamento: primeiro dia", "INSS ou licença. Nos meses inteiros fora, o holerite não é cobrado.")}
+        ${date("afastado_ate", "Afastamento: último dia", "Em branco, enquanto não souber.")}
         ${text("departamento", "Departamento", { max: 60 })}${text("codigo", "Código na folha", { max: 20 })}
         ${text("empregador", "Empresa que registra", { max: 120 })}${text("empregador_cnpj", "CNPJ da empresa", { max: 20 })}
         ${text("observacoes", "Observações", { max: 500, wide: true })}</div></details>`,
@@ -92,9 +120,11 @@ export async function edit(person = null) {
         const { salario } = amounts(form);
         hint.textContent = `Em branco, vale a conta: ${salario > 0 ? `${brl(dailyRate(salario))} (salário ÷ 26 + 50%)` : "salário ÷ 26 + 50%"}.`;
         form.querySelector("[data-recalcular]").hidden = !person || !dailyChanged(form, person);
+        form.querySelector("[data-vinculo]").textContent = BONDS[field.vinculo.value];
       };
       form.addEventListener("input", arrange);
       arrange();
+      watchKey(form);
       let center = p.centro_custo || "";
       field.centro_custo.addEventListener("change", async (e) => { center = await tratarNovoCentro(e.target, center); });
     },
@@ -122,7 +152,8 @@ function read(form, person) {
   if (Object.values(values).some(Number.isNaN)) throw new Error("Confira o salário e a diária. Use só números, como 1.234,56.");
   const texts = Object.fromEntries(["nome", "cpf", "cargo", "departamento", "codigo", "empregador", "empregador_cnpj", "observacoes", "centro_custo"]
     .map((name) => [name, field[name].value.trim()]));
-  const body = { ...texts, ...values, admissao: field.admissao.value || null };
+  const dates = Object.fromEntries(["admissao", "afastado_desde", "afastado_ate"].map((name) => [name, field[name].value || null]));
+  const body = { ...texts, ...values, ...dates, ...readKey(form), vinculo: field.vinculo.value };
   if (person) Object.assign(body, { desligamento: field.desligamento.value || null }, dailyChanged(form, person) ? { recalcular_desde: field.recalcular_desde.value || null } : {});
   return body;
 }
@@ -136,6 +167,11 @@ export const actions = {
     showLeft = input.checked;
     view.root.querySelector("#rh-cadastro").innerHTML = listHtml();
   },
+  "atualizar-salarios": (button) => busy(button, async () => {
+    const { alterados } = await api.post(`${API}/salarios`, { ids: button.dataset.ids.split(",").map(Number) });
+    toast(`${count(alterados, "salário atualizado", "salários atualizados")} no cadastro.`, "ok");
+    await view.redraw();
+  }),
   "novo-funcionario": (button) => busy(button, () => edit()),
   "editar-funcionario": (button) => busy(button, () => edit(personOf(button.dataset.id))),
   "excluir-funcionario": async (button) => {

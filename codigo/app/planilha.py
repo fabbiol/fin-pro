@@ -126,8 +126,9 @@ COLUNAS_PIX: list[Coluna] = [
 ]
 
 CAMPOS_DATA = {"vencimento", "data_pagamento", "data", "data_deposito", "data_recebimento", "data_fechamento",
-               # funcionários: admissão, saída e férias (período aquisitivo e descanso)
-               "admissao", "desligamento", "ferias_desde", "periodo_inicio", "periodo_fim", "data_inicio", "data_fim"}
+               # funcionários: admissão, saída, afastamento, férias (período aquisitivo, descanso e aviso) e vales
+               "admissao", "desligamento", "afastado_desde", "afastado_ate", "ferias_desde", "periodo_inicio", "periodo_fim",
+               "data_inicio", "data_fim", "aviso_entregue", "quitado_em"}
 CAMPOS_DATA_HORA = {"data_lancamento", "atualizado_em", "data_hora"}
 # Contagem do caixa: quantas cédulas e moedas de cada valor havia na gaveta (chave, rótulo, valor em reais)
 DENOMINACOES_CAIXA = (("c200", "R$ 200", 200), ("c100", "R$ 100", 100), ("c50", "R$ 50", 50), ("c20", "R$ 20", 20),
@@ -135,8 +136,8 @@ DENOMINACOES_CAIXA = (("c200", "R$ 200", 200), ("c100", "R$ 100", 100), ("c50", 
                       ("m50", "R$ 0,50", 0.5), ("m25", "R$ 0,25", 0.25), ("m10", "R$ 0,10", 0.1), ("m5", "R$ 0,05", 0.05))
 # números soltos (quantidade, litros, horímetro, cédulas e moedas da contagem, a ordem na Operações…)
 CAMPOS_NUMERO = ({"quantidade", "litros", "medidor", "preco_litro", "origem_id"} | {d[0] for d in DENOMINACOES_CAIXA}
-                 # funcionários: horas da Prestação de Serviço e dias de férias
-                 | {"funcionario_id", "holerite_id", "minutos", "faltas", "dias", "dias_vendidos"})
+                 # funcionários: horas da Prestação de Serviço, dias de férias e parcelas do vale
+                 | {"funcionario_id", "holerite_id", "minutos", "adicional", "faltas", "dias", "dias_vendidos", "parcelas"})
 # Caixa: dinheiro que entra (venda ou reforço) e que sai (gasto, depósito ou retirada)
 COLUNAS_CAIXA: list[Coluna] = [
     Coluna("id", "ID", 7, "0"),

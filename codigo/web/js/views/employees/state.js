@@ -10,8 +10,9 @@ export const TABS = [
   ["resumo", "painel", "Resumo"],
   ["holerites", "arquivo", "Holerites"],
   ["ferias", "sol", "Férias"],
-  ["decimo", "carteira", "13º salário"],
+  ["decimo", "calendario", "13º salário"],
   ["horas", "relogio", "Prestação de Serviço"],
+  ["vales", "carteira", "Vales"],
   ["cadastro", "usuarios", "Cadastro"],
 ];
 
@@ -24,6 +25,10 @@ const PAYSLIP_TYPES = [PAYMENT, VACATION, THIRTEENTH, SERVICE, "Adiantamento", "
 export const INSTALLMENTS = ["1ª parcela", "2ª parcela", "Parcela única"];
 export const PENDING = "Pendente";
 export const PAID = "Pago";
+export const UNSIGNED = "Falta assinar"; // o filtro dos pagos sem o holerite assinado
+export const REGISTERED = "Registrado";
+export const BONDS = { [REGISTERED]: "Tem holerite, férias e 13º.", "Diarista": "Sem holerite, férias nem 13º.", "Estagiário": "Tem holerite e recesso, sem 13º.",
+  "Prestador": "Sem holerite, férias nem 13º.", "Sócio": "Tem só o holerite (pró-labore)." };
 
 // Uma cor fixa para cada tipo, na ordem em que foram conferidas (daltonismo e contraste, nos temas claro e escuro)
 export const SERIES = [
@@ -31,15 +36,16 @@ export const SERIES = [
   { chave: VACATION, rotulo: "Férias", cor: "#2a62c7" },
   { chave: THIRTEENTH, rotulo: "13º salário", cor: "#d97706" },
   { chave: SERVICE, rotulo: SERVICE, cor: "#8b5cf6" },
-  { chave: "outros", rotulo: "Adiantamento e rescisão", cor: "#db2777" },
+  { chave: "outros", rotulo: "Vales, adiantamento e rescisão", cor: "#db2777" },
 ];
 export const colorOf = (kind) => (SERIES.find((s) => s.chave === kind) || SERIES.at(-1)).cor;
 
 /**
  * root: elemento da tela (null = a pessoa saiu dela) · tab: seção aberta · people: o cadastro, como veio do servidor ·
- * redraw/open: preenchidos em mount.js (redesenhar a seção; abrir de novo com outros filtros)
+ * raises: quem teve reajuste no holerite e não no cadastro · redraw/open: preenchidos em mount.js (redesenhar a seção; abrir de
+ * novo com outros filtros)
  */
-export const view = { root: null, tab: "resumo", people: [], redraw: async () => {}, open: async () => {} };
+export const view = { root: null, tab: "resumo", people: [], raises: [], redraw: async () => {}, open: async () => {} };
 
 /** Abre uma seção da tela. `query`: o que vem depois de "?", ex.: "aba=holerites&mes=2026-11". */
 export function goTo(query) {
@@ -49,7 +55,7 @@ export function goTo(query) {
 }
 
 export async function loadPeople() {
-  view.people = (await api.get(API)).funcionarios;
+  ({ funcionarios: view.people, reajustes: view.raises } = await api.get(API));
   return view.people;
 }
 
@@ -161,10 +167,11 @@ export function personCell(id, name) {
 export const typeTag = (kind, installment = "") => `<span class="rh-tipo"><i style="background:${colorOf(kind)}"></i>${esc(kind)}</span>${
   installment ? `<div class="sutil">${esc(installment)}</div>` : ""}`;
 
-/** A situação do pagamento de um holerite, em texto e cor. */
+/** A situação do pagamento de um holerite, em texto e cor. Sem o dia informado, aparece o prazo da lei. */
 export function paymentStatus(payslip) {
   if (payslip.status === PAID) return `<span class="chip ok">Pago</span><div class="sutil">em&nbsp;${dataBR(payslip.data_pagamento)}</div>`;
-  const day = payslip.vencimento ? `<div class="sutil">${payslip.atrasado ? "era&nbsp;para" : "para"}&nbsp;${dataBR(payslip.vencimento)}</div>` : "";
+  const [before, after] = payslip.vencimento ? ["para", "era&nbsp;para"] : ["até", "prazo:"];
+  const day = payslip.pagar_ate ? `<div class="sutil">${payslip.atrasado ? after : before}&nbsp;${dataBR(payslip.pagar_ate)}</div>` : "";
   return `<span class="chip ${payslip.atrasado ? "erro" : "aviso"}">${payslip.atrasado ? "Atrasado" : "A pagar"}</span>${day}`;
 }
 
@@ -188,9 +195,9 @@ export const empty = (icon, title, text, extra = "") => `<div class="vazio"><div
   <h3>${esc(title)}</h3><p>${text}</p>${extra}</div>`;
 
 /** O botão que envia os holerites (vários arquivos de uma vez). reading.js recebe os arquivos. */
-export const uploadButton = (label = "Enviar holerites", className = "btn btn-primario") => `<label class="${className}" tabindex="0" role="button"
-  data-teclar="abrir-arquivos">${icone("upload", 16)} ${esc(label)}<input type="file" multiple accept="application/pdf,image/*,.heic,.heif"
-  data-mudar="enviar-holerites" hidden></label>`;
+export const uploadButton = (label = "Enviar holerites", className = "btn btn-primario", action = "enviar-holerites") => `<label class="${className}"
+  tabindex="0" role="button" data-teclar="abrir-arquivos">${icone("upload", 16)} ${esc(label)}<input type="file" multiple
+  accept="application/pdf,image/*,.heic,.heif" data-mudar="${action}" hidden></label>`;
 
 export const moneyField = (name, label, value, { required = false, hint = "" } = {}) => `<div class="campo"><label for="rh-${name}">${esc(label)}${
   required ? " *" : ""}</label><div class="input-prefixo"><span>R$</span><input id="rh-${name}" name="${name}" class="input" inputmode="decimal"
@@ -205,6 +212,7 @@ export function paymentFields(name, { pago = false, data = "" } = {}) {
     <label><input type="radio" name="${name}" value="" ${pago ? "" : "checked"}> Ainda vou pagar</label>
     <label><input type="radio" name="${name}" value="1" ${pago ? "checked" : ""}> Já paguei</label>
     <label>Dia <input type="date" class="input input-sm" data-dia value="${esc(data || "")}"></label>
+    <small class="sutil">Sem o dia, vale o prazo da lei.</small>
   </fieldset>`;
 }
 
