@@ -352,16 +352,17 @@ def test_funcionarios_le_a_folha_guarda_e_marca_o_pagamento(pagina, tmp_path_fac
     assert all(pessoa["name"] in cadastro and pessoa["cpf"] in cadastro for pessoa in (MARIA, JOAO, PEDRO))
 
     # os recibos do 13º não trazem o CPF: a pessoa vem pelo nome, e a tela mostra a conta como no papel
+    ano = hoje.year - 1  # em janeiro, novembro e dezembro deste ano ainda estão longe, e o sistema recusa holerite desses meses
     recibos = {"adiantamento.pdf": (THIRTEENTH_FIRST, "Novembro"), "final.pdf": (THIRTEENTH_FINAL, "Dezembro")}
     for nome, (modelo, mes) in recibos.items():
-        (arquivo.parent / nome).write_bytes(everyone([MARIA], **{**modelo, "month": f"{mes}/{hoje.year}"}))
+        (arquivo.parent / nome).write_bytes(everyone([MARIA], **{**modelo, "month": f"{mes}/{ano}"}))
     _ir(pagina, "funcionarios?aba=holerites")
     pagina.set_input_files("[data-mudar=enviar-holerites]", [str(arquivo.parent / nome) for nome in recibos])
     pagina.wait_for_function("document.querySelectorAll('[data-rascunho]').length === 2", timeout=60_000)
     assert pagina.locator("[data-rascunho] [data-campo=person] option:checked").all_inner_texts() == [f"{MARIA['name']} · {MARIA['role']}"] * 2
     pagina.click("#rh-guardar")
     pagina.wait_for_selector(".toast >> text=2 holerites guardados", timeout=20_000)
-    _ir(pagina, "funcionarios?aba=decimo")
+    _ir(pagina, f"funcionarios?aba=decimo&ano={ano}")
     conta = _texto(pagina, f"#view tbody tr:has-text('{MARIA['name']}')")
     assert all(valor in conta for valor in ("R$ 6.000,00\nno holerite", "R$ 3.000,00", "R$ 641,50", "R$ 385,10", "R$ 1.973,40"))
     assert pagina.locator(f"#view tbody tr:has-text('{JOAO['name']}') .rh-estimado").count() == 5  # ainda sem o holerite do 13º
@@ -443,7 +444,7 @@ def test_funcionarios_tira_holerites_e_escolhe_a_parcela(pagina, tmp_path_factor
     """Os dois arquivos do 13º, com três pessoas cada: tirar antes de guardar, dizer a parcela de todos, mudar depois e excluir de uma vez."""
     from payslip_samples import THIRTEENTH_FINAL, THIRTEENTH_FIRST, everyone
 
-    ano = date.today().year - 1  # longe dos holerites dos outros testes
+    ano = date.today().year - 2  # longe dos holerites dos outros testes
     pessoas = [{"code": f"9{i}", "name": nome, "role": "AJUDANTE", "cpf": "", "admission": f"05/01/{ano}", "department": "PRODUCAO"}
                for i, nome in enumerate(("ANA EXEMPLO PINHEIRO", "BRUNO MODELO TAVARES", "CARLA TESTE MOREIRA"))]
     pasta = tmp_path_factory.mktemp("decimo")
