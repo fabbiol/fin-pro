@@ -98,6 +98,15 @@ def test_guardar_versao_nova(sistema, capsys):
 
 
 @precisa_do_git
+def test_versoes_guardadas_no_mesmo_segundo_ficam_pela_ordem_do_numero(sistema, monkeypatch):
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2020-01-01T12:00:00")  # a data das etiquetas: a mesma nas três
+    for numero in ("v1.10.0", "v1.2.0", "v1.9.0"):
+        _git(sistema, "tag", "-a", numero, "-m", numero)
+    # a v1.0.0 foi guardada agora: com datas diferentes, vale a data
+    assert [e["etiqueta"] for e in versao.etiquetas(sistema)] == ["v1.0.0", "v1.10.0", "v1.9.0", "v1.2.0"]
+
+
+@precisa_do_git
 def test_voltar_para_uma_versao_antiga_sem_perder_nada(sistema):
     ferramenta = _ferramenta()
     (sistema / "codigo.txt").write_text("versão dois\n", encoding="utf-8")

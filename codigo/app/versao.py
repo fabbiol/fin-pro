@@ -150,7 +150,8 @@ def alteracoes_pendentes(raiz: Path | None = None) -> list[str]:
 
 def etiquetas(raiz: Path | None = None) -> list[dict]:
     """As versões guardadas no repositório (etiquetas ``vX.Y.Z``), da mais nova para a mais antiga."""
-    saida = git("for-each-ref", "refs/tags", "--sort=-creatordate",
+    # o último --sort é o que manda; o número só desempata as versões guardadas no mesmo segundo
+    saida = git("for-each-ref", "refs/tags", "--sort=-version:refname", "--sort=-creatordate",
                 "--format=%(refname:short)\t%(creatordate:iso-strict)\t%(objectname:short)\t%(contents:subject)", raiz=raiz)
     lista = []
     for linha in (saida or "").splitlines():
