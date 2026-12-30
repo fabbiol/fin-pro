@@ -117,7 +117,7 @@ def test_comprovante_de_pix_da_baixa_e_responde_quanto_falta(caixa, imapal):
     assert "R$ 1.905,60" in resposta and "NF 6859" in resposta
 
 
-def test_cheque_escaneado_fica_guardado_com_os_dados_do_cmc7(caixa, imapal):
+def test_cheque_escaneado_fica_guardado_com_os_dados_do_cmc7(caixa, imapal, hoje_dos_cheques):
     item = caixa.receber(_pdf(CHEQUE), "cheque.pdf", legenda="Cheque da Imapal, pedido 7043")
 
     assert item["estado"] == "lancado"
@@ -128,7 +128,7 @@ def test_cheque_escaneado_fica_guardado_com_os_dados_do_cmc7(caixa, imapal):
     assert "Cheque de Imapal guardado" in caixa.mensagem_resposta(item)
 
 
-def test_cheque_fotografado_e_reconhecido_pelo_cnpj_e_prende_os_pedidos(caixa, monkeypatch):
+def test_cheque_fotografado_e_reconhecido_pelo_cnpj_e_prende_os_pedidos(caixa, monkeypatch, hoje_dos_cheques):
     """Foto de cheque como o escritório manda: sem legenda, o sistema descobre tudo sozinho."""
     pazete = servico.salvar_empresa({"nome": "Jose Pazete Ltda (Imapal)", "cnpj": "39.285.595/0001-04"}, "Fábio")
     for pedido, nf in (("7200", "7100"), ("7245", "7101"), ("9999", "7102")):

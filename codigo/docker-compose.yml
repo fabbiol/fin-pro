@@ -11,6 +11,9 @@ services:
       LEITOR_DADOS_DIR: "/app/dados"
       LEITOR_BACKUP_PASTA: "/backup"
       TZ: "America/Cuiaba"
+      # O Fin Pro só é alcançado pelo proxy do EasyPanel (expose, sem porta aberta na VPS): o endereço real de cada
+      # aparelho vem no X-Forwarded-For. Sem isto, 5 senhas erradas de uma pessoa bloqueariam o login de todas.
+      LEITOR_PROXIES_CONFIAVEIS: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
       # Senha da integração com a Operações (aba Transferências de clientes).
       OPERACOES_TOKEN: ${OPERACOES_TOKEN:-}
       # API Pix do Bradesco (Pix recebidos na aba Transferências de clientes). Os valores ficam no Ambiente do EasyPanel,
